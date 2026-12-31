@@ -1,0 +1,1476 @@
+diff --git a/database/migrations/sql/p6_72_customizable_rework_breaker_bounds.down.sql b/database/migrations/sql/p6_72_customizable_rework_breaker_bounds.down.sql
+new file mode 100644
+index 000000000..32a75d314
+--- /dev/null
++++ b/database/migrations/sql/p6_72_customizable_rework_breaker_bounds.down.sql
+@@ -0,0 +1,23 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- 3. default_workflow_hooks: clamp 0 -> 1, restore 1..20 constraint
++UPDATE default_workflow_hooks SET max_rework_attempts = 1 WHERE max_rework_attempts < 1;
++ALTER TABLE default_workflow_hooks
++    DROP CONSTRAINT IF EXISTS chk_default_workflow_hooks_max_rework,
++    ADD CONSTRAINT chk_default_workflow_hooks_max_rework
++        CHECK (max_rework_attempts BETWEEN 1 AND 20);
++
++-- 2. workflow_transition_hooks: backfill NULL -> 3, clamp 0 -> 1, restore NOT NULL DEFAULT 3 and 1..20 constraint
++UPDATE workflow_transition_hooks SET max_rework_attempts = 3 WHERE max_rework_attempts IS NULL;
++UPDATE workflow_transition_hooks SET max_rework_attempts = 1 WHERE max_rework_attempts < 1;
++ALTER TABLE workflow_transition_hooks
++    DROP CONSTRAINT IF EXISTS ck_workflow_transition_hooks_max_rework,
++    ADD CONSTRAINT ck_workflow_transition_hooks_max_rework
++        CHECK (max_rework_attempts BETWEEN 1 AND 20),
++    ALTER COLUMN max_rework_attempts SET DEFAULT 3,
++    ALTER COLUMN max_rework_attempts SET NOT NULL;
++
++-- 1. projects: drop constraint and default_max_rework_attempts column
++ALTER TABLE projects DROP CONSTRAINT IF EXISTS chk_projects_default_max_rework_attempts;
++ALTER TABLE projects DROP COLUMN IF EXISTS default_max_rework_attempts;
+diff --git a/database/migrations/sql/p6_72_customizable_rework_breaker_bounds.up.sql b/database/migrations/sql/p6_72_customizable_rework_breaker_bounds.up.sql
+new file mode 100644
+index 000000000..eaff4e4d3
+--- /dev/null
++++ b/database/migrations/sql/p6_72_customizable_rework_breaker_bounds.up.sql
+@@ -0,0 +1,24 @@
++-- Copyright 2026 Kanban Platform Contributors
++-- Apache-2.0 License. See LICENSE for details.
++
++-- 1. projects: add default_max_rework_attempts SMALLINT NOT NULL DEFAULT 3 (0..20, 0 = disabled)
++ALTER TABLE projects
++    ADD COLUMN IF NOT EXISTS default_max_rework_attempts SMALLINT NOT NULL DEFAULT 3,
++    DROP CONSTRAINT IF EXISTS chk_projects_default_max_rework_attempts,
++    ADD CONSTRAINT chk_projects_default_max_rework_attempts
++        CHECK (default_max_rework_attempts BETWEEN 0 AND 20);
++
++-- 2. workflow_transition_hooks: make max_rework_attempts nullable (NULL = inherit project default)
++--    and relax check constraint to allow 0 (disabled) through 20
++ALTER TABLE workflow_transition_hooks
++    ALTER COLUMN max_rework_attempts DROP NOT NULL,
++    ALTER COLUMN max_rework_attempts DROP DEFAULT,
++    DROP CONSTRAINT IF EXISTS ck_workflow_transition_hooks_max_rework,
++    ADD CONSTRAINT ck_workflow_transition_hooks_max_rework
++        CHECK (max_rework_attempts IS NULL OR max_rework_attempts BETWEEN 0 AND 20);
++
++-- 3. default_workflow_hooks: relax max_rework_attempts check constraint to allow 0 (disabled) through 20
++ALTER TABLE default_workflow_hooks
++    DROP CONSTRAINT IF EXISTS chk_default_workflow_hooks_max_rework,
++    ADD CONSTRAINT chk_default_workflow_hooks_max_rework
++        CHECK (max_rework_attempts BETWEEN 0 AND 20);
+diff --git a/database/migrations/versions/p6_72_customizable_rework_breaker_bounds.py b/database/migrations/versions/p6_72_customizable_rework_breaker_bounds.py
+new file mode 100644
+index 000000000..be96e02e1
+--- /dev/null
++++ b/database/migrations/versions/p6_72_customizable_rework_breaker_bounds.py
+@@ -0,0 +1,28 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""customizable rework breaker bounds
++
++Revision ID: p6_72_customizable_rework_breaker_bounds
++Revises: p6_71_harden_rls_gucs_switch_and_era
++Create Date: 2026-12-31 19:10:26.000000
++"""
++
++from collections.abc import Sequence
++
++from database.migrations.sqlfile import execute_sql_file
++
++# revision identifiers, used by Alembic.
++revision: str = "p6_72_customizable_rework_breaker_bounds"
++down_revision: str | None = "p6_71_harden_rls_gucs_switch_and_era"
++branch_labels: str | Sequence[str] | None = None
++depends_on: str | Sequence[str] | None = None
++
++
++def upgrade() -> None:
++    """Apply p6_72_customizable_rework_breaker_bounds migration."""
++    execute_sql_file("p6_72_customizable_rework_breaker_bounds.up.sql")
++
++
++def downgrade() -> None:
++    """Revert p6_72_customizable_rework_breaker_bounds migration."""
++    execute_sql_file("p6_72_customizable_rework_breaker_bounds.down.sql")
+diff --git a/database/models/projects.py b/database/models/projects.py
+index d3c91ed22..884bfdeac 100644
+--- a/database/models/projects.py
++++ b/database/models/projects.py
+@@ -14,6 +14,7 @@ from sqlalchemy import (
+     ForeignKeyConstraint,
+     Integer,
+     LargeBinary,
++    SmallInteger,
+     String,
+     UniqueConstraint,
+     text,
+@@ -45,6 +46,10 @@ class Project(Base):
+             "default_gate_timeout_ms IS NULL OR default_gate_timeout_ms BETWEEN 1000 AND 3600000",
+             name="chk_projects_default_gate_timeout_ms",
+         ),
++        CheckConstraint(
++            "default_max_rework_attempts BETWEEN 0 AND 20",
++            name="chk_projects_default_max_rework_attempts",
++        ),
+         CheckConstraint(
+             "icon_type IN ('letters', 'emoji', 'image')",
+             name="chk_projects_icon_type",
+@@ -113,6 +118,9 @@ class Project(Base):
+     )
+     auto_archive_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+     default_gate_timeout_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
++    default_max_rework_attempts: Mapped[int] = mapped_column(
++        SmallInteger, nullable=False, default=3, server_default=text("3")
++    )
+     icon_type: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'letters'"))
+     icon_emoji: Mapped[str | None] = mapped_column(String, nullable=True)
+     icon_storage_key: Mapped[str | None] = mapped_column(String, nullable=True)
+diff --git a/database/models/workflow.py b/database/models/workflow.py
+index d159127ce..c2ecb725b 100644
+--- a/database/models/workflow.py
++++ b/database/models/workflow.py
+@@ -54,7 +54,7 @@ class WorkflowTransitionHook(Base):
+             name="ck_workflow_transition_hooks_wasm_sha256",
+         ),
+         CheckConstraint(
+-            "max_rework_attempts BETWEEN 1 AND 20",
++            "max_rework_attempts IS NULL OR max_rework_attempts BETWEEN 0 AND 20",
+             name="ck_workflow_transition_hooks_max_rework",
+         ),
+         CheckConstraint(
+@@ -104,9 +104,7 @@ class WorkflowTransitionHook(Base):
+         Text, nullable=False, default="fail_closed", server_default=text("'fail_closed'")
+     )
+     manifest_sha256: Mapped[bytes] = mapped_column(LargeBinary(32), nullable=False)
+-    max_rework_attempts: Mapped[int] = mapped_column(
+-        SmallInteger, nullable=False, default=3, server_default=text("3")
+-    )
++    max_rework_attempts: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+     timeout_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+     inherited_from_template_id: Mapped[uuid.UUID | None] = mapped_column(
+         ForeignKey("default_workflow_hooks.id", ondelete="SET NULL"), nullable=True
+@@ -275,7 +273,7 @@ class DefaultWorkflowHook(Base):
+             name="chk_default_workflow_hooks_wasm_len",
+         ),
+         CheckConstraint(
+-            "max_rework_attempts BETWEEN 1 AND 20",
++            "max_rework_attempts BETWEEN 0 AND 20",
+             name="chk_default_workflow_hooks_max_rework",
+         ),
+         Index(
+diff --git a/database/tests/migrations/test_p6_72_customizable_rework_breaker_bounds_migration.py b/database/tests/migrations/test_p6_72_customizable_rework_breaker_bounds_migration.py
+new file mode 100644
+index 000000000..2ee6622fa
+--- /dev/null
++++ b/database/tests/migrations/test_p6_72_customizable_rework_breaker_bounds_migration.py
+@@ -0,0 +1,24 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++"""Migration lifecycle test for p6_72_customizable_rework_breaker_bounds."""
++
++import pytest
++
++from database.tests.migration_harness import MigrationHarness
++
++
++@pytest.mark.migration
++async def test_p6_72_customizable_rework_breaker_bounds_migration_lifecycle() -> None:
++    """Verify p6_72_customizable_rework_breaker_bounds upgrade and downgrade revert cleanly."""
++    async with MigrationHarness() as harness:
++        prev_rev = harness.previous_of("p6_72_customizable_rework_breaker_bounds")
++        assert prev_rev == "p6_71_harden_rls_gucs_switch_and_era"
++
++        # 1. Upgrade to p6_72_customizable_rework_breaker_bounds
++        await harness.upgrade("p6_72_customizable_rework_breaker_bounds")
++
++        # 2. Downgrade to previous revision
++        await harness.downgrade(prev_rev)
++
++        # 3. Upgrade back to head
++        await harness.upgrade("p6_72_customizable_rework_breaker_bounds")
+diff --git a/kanban/api/v1/admin/default_workflow_hooks.py b/kanban/api/v1/admin/default_workflow_hooks.py
+index 111f50c82..8cd0625ed 100644
+--- a/kanban/api/v1/admin/default_workflow_hooks.py
++++ b/kanban/api/v1/admin/default_workflow_hooks.py
+@@ -75,7 +75,7 @@ class DefaultWorkflowHookCreateRequest(BaseModel):
+         default=None, ge=1000, le=3_600_000, description="Optional timeout in ms (1000..3600000)"
+     )
+     max_rework_attempts: int = Field(
+-        default=3, ge=1, le=20, description="Maximum rework attempts (1..20)"
++        default=3, ge=0, le=20, description="Maximum rework attempts (0 = disabled, 1..20)"
+     )
+ 
+     @field_validator("name")
+@@ -128,7 +128,7 @@ class DefaultWorkflowHookUpdateRequest(BaseModel):
+     allowed_mutable_fields: list[str] | None = Field(default=None)
+     failure_policy: FailurePolicy | None = Field(default=None)
+     timeout_ms: int | None = Field(default=None, ge=1000, le=3_600_000)
+-    max_rework_attempts: int | None = Field(default=None, ge=1, le=20)
++    max_rework_attempts: int | None = Field(default=None, ge=0, le=20)
+ 
+     @field_validator("name")
+     @classmethod
+diff --git a/kanban/api/v1/issue_workflow.py b/kanban/api/v1/issue_workflow.py
+index d10b95542..b1b547de6 100644
+--- a/kanban/api/v1/issue_workflow.py
++++ b/kanban/api/v1/issue_workflow.py
+@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
+ from dataclasses import dataclass
+ from typing import TYPE_CHECKING, Annotated, Any
+ 
+-from fastapi import APIRouter, Depends, Header, Query, Request, status
++from fastapi import APIRouter, Body, Depends, Header, Query, Request, status
+ from pydantic import BaseModel, ConfigDict, Field
+ from sqlalchemy import select
+ from sqlalchemy.exc import SQLAlchemyError
+@@ -29,6 +29,7 @@ from kanban.issues.lease_service import (
+ from kanban.issues.workflow_service import begin_work, complete_work, transition_ticket
+ from kanban.security.permissions import Capability, require_capability
+ from kanban.security.ratelimit import ISSUE_WORKFLOW_RATE_LIMIT, rate_limited
++from kanban.security.scrubber import scrub_text
+ from kanban.services import issues as svc
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.workflows.async_gate import wait_for_gate_execution
+@@ -163,6 +164,14 @@ class LeaseHeartbeatRequest(BaseModel):
+     fencing_token: int | None = None
+ 
+ 
++class ResetReworkBreakerRequest(BaseModel):
++    """Optional payload for resetting a tripped rework loop circuit breaker."""
++
++    model_config = ConfigDict(extra="forbid")
++
++    note: Annotated[str | None, Field(default=None, max_length=500)] = None
++
++
+ @router.post(
+     "/issues/{issue_key}/begin-work",
+     summary="Atomically assign caller, attach active cycle, move to started state, and post plan",
+@@ -464,6 +473,7 @@ async def api_reset_rework_breaker(
+     issue_key: str,
+     caller: Caller,
+     session: Session,
++    body: Annotated[ResetReworkBreakerRequest | None, Body()] = None,
+ ) -> JSONResponse:
+     """Reset tripped rework breaker for an issue. Requires human PROJECT_ADMIN authority."""
+     async with timing_floor(floor_ms=25.0):
+@@ -515,18 +525,28 @@ async def api_reset_rework_breaker(
+         locked_issue.rework_tripped_at = None
+         await session.flush()
+ 
++        clean_note: str | None = None
++        if body is not None and body.note is not None:
++            stripped = body.note.strip()
++            if stripped:
++                clean_note = scrub_text(stripped)[:500]
++
++        payload: dict[str, Any] = {
++            "action": "rework_breaker_reset",
++            "issue_key": issue_key,
++            "previous_rework_rejection_streak": previous_streak,
++            "previous_rework_tripped_at": previous_tripped_at,
++        }
++        if clean_note is not None:
++            payload["note"] = clean_note
++
+         await record_activity(
+             session=session,
+             workspace_id=caller.workspace_id,
+             object_id=locked_issue.id,
+             actor_principal_id=caller.principal_id,
+             event_type=ActivityEventType.ISSUE_FIELD_CHANGED,
+-            payload={
+-                "action": "rework_breaker_reset",
+-                "issue_key": issue_key,
+-                "previous_rework_rejection_streak": previous_streak,
+-                "previous_rework_tripped_at": previous_tripped_at,
+-            },
++            payload=payload,
+         )
+         await session.commit()
+         return JSONResponse(
+diff --git a/kanban/api/v1/schemas/issues.py b/kanban/api/v1/schemas/issues.py
+index faaa315c4..ecb0d39ce 100644
+--- a/kanban/api/v1/schemas/issues.py
++++ b/kanban/api/v1/schemas/issues.py
+@@ -338,6 +338,28 @@ class IssueResponse(BaseModel):
+     latest_gate_verdict: LatestGateVerdictSummary | None = Field(
+         default=None, description="Latest completed agent transition gate verdict, if any"
+     )
++    rework_rejection_streak: int = Field(
++        default=0,
++        ge=0,
++        description="Consecutive gate/hook rejections accumulated since last reset",
++    )
++    rework_tripped_at: datetime | None = Field(
++        default=None,
++        description="Timestamp when rework circuit breaker locked agent transitions, if tripped",
++    )
++    rework_max_attempts: int = Field(
++        default=3,
++        ge=0,
++        le=20,
++        description="Effective rework circuit breaker threshold (0 = disabled, 1..20 = limit)",
++    )
++    rework_remaining_attempts: int | None = Field(
++        default=None,
++        ge=0,
++        description=(
++            "Remaining failed attempts before lockout (null when disabled, 0 when locked)"
++        ),
++    )
+     custom_fields: dict[str, Any] | None = Field(
+         default=None,
+         description=(
+diff --git a/kanban/api/v1/schemas/projects.py b/kanban/api/v1/schemas/projects.py
+index aafeeb440..6f0a590f7 100644
+--- a/kanban/api/v1/schemas/projects.py
++++ b/kanban/api/v1/schemas/projects.py
+@@ -66,6 +66,15 @@ class ProjectCreate(BaseModel):
+         le=3_600_000,
+         description="Default workflow transition gate timeout in milliseconds (1000..3600000)",
+     )
++    default_max_rework_attempts: int = Field(
++        default=3,
++        ge=0,
++        le=20,
++        description=(
++            "Default maximum rework attempts before locking agent transitions "
++            "(0 = disabled, 1..20 = limit)"
++        ),
++    )
+     icon_type: Literal["letters", "emoji"] | None = Field(
+         default=None,
+         description="Optional icon mode ('letters' or 'emoji')",
+@@ -115,6 +124,15 @@ class ProjectPatch(BaseModel):
+             "Updated default workflow gate timeout in milliseconds (1000..3600000, or null)"
+         ),
+     )
++    default_max_rework_attempts: int | None = Field(
++        default=None,
++        ge=0,
++        le=20,
++        description=(
++            "Updated default maximum rework attempts before locking agent transitions "
++            "(0 = disabled, 1..20 = limit)"
++        ),
++    )
+     icon_type: Literal["letters", "emoji"] | None = Field(
+         default=None,
+         description="Updated icon mode ('letters' or 'emoji')",
+@@ -180,6 +198,12 @@ class ProjectResponse(BaseModel):
+         default=None,
+         description="Configured default workflow gate timeout in milliseconds",
+     )
++    default_max_rework_attempts: int = Field(
++        default=3,
++        ge=0,
++        le=20,
++        description="Configured default rework circuit breaker threshold (0 = disabled)",
++    )
+     access_manifest: AccessManifest = Field(
+         description="Anti-enumeration access manifest metadata (S3.4)"
+     )
+diff --git a/kanban/services/issues.py b/kanban/services/issues.py
+index 986fc34ee..9efd10f78 100644
+--- a/kanban/services/issues.py
++++ b/kanban/services/issues.py
+@@ -137,6 +137,10 @@ from kanban.services.issue_provenance import build_issue_provenance
+ from kanban.services.principals import format_principal_handle
+ from kanban.services.projects import get_project_or_404
+ from kanban.workflows.engine import TransitionEngine
++from kanban.workflows.gate_types import (
++    compute_rework_remaining_attempts,
++    resolve_effective_max_rework_attempts,
++)
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Sequence
+@@ -657,6 +661,18 @@ def compute_issue_etag(
+         if issue_resp.latest_gate_verdict
+         else ""
+     )
++    rework_tripped_repr = (
++        issue_resp.rework_tripped_at.isoformat() if issue_resp.rework_tripped_at else ""
++    )
++    rework_rem_repr = (
++        ""
++        if issue_resp.rework_remaining_attempts is None
++        else str(issue_resp.rework_remaining_attempts)
++    )
++    rework_repr = (
++        f"{issue_resp.rework_rejection_streak}:{rework_tripped_repr}:"
++        f"{issue_resp.rework_max_attempts}:{rework_rem_repr}"
++    )
+     custom_fields_repr = (
+         json.dumps(issue_resp.custom_fields, sort_keys=True, separators=(",", ":"))
+         if issue_resp.custom_fields
+@@ -680,6 +696,7 @@ def compute_issue_etag(
+         updated_at_str,
+         pending_gate_repr,
+         latest_verdict_repr,
++        rework_repr,
+         custom_fields_repr,
+     ]
+     raw = "|".join(parts)
+@@ -791,6 +808,18 @@ async def serialize_issue(
+         ]
+     )
+ 
++    rework_streak = int(issue.rework_rejection_streak or 0)
++    rework_tripped_at = issue.rework_tripped_at
++    rework_max_attempts = resolve_effective_max_rework_attempts(
++        hook_max=None,
++        project_default=getattr(project, "default_max_rework_attempts", None),
++    )
++    rework_remaining_attempts = compute_rework_remaining_attempts(
++        rework_streak,
++        rework_max_attempts,
++        is_tripped=rework_tripped_at is not None,
++    )
++
+     res = IssueResponse(
+         id=issue.id,
+         object_id=issue.id,
+@@ -830,6 +859,10 @@ async def serialize_issue(
+         archive_eligibility=archive_eligibility,
+         pending_gate=pending_gate,
+         latest_gate_verdict=latest_gate_verdict,
++        rework_rejection_streak=rework_streak,
++        rework_tripped_at=rework_tripped_at,
++        rework_max_attempts=rework_max_attempts,
++        rework_remaining_attempts=rework_remaining_attempts,
+         custom_fields=custom_fields_map,
+     )
+     res.etag = compute_issue_etag(res, obj.updated_at if obj is not None else None)
+@@ -1514,6 +1547,18 @@ async def serialize_issues_batch(
+             manifest = await _batch_build_access_manifest(session, caller, issue.id, caps, ctx)
+             caps_list = capabilities_to_names(caps)
+ 
++        rework_streak = int(issue.rework_rejection_streak or 0)
++        rework_tripped_at = issue.rework_tripped_at
++        rework_max_attempts = resolve_effective_max_rework_attempts(
++            hook_max=None,
++            project_default=getattr(project, "default_max_rework_attempts", None),
++        )
++        rework_remaining_attempts = compute_rework_remaining_attempts(
++            rework_streak,
++            rework_max_attempts,
++            is_tripped=rework_tripped_at is not None,
++        )
++
+         res = IssueResponse(
+             id=issue.id,
+             object_id=issue.id,
+@@ -1555,6 +1600,10 @@ async def serialize_issues_batch(
+             archive_eligibility=archive_eligibility,
+             pending_gate=pending_gate,
+             latest_gate_verdict=latest_gate_verdict,
++            rework_rejection_streak=rework_streak,
++            rework_tripped_at=rework_tripped_at,
++            rework_max_attempts=rework_max_attempts,
++            rework_remaining_attempts=rework_remaining_attempts,
+             custom_fields=(
+                 None if lod == "summary" else ctx.custom_fields_by_issue.get(issue.id, {})
+             ),
+diff --git a/kanban/services/projects.py b/kanban/services/projects.py
+index c2283f051..3d593855d 100644
+--- a/kanban/services/projects.py
++++ b/kanban/services/projects.py
+@@ -261,6 +261,7 @@ async def serialize_project(
+         default_module_ids=await _default_module_ids(session, project.id),
+         auto_archive_days=project.auto_archive_days,
+         default_gate_timeout_ms=project.default_gate_timeout_ms,
++        default_max_rework_attempts=int(getattr(project, "default_max_rework_attempts", 3)),
+         access_manifest=manifest,
+         capabilities=cap_names,
+         is_project_admin=is_project_admin,
+@@ -361,6 +362,7 @@ async def create_project(
+                     is_benchmark_fixture=body.is_benchmark_fixture,
+                     auto_archive_days=body.auto_archive_days,
+                     default_gate_timeout_ms=body.default_gate_timeout_ms,
++                    default_max_rework_attempts=body.default_max_rework_attempts,
+                     icon_type=icon_type,
+                     icon_emoji=icon_emoji,
+                 )
+@@ -681,6 +683,17 @@ async def update_project(  # noqa: C901, PLR0912, PLR0915
+         }
+         project.default_gate_timeout_ms = body.default_gate_timeout_ms
+ 
++    if (
++        "default_max_rework_attempts" in fields
++        and body.default_max_rework_attempts is not None
++        and body.default_max_rework_attempts != project.default_max_rework_attempts
++    ):
++        changes["default_max_rework_attempts"] = {
++            "old": project.default_max_rework_attempts,
++            "new": body.default_max_rework_attempts,
++        }
++        project.default_max_rework_attempts = body.default_max_rework_attempts
++
+     new_icon_type, new_icon_emoji, icon_changed = resolve_icon_fields(
+         body.icon_type,
+         body.icon_emoji,
+diff --git a/kanban/tests/workflows/test_rework_breaker_bounds_and_warnings.py b/kanban/tests/workflows/test_rework_breaker_bounds_and_warnings.py
+new file mode 100644
+index 000000000..2310160db
+--- /dev/null
++++ b/kanban/tests/workflows/test_rework_breaker_bounds_and_warnings.py
+@@ -0,0 +1,351 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: D102, FBT003, SLF001
++"""Unit tests for KAN-983 rework breaker bounds, countdown warnings, and MCP mapping."""
++
++from __future__ import annotations
++
++import uuid
++from datetime import UTC, datetime
++
++import pytest
++from pydantic import ValidationError
++
++from database.models.projects import Project
++from database.models.workflow import DefaultWorkflowHook, WorkflowTransitionHook
++from kanban.api.v1.admin.default_workflow_hooks import (
++    DefaultWorkflowHookCreateRequest,
++    DefaultWorkflowHookUpdateRequest,
++)
++from kanban.api.v1.issue_workflow import ResetReworkBreakerRequest
++from kanban.api.v1.schemas.issue_provenance import CreatorPrincipalSummary, IssueProvenance
++from kanban.api.v1.schemas.issues import (
++    ArchiveEligibility,
++    IssueResponse,
++    PrioritySummary,
++    StateSummary,
++)
++from kanban.api.v1.schemas.projects import ProjectCreate, ProjectPatch
++from kanban.services.issues import compute_issue_etag
++from kanban.workflows.async_gate import _gate_result_from_row, format_veto_comment
++from kanban.workflows.gate_types import (
++    compute_rework_remaining_attempts,
++    format_rework_countdown_warning,
++    resolve_effective_max_rework_attempts,
++)
++from kanban.workflows.hooks_service import (
++    WorkflowHookCreateRequest,
++    WorkflowHookResponse,
++    WorkflowHookUpdateRequest,
++)
++from mcp.errors import McpErrorCode
++from mcp.internal_client import KanbanApiClient
++from mcp.surfaces.agent.complete_work import _format_complete_response
++from mcp.surfaces.agent.transition_ticket import _format_transition_response
++
++
++def _make_issue_response(**overrides: object) -> IssueResponse:
++    now = datetime.now(UTC)
++    uid = uuid.uuid4()
++    defaults: dict[str, object] = {
++        "id": uid,
++        "object_id": uid,
++        "key": "KAN-1",
++        "summary": "Test issue",
++        "description_markdown": "Body",
++        "description_sha256": "a" * 64,
++        "state": StateSummary(id=uuid.uuid4(), name="In Progress", group="started"),
++        "priority": PrioritySummary(slug="medium", label="Medium"),
++        "board_rank": "a0",
++        "created_by_id": uid,
++        "provenance": IssueProvenance(
++            created_by=CreatorPrincipalSummary(id=str(uid), handle="alice"),
++            original_created_by=CreatorPrincipalSummary(id=str(uid), handle="alice"),
++            overridden=False,
++        ),
++        "capabilities": ["VIEW", "EDIT"],
++        "created_at": now,
++        "updated_at": now,
++        "archive_eligibility": ArchiveEligibility(allowed=False, reason="active"),
++    }
++    defaults.update(overrides)
++    return IssueResponse(**defaults)  # type: ignore[arg-type]
++
++
++class TestReworkBreakerHelpers:
++    """Tests for resolve_effective_max_rework_attempts and warning formatters."""
++
++    def test_precedence_and_zero_not_falsy(self) -> None:
++        assert resolve_effective_max_rework_attempts(0, 5) == 0
++        assert resolve_effective_max_rework_attempts(None, 0) == 0
++        assert resolve_effective_max_rework_attempts(None, None) == 3
++        assert resolve_effective_max_rework_attempts(7, 2) == 7
++        assert resolve_effective_max_rework_attempts(None, 12) == 12
++        assert resolve_effective_max_rework_attempts(None, None, fallback=5) == 5
++
++    def test_clamping_and_bool_guard(self) -> None:
++        assert resolve_effective_max_rework_attempts(-5, 3) == 0
++        assert resolve_effective_max_rework_attempts(99, 3) == 20
++        assert resolve_effective_max_rework_attempts(True, 4) == 4  # type: ignore[arg-type]
++        assert resolve_effective_max_rework_attempts(False, 6) == 6  # type: ignore[arg-type]
++
++    def test_remaining_attempts(self) -> None:
++        assert compute_rework_remaining_attempts(0, 0) is None
++        assert compute_rework_remaining_attempts(5, 0, is_tripped=True) is None
++        assert compute_rework_remaining_attempts(1, 3) == 2
++        assert compute_rework_remaining_attempts(2, 3) == 1
++        assert compute_rework_remaining_attempts(3, 3) == 0
++        assert compute_rework_remaining_attempts(1, 3, is_tripped=True) == 0
++        assert compute_rework_remaining_attempts(10, 3) == 0
++
++    def test_countdown_warning_messages(self) -> None:
++        assert format_rework_countdown_warning(1, 0, is_tripped=False) is None
++        assert format_rework_countdown_warning(1, 0, is_tripped=True) is None
++        assert format_rework_countdown_warning(1, 3, is_tripped=False) == (
++            "This ticket will become locked, requiring human intervention, "
++            "in 2 more failed attempts"
++        )
++        assert format_rework_countdown_warning(2, 3, is_tripped=False) == (
++            "This ticket will become locked, requiring human intervention, "
++            "in 1 more failed attempt"
++        )
++        assert (
++            format_rework_countdown_warning(3, 3, is_tripped=False)
++            == "This ticket is now locked and requires human intervention to clear"
++        )
++        assert (
++            format_rework_countdown_warning(1, 3, is_tripped=True)
++            == "This ticket is now locked and requires human intervention to clear"
++        )
++
++    def test_format_veto_comment_with_and_without_warning(self) -> None:
++        without = format_veto_comment(
++            "rc-gate", "in_app_sdk", "In Progress", "Done", "Missing proof"
++        )
++        assert "> Warning:" not in without
++
++        warning = format_rework_countdown_warning(2, 3, is_tripped=False)
++        with_warn = format_veto_comment(
++            "rc-gate",
++            "in_app_sdk",
++            "In Progress",
++            "Done",
++            "Missing proof",
++            grade="F",
++            rework_warning=warning,
++        )
++        assert "> Warning: This ticket will become locked" in with_warn
++        assert "1 more failed attempt" in with_warn
++
++
++class TestSchemasAndOrmMetadata:
++    """Tests for 0..20 schema bounds, explicit null PATCH semantics, and ORM metadata."""
++
++    def test_project_schemas_bounds(self) -> None:
++        p0 = ProjectCreate(identifier="KAN", name="Alpha", default_max_rework_attempts=0)
++        assert p0.default_max_rework_attempts == 0
++        p20 = ProjectCreate(identifier="KAN", name="Alpha", default_max_rework_attempts=20)
++        assert p20.default_max_rework_attempts == 20
++        assert ProjectCreate(identifier="KAN", name="Alpha").default_max_rework_attempts == 3
++
++        with pytest.raises(ValidationError):
++            ProjectCreate(identifier="KAN", name="Alpha", default_max_rework_attempts=-1)
++        with pytest.raises(ValidationError):
++            ProjectCreate(identifier="KAN", name="Alpha", default_max_rework_attempts=21)
++
++        assert ProjectPatch(default_max_rework_attempts=0).default_max_rework_attempts == 0
++        with pytest.raises(ValidationError):
++            ProjectPatch(default_max_rework_attempts=21)
++
++    def test_workflow_hook_schemas_bounds_and_null_distinction(self) -> None:
++        h_default = WorkflowHookCreateRequest(
++            name="Gate",
++            to_state="Done",
++            hook_kind="agent_interceptor",
++            agent="reality-checker",
++        )
++        assert h_default.max_rework_attempts is None
++
++        h_zero = WorkflowHookCreateRequest(
++            name="Gate",
++            to_state="Done",
++            hook_kind="agent_interceptor",
++            agent="reality-checker",
++            max_rework_attempts=0,
++        )
++        assert h_zero.max_rework_attempts == 0
++
++        with pytest.raises(ValidationError):
++            WorkflowHookCreateRequest(
++                name="Gate",
++                to_state="Done",
++                hook_kind="agent_interceptor",
++                agent="reality-checker",
++                max_rework_attempts=-1,
++            )
++        with pytest.raises(ValidationError):
++            WorkflowHookCreateRequest(
++                name="Gate",
++                to_state="Done",
++                hook_kind="agent_interceptor",
++                agent="reality-checker",
++                max_rework_attempts=21,
++            )
++
++        patch_omitted = WorkflowHookUpdateRequest(name="Renamed")
++        assert "max_rework_attempts" not in patch_omitted.model_fields_set
++
++        patch_null = WorkflowHookUpdateRequest(max_rework_attempts=None)
++        assert "max_rework_attempts" in patch_null.model_fields_set
++        assert patch_null.max_rework_attempts is None
++
++        resp = WorkflowHookResponse(
++            id=str(uuid.uuid4()),
++            name="Gate",
++            from_state=None,
++            to_state="Done",
++            hook_kind="agent_interceptor",
++            sort_rank="a0",
++            failure_policy="fail_closed",
++            manifest_sha256="a" * 64,
++            is_enabled=True,
++            allowed_mutable_fields=[],
++            max_rework_attempts=0,
++            effective_max_rework_attempts=0,
++        )
++        assert resp.max_rework_attempts == 0
++        assert resp.effective_max_rework_attempts == 0
++
++    def test_default_workflow_hook_schemas_allow_zero(self) -> None:
++        create = DefaultWorkflowHookCreateRequest(
++            name="Sys Gate",
++            scope_kind="system",
++            to_state_name="Done",
++            agent_slug="reality-checker",
++            max_rework_attempts=0,
++        )
++        assert create.max_rework_attempts == 0
++        upd = DefaultWorkflowHookUpdateRequest(max_rework_attempts=0)
++        assert upd.max_rework_attempts == 0
++
++        with pytest.raises(ValidationError):
++            DefaultWorkflowHookCreateRequest(
++                name="Sys Gate",
++                scope_kind="system",
++                to_state_name="Done",
++                agent_slug="reality-checker",
++                max_rework_attempts=-1,
++            )
++        with pytest.raises(ValidationError):
++            DefaultWorkflowHookUpdateRequest(max_rework_attempts=21)
++
++    def test_reset_rework_breaker_request_note_bounds(self) -> None:
++        assert ResetReworkBreakerRequest().note is None
++        assert ResetReworkBreakerRequest(note="Cleared after manual fix").note == (
++            "Cleared after manual fix"
++        )
++        with pytest.raises(ValidationError):
++            ResetReworkBreakerRequest(note="x" * 501)
++
++    def test_issue_response_fields_and_etag(self) -> None:
++        base = _make_issue_response()
++        assert base.rework_rejection_streak == 0
++        assert base.rework_tripped_at is None
++        assert base.rework_max_attempts == 3
++        assert base.rework_remaining_attempts is None
++
++        updated = _make_issue_response(
++            id=base.id,
++            object_id=base.object_id,
++            created_by_id=base.created_by_id,
++            state=base.state,
++            priority=base.priority,
++            provenance=base.provenance,
++            created_at=base.created_at,
++            updated_at=base.updated_at,
++            rework_rejection_streak=2,
++            rework_max_attempts=3,
++            rework_remaining_attempts=1,
++        )
++        assert compute_issue_etag(base, base.updated_at) != compute_issue_etag(
++            updated, updated.updated_at
++        )
++
++    def test_orm_column_and_constraint_parity(self) -> None:
++        proj_col = Project.__table__.c.default_max_rework_attempts
++        assert proj_col.nullable is False
++        proj_checks = {c.name for c in Project.__table__.constraints if c.name}
++        assert "chk_projects_default_max_rework_attempts" in proj_checks
++
++        hook_col = WorkflowTransitionHook.__table__.c.max_rework_attempts
++        assert hook_col.nullable is True
++        hook_checks = {c.name for c in WorkflowTransitionHook.__table__.constraints if c.name}
++        assert "ck_workflow_transition_hooks_max_rework" in hook_checks
++
++        tpl_checks = {c.name for c in DefaultWorkflowHook.__table__.constraints if c.name}
++        assert "chk_default_workflow_hooks_max_rework" in tpl_checks
++
++
++class TestMcpReworkMappingAndFormatting:
++    """Tests for MCP error code mapping and rework warning propagation."""
++
++    def test_resolve_error_code_rework_loop_limit(self) -> None:
++        assert (
++            KanbanApiClient._resolve_error_code(409, "", "REWORK_LOOP_LIMIT_EXCEEDED")
++            == McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED
++        )
++        assert (
++            KanbanApiClient._resolve_error_code(
++                409, "https://kanban.local/errors/rework-loop-limit-exceeded", ""
++            )
++            == McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED
++        )
++
++    def test_gate_result_from_row_forwards_rework_fields(self) -> None:
++        exec_id = uuid.uuid4()
++        res = _gate_result_from_row(
++            exec_id,
++            "rejected",
++            {
++                "decision": "reject",
++                "reason": "Fix tests",
++                "rework_rejection_streak": 2,
++                "rework_max_attempts": 3,
++                "rework_remaining_attempts": 1,
++                "rework_warning": "1 more failed attempt",
++            },
++        )
++        assert res["rework_rejection_streak"] == 2
++        assert res["rework_max_attempts"] == 3
++        assert res["rework_remaining_attempts"] == 1
++        assert res["rework_warning"] == "1 more failed attempt"
++
++    def test_mcp_rejected_responses_include_rework_fields(self) -> None:
++        warning = (
++            "This ticket will become locked, requiring human intervention, "
++            "in 1 more failed attempt"
++        )
++        gate = {
++            "passed": False,
++            "verdict": "reject",
++            "grade": "F",
++            "comment": "Fix tests",
++            "findings": ["a.py"],
++            "rework_warning": warning,
++            "rework_rejection_streak": 2,
++            "rework_max_attempts": 3,
++            "rework_remaining_attempts": 1,
++        }
++        cw = _format_complete_response(
++            {"key": "KAN-1", "state": "In Progress", "gate": gate}, "KAN-1"
++        )
++        assert cw["rework_warning"] == warning
++        assert cw["rework_remaining_attempts"] == 1
++        assert cw["rework_rejection_streak"] == 2
++        assert cw["rework_max_attempts"] == 3
++
++        tr = _format_transition_response(
++            {"key": "KAN-1", "state": "In Progress", "gate": gate}, "KAN-1", "Done"
++        )
++        assert tr["rework_warning"] == warning
++        assert tr["rework_remaining_attempts"] == 1
+diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
+index 67c85f510..f1a26eb6f 100644
+--- a/kanban/workflows/async_gate.py
++++ b/kanban/workflows/async_gate.py
+@@ -48,7 +48,10 @@ from kanban.workflows.gate_types import (
+     GateDecision,
+     GateEventType,
+     LinkSpec,
++    compute_rework_remaining_attempts,
++    format_rework_countdown_warning,
+     resolve_effective_gate_timeout_ms,
++    resolve_effective_max_rework_attempts,
+ )
+ from kanban.workflows.manifest import compute_hook_manifest_sha256
+ from kanban.workflows.mutations import apply_field_updates, validate_field_updates
+@@ -195,6 +198,7 @@ def format_veto_comment(  # noqa: PLR0913
+     reason_markdown: str,
+     *,
+     grade: str | None = None,
++    rework_warning: str | None = None,
+ ) -> str:
+     """Format normalized, scrubbed veto comment capped at 16,384 bytes."""
+     header = (
+@@ -206,6 +210,8 @@ def format_veto_comment(  # noqa: PLR0913
+     capped = scrubbed[:MAX_VETO_COMMENT_BYTES]
+     if grade:
+         capped = f"Grade: {grade}\n\n{capped}"
++    if rework_warning:
++        capped = f"{capped}\n\n> Warning: {rework_warning}"
+     return f"{header}\n\n{capped}"
+ 
+ 
+@@ -1080,10 +1086,40 @@ class GateCoordinator:
+ 
+         # 4. Handle REJECT verdict
+         if decision.decision == "reject":
+-            max_rework = getattr(hook, "max_rework_attempts", 3) or 3
+-            issue.rework_rejection_streak = (issue.rework_rejection_streak or 0) + 1
+-            if issue.rework_rejection_streak >= max_rework:
+-                issue.rework_tripped_at = now
++            project_default_rework = (
++                getattr(project, "default_max_rework_attempts", None)
++                if project is not None
++                else None
++            )
++            max_rework = resolve_effective_max_rework_attempts(
++                hook_max=getattr(hook, "max_rework_attempts", None),
++                project_default=project_default_rework,
++            )
++            if max_rework > 0:
++                issue.rework_rejection_streak = (issue.rework_rejection_streak or 0) + 1
++                if issue.rework_rejection_streak >= max_rework:
++                    issue.rework_tripped_at = now
++                is_tripped = issue.rework_tripped_at is not None
++                rework_warning = format_rework_countdown_warning(
++                    issue.rework_rejection_streak,
++                    max_rework,
++                    is_tripped=is_tripped,
++                )
++            else:
++                is_tripped = False
++                rework_warning = None
++
++            rework_streak = int(issue.rework_rejection_streak or 0)
++            rework_remaining = compute_rework_remaining_attempts(
++                rework_streak,
++                max_rework,
++                is_tripped=is_tripped,
++            )
++            rework_tripped_iso = (
++                issue.rework_tripped_at.isoformat()
++                if issue.rework_tripped_at is not None
++                else None
++            )
+ 
+             duration_us = int(decision.latency_ms * 1000)
+             reason_preview = format_reason_preview(decision.reason_markdown)
+@@ -1097,6 +1133,11 @@ class GateCoordinator:
+                 "verdict_sha256": verdict_hex,
+                 "cited_files": list(decision.cited_files),
+                 "grade": decision.grade,
++                "rework_rejection_streak": rework_streak,
++                "rework_max_attempts": max_rework,
++                "rework_remaining_attempts": rework_remaining,
++                "rework_tripped_at": rework_tripped_iso,
++                "rework_warning": rework_warning,
+             }
+ 
+             execution.status = "rejected"
+@@ -1108,6 +1149,11 @@ class GateCoordinator:
+                 "latency_ms": decision.latency_ms,
+                 "cited_files": list(decision.cited_files),
+                 "grade": decision.grade,
++                "rework_rejection_streak": rework_streak,
++                "rework_max_attempts": max_rework,
++                "rework_remaining_attempts": rework_remaining,
++                "rework_tripped_at": rework_tripped_iso,
++                "rework_warning": rework_warning,
+             }
+             execution.completed_at = now
+ 
+@@ -1126,6 +1172,7 @@ class GateCoordinator:
+                     to_name,
+                     decision.reason_markdown,
+                     grade=decision.grade,
++                    rework_warning=rework_warning,
+                 )
+                 veto_body = (
+                     f"{veto_body}\n\n"
+@@ -1171,6 +1218,11 @@ class GateCoordinator:
+                         "tool_call_count": tool_call_count,
+                         "has_transcript": has_transcript,
+                         "transcript_url": build_transcript_api_url(issue.id, execution.id),
++                        "rework_rejection_streak": rework_streak,
++                        "rework_max_attempts": max_rework,
++                        "rework_remaining_attempts": rework_remaining,
++                        "rework_tripped_at": rework_tripped_iso,
++                        "rework_warning": rework_warning,
+                     },
+                 )
+ 
+@@ -1206,6 +1258,11 @@ class GateCoordinator:
+                     "latency_ms": decision.latency_ms,
+                     "verdict_sha256": verdict_hex,
+                     "reason_preview": reason_preview,
++                    "rework_rejection_streak": rework_streak,
++                    "rework_max_attempts": max_rework,
++                    "rework_remaining_attempts": rework_remaining,
++                    "rework_tripped_at": rework_tripped_iso,
++                    "rework_warning": rework_warning,
+                 },
+             )
+ 
+@@ -2249,7 +2306,7 @@ def _gate_result_from_row(
+             "execution_id": str(execution_id),
+         }
+     if status in ("approved", "rejected"):
+-        return {
++        out: dict[str, Any] = {
+             "grade": grade,
+             "passed": status == "approved",
+             "status": status,
+@@ -2258,6 +2315,16 @@ def _gate_result_from_row(
+             "findings": list(findings),
+             "execution_id": str(execution_id),
+         }
++        for rw_key in (
++            "rework_rejection_streak",
++            "rework_max_attempts",
++            "rework_remaining_attempts",
++            "rework_tripped_at",
++            "rework_warning",
++        ):
++            if rw_key in verdict and verdict[rw_key] is not None:
++                out[rw_key] = verdict[rw_key]
++        return out
+     return {
+         "grade": grade,
+         "passed": False,
+diff --git a/kanban/workflows/engine.py b/kanban/workflows/engine.py
+index f74bfdd0f..abeb31ce4 100644
+--- a/kanban/workflows/engine.py
++++ b/kanban/workflows/engine.py
+@@ -36,6 +36,11 @@ from kanban.security.permissions import Capability, evaluate_capabilities
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.services.issue_keys import resolve_issue_ref
+ from kanban.settings import get_settings, resolve_air_gap_mode
++from kanban.workflows.gate_types import (
++    compute_rework_remaining_attempts,
++    format_rework_countdown_warning,
++    resolve_effective_max_rework_attempts,
++)
+ from kanban.workflows.manifest import compute_hook_manifest_sha256
+ from kanban.workflows.mutations import apply_field_updates, validate_field_updates
+ 
+@@ -716,10 +721,43 @@ class TransitionEngine:
+                 continue
+ 
+             if is_reject:
+-                max_rework = getattr(hook, "max_rework_attempts", 3) or 3
+-                issue.rework_rejection_streak = (issue.rework_rejection_streak or 0) + 1
+-                if issue.rework_rejection_streak >= max_rework:
+-                    issue.rework_tripped_at = dt.datetime.now(dt.UTC)
++                project = await session.get(Project, issue.project_id)
++                project_default_rework = (
++                    getattr(project, "default_max_rework_attempts", None)
++                    if project is not None
++                    else None
++                )
++                max_rework = resolve_effective_max_rework_attempts(
++                    hook_max=getattr(hook, "max_rework_attempts", None),
++                    project_default=project_default_rework,
++                )
++                now = dt.datetime.now(dt.UTC)
++                if max_rework > 0:
++                    issue.rework_rejection_streak = (issue.rework_rejection_streak or 0) + 1
++                    if issue.rework_rejection_streak >= max_rework:
++                        issue.rework_tripped_at = now
++                    is_tripped = issue.rework_tripped_at is not None
++                    rework_warning = format_rework_countdown_warning(
++                        issue.rework_rejection_streak,
++                        max_rework,
++                        is_tripped=is_tripped,
++                    )
++                else:
++                    is_tripped = False
++                    rework_warning = None
++
++                rework_streak = int(issue.rework_rejection_streak or 0)
++                rework_remaining = compute_rework_remaining_attempts(
++                    rework_streak,
++                    max_rework,
++                    is_tripped=is_tripped,
++                )
++                rework_tripped_iso = (
++                    issue.rework_tripped_at.isoformat()
++                    if issue.rework_tripped_at is not None
++                    else None
++                )
++
+                 raw_reason = str(output_json.get("reason") or "Transition rejected by hook")
+                 clean_reason = raw_reason.strip()[:2000]
+                 await self._record_invocation(
+@@ -729,22 +767,45 @@ class TransitionEngine:
+                     hook=hook,
+                     status="rejected",
+                     error_code=None,
+-                    output_json={"decision": "reject", "reason": clean_reason},
++                    output_json={
++                        "decision": "reject",
++                        "reason": clean_reason,
++                        "rework_rejection_streak": rework_streak,
++                        "rework_max_attempts": max_rework,
++                        "rework_remaining_attempts": rework_remaining,
++                        "rework_tripped_at": rework_tripped_iso,
++                        "rework_warning": rework_warning,
++                    },
+                     duration_us=duration_us,
+                 )
+                 execution.status = "rejected"
+                 execution.verdict_json = {
+                     "decision": "reject",
+                     "reason": clean_reason,
++                    "rework_rejection_streak": rework_streak,
++                    "rework_max_attempts": max_rework,
++                    "rework_remaining_attempts": rework_remaining,
++                    "rework_tripped_at": rework_tripped_iso,
++                    "rework_warning": rework_warning,
+                 }
+-                execution.completed_at = dt.datetime.now(dt.UTC)
++                execution.completed_at = now
+                 await session.flush()
++                extra_payload: dict[str, Any] = {
++                    "hook_name": hook.name,
++                    "reason": clean_reason,
++                    "rework_rejection_streak": rework_streak,
++                    "rework_max_attempts": max_rework,
++                    "rework_remaining_attempts": rework_remaining,
++                    "rework_tripped_at": rework_tripped_iso,
++                }
++                if rework_warning is not None:
++                    extra_payload["rework_warning"] = rework_warning
+                 raise ProblemException(
+                     code="TRANSITION_REJECTED_BY_HOOK",
+                     status=422,
+                     title="Transition Rejected by Hook",
+                     detail=clean_reason,
+-                    extra={"hook_name": hook.name, "reason": clean_reason},
++                    extra=extra_payload,
+                 )
+ 
+             # Mutator field_updates validation and application
+diff --git a/kanban/workflows/gate_types.py b/kanban/workflows/gate_types.py
+index 585ccdccf..df108c691 100644
+--- a/kanban/workflows/gate_types.py
++++ b/kanban/workflows/gate_types.py
+@@ -13,6 +13,8 @@ if TYPE_CHECKING:
+ 
+ MAX_GATE_TIMEOUT_MS: Final[int] = 3_600_000
+ DEFAULT_RC_DONE_GATE_TIMEOUT_MS: Final[int] = 1_800_000
++MAX_REWORK_ATTEMPTS: Final[int] = 20
++DEFAULT_MAX_REWORK_ATTEMPTS: Final[int] = 3
+ 
+ 
+ class GateEventType(StrEnum):
+@@ -80,6 +82,66 @@ def resolve_effective_gate_timeout_ms(
+     return max(1000, min(MAX_GATE_TIMEOUT_MS, int(selected)))
+ 
+ 
++def resolve_effective_max_rework_attempts(
++    hook_max: int | None = None,
++    project_default: int | None = None,
++    fallback: int = DEFAULT_MAX_REWORK_ATTEMPTS,
++) -> int:
++    """Resolve effective rework breaker limit with explicit None checks (0 means disabled).
++
++    Precedence: hook_max -> project_default -> fallback (3), clamped to [0, 20].
++    """
++    selected: int
++    if isinstance(hook_max, int) and not isinstance(hook_max, bool):
++        selected = hook_max
++    elif isinstance(project_default, int) and not isinstance(project_default, bool):
++        selected = project_default
++    elif not isinstance(fallback, bool):
++        selected = fallback
++    else:
++        selected = DEFAULT_MAX_REWORK_ATTEMPTS
++    return max(0, min(MAX_REWORK_ATTEMPTS, int(selected)))
++
++
++def compute_rework_remaining_attempts(
++    streak: int,
++    max_attempts: int,
++    *,
++    is_tripped: bool = False,
++) -> int | None:
++    """Return remaining failed attempts before lockout, or None when breaker is disabled."""
++    if max_attempts <= 0:
++        return None
++    if is_tripped:
++        return 0
++    return max(0, max_attempts - max(0, streak))
++
++
++def format_rework_countdown_warning(
++    streak: int,
++    max_attempts: int,
++    *,
++    is_tripped: bool,
++) -> str | None:
++    """Format human-facing countdown warning when rework breaker is enabled."""
++    if max_attempts <= 0:
++        return None
++    if is_tripped:
++        return "This ticket is now locked and requires human intervention to clear"
++    remaining = max(0, max_attempts - streak)
++    if remaining == 0:
++        return "This ticket is now locked and requires human intervention to clear"
++    if remaining == 1:
++        return (
++            "This ticket will become locked, requiring human intervention, "
++            "in 1 more failed attempt"
++        )
++    return (
++        f"This ticket will become locked, requiring human intervention, "
++        f"in {remaining} more failed attempts"
++    )
++
++
+ @dataclass(frozen=True)
+ class GateDecision:
+     """Parsed and validated decision produced by an AI transition gate."""
+diff --git a/kanban/workflows/hooks_service.py b/kanban/workflows/hooks_service.py
+index 0fac0ca1b..d6f816273 100644
+--- a/kanban/workflows/hooks_service.py
++++ b/kanban/workflows/hooks_service.py
+@@ -22,7 +22,11 @@ from kanban.api.problems import ProblemException, not_found
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.services.projects import get_project_or_404
+ from kanban.workflows.builtins import seed_builtin_wasm
+-from kanban.workflows.gate_types import resolve_effective_gate_timeout_ms
++from kanban.workflows.gate_types import (
++    DEFAULT_MAX_REWORK_ATTEMPTS,
++    resolve_effective_gate_timeout_ms,
++    resolve_effective_max_rework_attempts,
++)
+ from kanban.workflows.manifest import compute_hook_manifest_sha256
+ from kanban.workflows.mutations import IMMUTABLE_FIELDS, is_in_mutable_universe
+ 
+@@ -77,6 +81,15 @@ class WorkflowHookCreateRequest(BaseModel):
+         le=3_600_000,
+         description="Optional timeout in milliseconds (1000..3600000)",
+     )
++    max_rework_attempts: int | None = Field(
++        default=None,
++        ge=0,
++        le=20,
++        description=(
++            "Optional rework breaker threshold (null = inherit project default, "
++            "0 = disabled, 1..20 = limit)"
++        ),
++    )
+     description: str | None = Field(
+         default=None,
+         max_length=1000,
+@@ -95,6 +108,7 @@ class WorkflowHookUpdateRequest(BaseModel):
+     wasm_module_sha256: str | None = Field(default=None)
+     agent: str | None = Field(default=None)
+     timeout_ms: int | None = Field(default=None, ge=1000, le=3_600_000)
++    max_rework_attempts: int | None = Field(default=None, ge=0, le=20)
+     description: str | None = Field(default=None, max_length=1000)
+ 
+ 
+@@ -140,6 +154,8 @@ class WorkflowHookResponse(BaseModel):
+     cli_args: list[str] | None = None
+     timeout_ms: int | None = None
+     effective_timeout_ms: int = 60000
++    max_rework_attempts: int | None = None
++    effective_max_rework_attempts: int = DEFAULT_MAX_REWORK_ATTEMPTS
+     repo_binding_slug: str | None = None
+     repo_access_mode: str | None = None
+     mcp_access_summary: str | None = None
+@@ -435,17 +451,26 @@ class WorkflowHookService:
+                     )
+                     repo_binding_slug = (await session.execute(repo_stmt)).scalar_one_or_none()
+ 
+-        proj_stmt = select(Project.default_gate_timeout_ms).where(
++        proj_stmt = select(
++            Project.default_gate_timeout_ms,
++            Project.default_max_rework_attempts,
++        ).where(
+             Project.id == hook.project_id,
+             Project.workspace_id == hook.workspace_id,
+         )
+-        proj_timeout = (await session.execute(proj_stmt)).scalar_one_or_none()
++        proj_row = (await session.execute(proj_stmt)).first()
++        proj_timeout = proj_row[0] if proj_row is not None else None
++        proj_max_rework = proj_row[1] if proj_row is not None else None
+ 
+         effective_timeout_ms = resolve_effective_gate_timeout_ms(
+             hook_timeout_ms=hook.timeout_ms,
+             project_default_timeout_ms=proj_timeout,
+             agent_timeout_ms=agent_timeout,
+         )
++        effective_max_rework_attempts = resolve_effective_max_rework_attempts(
++            hook_max=hook.max_rework_attempts,
++            project_default=proj_max_rework,
++        )
+ 
+         wasm_hex = hook.wasm_module_sha256.hex() if hook.wasm_module_sha256 else None
+         manifest_hex = hook.manifest_sha256.hex()
+@@ -483,6 +508,8 @@ class WorkflowHookService:
+             mcp_access_summary=mcp_summary,
+             timeout_ms=hook.timeout_ms,
+             effective_timeout_ms=effective_timeout_ms,
++            max_rework_attempts=hook.max_rework_attempts,
++            effective_max_rework_attempts=effective_max_rework_attempts,
+             repo_binding_slug=repo_binding_slug,
+             repo_access_mode=repo_access_mode,
+             inherited_from_template_id=hook.inherited_from_template_id,
+@@ -721,6 +748,7 @@ class WorkflowHookService:
+             failure_policy=payload.failure_policy,
+             manifest_sha256=manifest_sha,
+             timeout_ms=payload.timeout_ms,
++            max_rework_attempts=payload.max_rework_attempts,
+         )
+         session.add(hook)
+         await session.flush()
+@@ -882,6 +910,9 @@ class WorkflowHookService:
+         if "timeout_ms" in payload.model_fields_set:
+             hook.timeout_ms = payload.timeout_ms
+ 
++        if "max_rework_attempts" in payload.model_fields_set:
++            hook.max_rework_attempts = payload.max_rework_attempts
++
+         if needs_manifest_recompute:
+             new_manifest_sha = compute_hook_manifest_sha256(
+                 from_state_id=hook.from_state_id,
+diff --git a/mcp/errors.py b/mcp/errors.py
+index 28667d0cc..efccbdddc 100644
+--- a/mcp/errors.py
++++ b/mcp/errors.py
+@@ -67,6 +67,7 @@ class McpErrorCode(StrEnum):
+     USE_COMPLETE_WORK = "USE_COMPLETE_WORK"
+     OPEN_CHILD_BLOCKERS = "OPEN_CHILD_BLOCKERS"
+     QA_VERDICT_NOT_READY = "QA_VERDICT_NOT_READY"
++    REWORK_LOOP_LIMIT_EXCEEDED = "REWORK_LOOP_LIMIT_EXCEEDED"
+     TRANSITION_HELD = "TRANSITION_HELD"
+     TRANSITION_PENDING = "TRANSITION_PENDING"
+     ACTION_NOT_AVAILABLE = "ACTION_NOT_AVAILABLE"
+diff --git a/mcp/internal_client.py b/mcp/internal_client.py
+index df59ec6c7..a53e1f5ff 100644
+--- a/mcp/internal_client.py
++++ b/mcp/internal_client.py
+@@ -899,6 +899,7 @@ class KanbanApiClient:
+             "INVALID_TRANSITION": McpErrorCode.INVALID_TRANSITION,
+             "INVALID_CYCLE_TRANSITION": McpErrorCode.INVALID_TRANSITION,
+             "OPEN_CHILD_BLOCKERS": McpErrorCode.OPEN_CHILD_BLOCKERS,
++            "REWORK_LOOP_LIMIT_EXCEEDED": McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED,
+             "TRANSITION_HELD": McpErrorCode.TRANSITION_HELD,
+             "TRANSITION_PENDING": McpErrorCode.TRANSITION_PENDING,
+             "GROUP_CYCLE_REJECTED": McpErrorCode.GROUP_CYCLE_REJECTED,
+@@ -955,6 +956,7 @@ class KanbanApiClient:
+             "USE_COMPLETE_WORK": McpErrorCode.USE_COMPLETE_WORK,
+             "OPEN_CHILD_BLOCKERS": McpErrorCode.OPEN_CHILD_BLOCKERS,
+             "QA_VERDICT_NOT_READY": McpErrorCode.QA_VERDICT_NOT_READY,
++            "REWORK_LOOP_LIMIT_EXCEEDED": McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED,
+             "INVALID_TRANSITION": McpErrorCode.INVALID_TRANSITION,
+             "TRANSITION_HELD": McpErrorCode.TRANSITION_HELD,
+             "TRANSITION_PENDING": McpErrorCode.TRANSITION_PENDING,
+@@ -1004,6 +1006,7 @@ class KanbanApiClient:
+             "use-complete-work": McpErrorCode.USE_COMPLETE_WORK,
+             "open-child-blockers": McpErrorCode.OPEN_CHILD_BLOCKERS,
+             "qa-verdict-not-ready": McpErrorCode.QA_VERDICT_NOT_READY,
++            "rework-loop-limit-exceeded": McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED,
+             "invalid-transition": McpErrorCode.INVALID_TRANSITION,
+             "transition-held": McpErrorCode.TRANSITION_HELD,
+             "group-cycle-rejected": McpErrorCode.GROUP_CYCLE_REJECTED,
+diff --git a/mcp/surfaces/agent/complete_work.py b/mcp/surfaces/agent/complete_work.py
+index a87244bc7..ba95dd659 100644
+--- a/mcp/surfaces/agent/complete_work.py
++++ b/mcp/surfaces/agent/complete_work.py
+@@ -257,7 +257,7 @@ def _format_complete_response(resp_data: dict[str, Any], identifier: str) -> dic
+             if gate_result.get("grade"):
+                 out["grade"] = gate_result["grade"]
+             return out
+-        return {
++        rejected_out: dict[str, Any] = {
+             "key": key,
+             "state": state_str or to_str or resolved_state,
+             "verdict": gate_result.get("verdict"),
+@@ -265,6 +265,16 @@ def _format_complete_response(resp_data: dict[str, Any], identifier: str) -> dic
+             "comment": str(gate_result.get("comment", "")),
+             "findings": list(gate_result.get("findings") or []),
+         }
++        for rw_key in (
++            "rework_warning",
++            "rework_rejection_streak",
++            "rework_max_attempts",
++            "rework_remaining_attempts",
++            "rework_tripped_at",
++        ):
++            if gate_result.get(rw_key) is not None:
++                rejected_out[rw_key] = gate_result[rw_key]
++        return rejected_out
+ 
+     if "execution_id" in resp_data and "active_agent" in resp_data:
+         return {
+diff --git a/mcp/surfaces/agent/transition_ticket.py b/mcp/surfaces/agent/transition_ticket.py
+index ad71a0132..6ab08bbd2 100644
+--- a/mcp/surfaces/agent/transition_ticket.py
++++ b/mcp/surfaces/agent/transition_ticket.py
+@@ -205,7 +205,7 @@ def _format_transition_response(
+     if isinstance(gate_result, dict) and gate_result.get("error_code") != "GATE_TIMEOUT":
+         if bool(gate_result.get("passed")):
+             return {"key": key, "state": resolved_state}
+-        return {
++        rejected_out: dict[str, Any] = {
+             "key": key,
+             "state": resolved_state,
+             "verdict": gate_result.get("verdict"),
+@@ -213,6 +213,16 @@ def _format_transition_response(
+             "comment": str(gate_result.get("comment", "")),
+             "findings": list(gate_result.get("findings") or []),
+         }
++        for rw_key in (
++            "rework_warning",
++            "rework_rejection_streak",
++            "rework_max_attempts",
++            "rework_remaining_attempts",
++            "rework_tripped_at",
++        ):
++            if gate_result.get(rw_key) is not None:
++                rejected_out[rw_key] = gate_result[rw_key]
++        return rejected_out
+ 
+     if "execution_id" in resp_data and "active_agent" in resp_data:
+         return {
+diff --git a/mcp/tests/agent/test_complete_work.py b/mcp/tests/agent/test_complete_work.py
+index ccfb02643..024562dd1 100644
+--- a/mcp/tests/agent/test_complete_work.py
++++ b/mcp/tests/agent/test_complete_work.py
+@@ -5,7 +5,7 @@
+ from __future__ import annotations
+ 
+ from typing import Any
+-from unittest.mock import AsyncMock
++from unittest.mock import AsyncMock, MagicMock
+ 
+ import jsonschema
+ import pytest
+@@ -202,3 +202,35 @@ async def test_mcp_complete_work_allows_failed_and_needs_work_substrings_and_nul
+     )
+     assert res["status"] == "pending_gate"
+     assert res["key"] == "KAN-616"
++
++
++@pytest.mark.asyncio
++async def test_complete_work_rejected_includes_rework_warning() -> None:
++    """Ensure rejected complete_work receipts preserve rework breaker warning metadata."""
++    client = MagicMock()
++    client.request = AsyncMock(
++        return_value={
++            "key": "KAN-983",
++            "state": {"name": "In Progress"},
++            "gate": {
++                "passed": False,
++                "verdict": "reject",
++                "grade": "F",
++                "comment": "Needs more proof",
++                "findings": [],
++                "rework_warning": (
++                    "This ticket will become locked, requiring human intervention, "
++                    "in 1 more failed attempt"
++                ),
++                "rework_rejection_streak": 2,
++                "rework_max_attempts": 3,
++                "rework_remaining_attempts": 1,
++            },
++        }
++    )
++    res = await complete_work({"identifier": "KAN-983", "summary": "Done"}, client=client)
++    assert res["key"] == "KAN-983"
++    assert res["rework_remaining_attempts"] == 1
++    assert res["rework_rejection_streak"] == 2
++    assert res["rework_max_attempts"] == 3
++    assert "1 more failed attempt" in res["rework_warning"]

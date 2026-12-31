@@ -1,0 +1,11 @@
+=== kanban-ctl db check-migrations --static-only ===
+OK: All 139 migrations valid. Single head: p6_72_customizable_rework_breaker_bounds
+EXIT=0
+=== ruff check (touched files) ===
+All checks passed!
+EXIT=0
+=== mypy (touched files) ===
+Success: no issues found in 16 source files
+EXIT=0
+=== scripts.check_no_dashes --all ===
+EXIT=0
