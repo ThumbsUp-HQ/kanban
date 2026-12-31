@@ -168,16 +168,27 @@ async def test_cat2_exploit_managed_disarm_repository_and_role_checks(
             await stale_sess.close()
 
         # Exploit 2d: verify_non_bypass_role fails closed on empty pg_roles, rolcreaterole,
-        # and inherited pg_auth_members roles (e.g., agent-runtime)
+        # and inherited pg_auth_members roles (e.g., agent-runtime, kanban_agent_runtime)
         for rows in (
             [],
             [("ghost_role", False, False, True)],
             [("kanban_app", False, False, False), ("agent-runtime", False, False, False)],
+            [("kanban_app", False, False, False), ("kanban_agent_runtime", False, False, False)],
+            [("kanban_agent_runtime", True, False, False)],
+            [("kanban_agent_runtime", False, True, False)],
+            [("kanban_agent_runtime", False, False, True)],
+            [
+                ("kanban_agent_runtime", False, False, False),
+                ("kanban_migrator", False, False, False),
+            ],
             [("kanban_app", False, False, False), ("admin_parent", False, True, False)],
         ):
             bad_factory = _mock_role_factory(rows)
             with pytest.raises(RLSRoleViolationError):
                 await bad_factory.verify_non_bypass_role()
+        # Non-bypass kanban_agent_runtime direct role passes verify_non_bypass_role
+        rt_ok_factory = _mock_role_factory([("kanban_agent_runtime", False, False, False)])
+        await rt_ok_factory.verify_non_bypass_role()
         # Exploit 2e: If after_begin receives conn=None or fails, session() raises fail-closed
         await _assert_session_conn_none_fails_closed(factory, ro_ctx)
     finally:

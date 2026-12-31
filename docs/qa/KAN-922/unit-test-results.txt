@@ -1,77 +1,20 @@
-# [PASSED] database/tests/migrations/test_p6_70 + test_sec_dbrls_006 + p1_14 + p1_17 (-W error, EXIT=0)
-database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_wire_agent_runtime_secret_role_migration_lifecycle PASSED
-database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_least_privilege_migrator_without_admin_option PASSED
-database/tests/test_sec_dbrls_006.py::test_01_authorized_agent_runtime_and_admin_access PASSED
-database/tests/test_sec_dbrls_006.py::test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime PASSED
-database/tests/test_sec_dbrls_006.py::test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_callers PASSED
-database/tests/test_sec_dbrls_006.py::test_03_credential_boundary_and_role_acl_parity PASSED
-database/tests/test_sec_dbrls_006.py::test_04_null_disabled_keyless_and_savepoint_boundaries PASSED
-database/tests/test_sec_dbrls_006.py::test_05_agent_runtime_session_factory_read_only_and_secret_unwrap PASSED
-8 passed in 4.90s
-database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate PASSED
-database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 20%]
-database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED
-database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED
-database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 50%]
-database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 60%]
-database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED
-database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED
-database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED
-database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED
-============================== 10 passed in 0.69s ==============================
+# KAN-922 R2 Unit & E2E Test Results (-W error, zero -W ignore, zero -k deselections)
+Command: uv run coverage run --branch -m pytest -W error -q database/tests/test_p1_17_rls_session.py database/tests/test_sec_dbrls_011.py database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py database/tests/test_sec_dbrls_006.py kanban/tests/security/lemmas/test_witness_and_guards.py kanban/tests/agents/test_agent_definitions_api.py
 EXIT=0
-# [PASSED] tests/deploy/test_standalone_entrypoint.py (-v -W error, EXIT=0)
-30 passed in 0.96s (tests/deploy/test_standalone_entrypoint.py -v -W error)
-EXIT=0
-# [PASSED] agent/tests/validation/ + kanban/tests/agents/test_agent_definitions_api.py (-W error, coverage run --branch, EXIT=0)
-agent/tests/validation/test_canary_tool_probe.py::test_canary_schema_is_strict_and_defs_free PASSED
-agent/tests/validation/test_canary_tool_probe.py::test_canary_ping_args_pydantic_validation PASSED
-agent/tests/validation/test_canary_tool_probe.py::test_validate_canary_tool_calls_all_outcomes PASSED
-agent/tests/validation/test_canary_tool_probe.py::test_canary_prompt_and_scrubbing PASSED
-agent/tests/validation/test_canary_tool_probe.py::test_run_provider_canary_probe_with_fixtures PASSED
-agent/tests/validation/test_canary_tool_probe.py::test_run_cli_canary_probe_immediate_cancellation_and_zeroization PASSED
-agent/tests/validation/test_canary_tool_probe.py::test_run_cli_canary_probe_wrong_tool_rejected PASSED
-agent/tests/validation/test_canary_tool_probe.py::test_run_remote_runner_canary_probe_cancels_job_and_rejects_missing_ws PASSED
-agent/tests/validation/test_canary_tool_probe.py::test_remote_executor_forces_repo_access_none_for_validation_probe PASSED
-agent/tests/validation/test_validation_service_coverage.py::test_helpers_extract_mcp_url_air_gap_and_ollama_options PASSED
-agent/tests/validation/test_validation_service_coverage.py::test_cli_pipe_policy_violation_and_provider_not_configured PASSED
-agent/tests/validation/test_validation_service_coverage.py::test_remote_runner_offline_and_online_probe_lifecycle PASSED
-agent/tests/validation/test_validation_service_coverage.py::test_check_sdk_network_policy_local_airgap_and_egress_denied PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_case_1..test_schema_validations_on_patch (25 cases) PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_cross_project_idor_and_credential_boundary PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_db_lock_free_phase_isolation PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_dependency_override_modes_and_error_paths PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_policy_ssrf_and_airgap_guards PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_key_zeroization_and_budget_reserve_settle_release PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_probe_provider_error_outcomes PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_harness_and_sandbox_guards PASSED
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_service_helpers_and_kek_branches PASSED
-============================= 47 passed in 32.37s ==============================
-Name                          Stmts   Miss Branch BrPart  Cover   Missing
--------------------------------------------------------------------------
-agent/validation/service.py     425      2    110      6    99%   291, 434->438, 465->472, 475, 1011->1044, 1052->1058
--------------------------------------------------------------------------
-TOTAL                           425      2    110      6    99%
-EXIT=0
-# [PASSED] agent/tests/gates/test_gate_runner.py + agent/tests/cli/test_run_gate_worker.py (-q -W error, EXIT=0)
-...................................                                      [100%]
-35 passed in 6.63s
-EXIT=0
-# [PASSED] modified-line branch coverage summary (EXIT=0)
-agent/cli_commands/run_gate_worker.py: 35/35 (100.0%) missing=[]
-agent/gates/runner.py: 21/21 (100.0%) missing=[]
-agent/validation/service.py: 3/3 (100.0%) mod_lines, 99% full-module branch (425 stmts, 2 miss, 110 branch, 6 brpart)
-database/dsn.py: 20/20 (100.0%) missing=[]
-database/rls/catalog_inspector.py: 1/1 (100.0%) missing=[]
-deploy/standalone/entrypoint.py: 64/65 (98.5%) missing=[593]
-deploy/standalone/pg_config.py: 2/2 (100.0%) missing=[]
-kanban/ai_config/service.py: 66/66 (100.0%) missing=[]
-kanban/api/v1/admin/ai_providers.py: 32/32 (100.0%) missing=[]
-kanban/app.py: 47/49 (95.9%) missing=[781, 782]
-kanban/ops/compose_export.py: 1/1 (100.0%) missing=[]
-kanban/security/lemmas/rls_prover.py: 25/27 (92.6%) missing=[1805, 1806]
-kanban/settings.py: 5/5 (100.0%) missing=[]
-kanban/standalone/compose_export.py: 1/1 (100.0%) missing=[]
-kanban/standalone/export_service.py: 0/0 (100.0%) missing=[]
-tests/deploy/test_sec_infra_008.py: 9/9 (100.0%) missing=[]
-EXIT=0
+..........................................................               [100%]
+58 passed in 55.30s
+
+Command: uv run coverage report --include=database/session.py -m
+Name                  Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------
+database/session.py     145      2     46      8    95%   76->exit, 89->93, 91->93, 94, 121->exit, 123->exit, 127->exit, 262
+-----------------------------------------------------------------
+TOTAL                   145      2     46      8    95%
+
+Included test suites (all passed under -W error):
+- database/tests/test_p1_17_rls_session.py (live kanban_agent_runtime verify_non_bypass_role PASS)
+- database/tests/test_sec_dbrls_011.py (direct kanban_agent_runtime PASS; inherited/super/bypass/createrole/migrator REJECTED)
+- database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py
+- database/tests/test_sec_dbrls_006.py
+- kanban/tests/security/lemmas/test_witness_and_guards.py
+- kanban/tests/agents/test_agent_definitions_api.py (includes test_kan922_saved_provider_probe_test_connection_and_gate_worker_unwrap)

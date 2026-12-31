@@ -1,62 +1,19 @@
-# [PASSED] make check (EXIT=0)
+Command: make check
+EXIT=0
 uv run ruff check .
 All checks passed!
 uv run ruff format --check .
-4830 files already formatted
+4931 files already formatted
 uv run mypy
-Success: no issues found in 1943 source files
+Success: no issues found in 1940 source files
 uv run lint-imports
-
-╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
-╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
- ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
- ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
-╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
-╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
-  └──▶║║                    ▲ 
-      ╚╝────────────────────┘
-
-
----------
-Contracts
----------
-
-Analyzed 1705 files, 7819 dependencies.
----------------------------------------
-
+Analyzed 1720 files, 7916 dependencies.
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
 mcp forbidden from importing database KEPT (106 ignored imports)
-
 Contracts: 2 kept, 0 broken.
 uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/kanban/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Notice: skipping docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 uv run python -m scripts.check_docs_taxonomy
-Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/kanban/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
 OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
 uv run python -m database.migrations.cli check-migrations --static-only
 OK: All 137 migrations valid. Single head: p6_70_wire_agent_runtime_secret_role
-EXIT=0
-# [PASSED] make compose-check (EXIT=0)
-PASS: Docker Compose network isolation and hardening policies verified.
-EXIT=0
-# [PASSED] secret_scan_gate --full-history (EXIT=0)
-SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
-EXIT=0
-# [PASSED] kanban-ctl lemmas verify --include-rls (EXIT=0)
-Kanban Security Lemma Verification (PASS)
-spec_tree_sha256: d817f5e9f00795079dfc9330e78593f039e096022ab07f79c94efc3d86b1a4fa
-Lemmas: 39/39 PROVEN | Canaries killed: 50/50 | DRT samples: 2048 (mismatches: 0)
-RLS (catalog_and_equivalence_probes): PROVEN (all_proven=True)
-Overall: PASS (exit_code=0)
-EXIT=0
-docs/qa/KAN-922/api-specialist-review.md
-docs/qa/KAN-922/build-check.txt
-docs/qa/KAN-922/changed-files-manifest.txt
-docs/qa/KAN-922/git-diff.patch
-docs/qa/KAN-922/message-to-reality-checker.md
-docs/qa/KAN-922/ui-specialist-review.md
-docs/qa/KAN-922/unit-test-results.txt
-PASSED: 7/7 docs/qa/KAN-922 proof files present
-$ sha256sum -c docs/qa/KAN-922/changed-files-manifest.txt
-# Verified via kanban-ctl verify-qa-packets --refresh-manifests KAN-922 (0 mismatches, exit 0)
-EXIT=0
