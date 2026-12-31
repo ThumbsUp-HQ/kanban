@@ -39,15 +39,21 @@ def _assert_valid_standalone_compose(compose_data: dict[str, Any], source_label:
     services = cast("dict[str, Any]", compose_data["services"])
     svc = cast("dict[str, Any]", services["kanban"])
 
-    assert "adamoutler/thumbs-up-kanban:latest" in str(svc["image"]), source_label
+    assert "ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>" in str(
+        svc["image"]
+    ), source_label
     assert svc["container_name"] == "thumbs-up-kanban", source_label
     assert svc["restart"] == "unless-stopped", source_label
     assert svc["stop_grace_period"] == "15s", source_label
+    assert "no-new-privileges:true" in svc["security_opt"], source_label
+    assert svc["pids_limit"] == 256, source_label
+    assert svc["mem_limit"] == "1g", source_label
     assert "127.0.0.1:8080:8080" in svc["ports"], source_label
     assert "8080:8080" not in svc["ports"], source_label
 
     env = cast("dict[str, Any]", svc["environment"])
     assert "http://localhost:8080" in str(env["KB_PUBLIC_ORIGIN"]), source_label
+    assert "KB_BLOCK_CLEARTEXT_HTTP" in env, source_label
     assert "KB_WEBAUTHN_RP_ID" not in env, source_label
 
     assert "kanban_data:/var/lib/kanban/data" in svc["volumes"], source_label
@@ -93,10 +99,11 @@ _WIKI_MANIFEST: Final[Path] = (
 )
 _EXPECTED_HERO_PROMPT: Final[str] = (
     "Goal: set up 👍kanban locally and hand control back to me. Read "
-    "https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/main/llms-setup.txt "
+    "https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/v0.1.0/llms-setup.txt "
     "and execute one step at a time: start Docker, read "
     "http://localhost:8080/llms.txt, tailor my project and repo skills, then open "
-    "the password and MCP token tabs."
+    "the password and MCP token tabs. Never read /run/kanban/setup_token; ask me "
+    "to retrieve it in my own terminal."
 )
 
 
@@ -117,7 +124,7 @@ def _assert_hero_onboarding_section(text: str, source_label: str) -> None:
     assert all(len(line) <= 77 for line in lines), f"Line > 77 chars in {source_label}: {lines}"
     joined = " ".join(line.strip() for line in lines)
     assert joined == _EXPECTED_HERO_PROMPT, source_label
-    assert len(joined.split()) == 38, source_label
+    assert len(joined.split()) == 50, source_label
 
 
 def test_readme_documents_three_tracks_and_query_token_setup_flow() -> None:
@@ -137,8 +144,8 @@ def test_readme_documents_three_tracks_and_query_token_setup_flow() -> None:
 
     assert "deploy/standalone/compose.yaml" in text
     assert "docker compose -f deploy/standalone/compose.yaml up -d --wait" in text
-    assert "https://github.com/ThumbsUp-HQ/kanban.git#main" in text
-    assert "thumbs-up-kanban:github" in text
+    assert "https://github.com/ThumbsUp-HQ/kanban.git#v0.1.0" in text
+    assert "thumbs-up-kanban:v0.1.0" in text
     assert "KB_GIT_COMMIT=" in text
     assert "KB_GIT_COMMIT_COUNT=" in text
     assert "KB_BUILD_TIMESTAMP=" in text
@@ -161,7 +168,7 @@ def test_dockerhub_readme_onboarding_order_hygiene_and_trusted_proxies_default()
 
     hero_idx = text.index("### Setup: Just copy it to your agent")
     opt1_idx = text.index("## Option 1: Docker Compose from Docker Hub")
-    docker_run_idx = text.index("### Option 1B: `docker run` from Docker Hub")
+    docker_run_idx = text.index("### Option 1B: `docker run` (Digest-Pinned Release Image)")
     opt2_idx = text.index("### Option 2: Build and Run Directly from GitHub")
     opt3_idx = text.index("### Option 3: Build and Run from Local Source")
     assert hero_idx < opt1_idx < docker_run_idx < opt2_idx < opt3_idx
@@ -220,7 +227,9 @@ def test_ci_build_arg_parity_and_sync_short_description() -> None:
     checkout = next(s for s in push_steps if s.get("name") == "Checkout repository")
     assert checkout["with"]["fetch-depth"] == 0
 
-    build_push = next(s for s in push_steps if s.get("name") == "Build and push Docker image")
+    build_push = next(
+        s for s in push_steps if s.get("name") == "Build and push candidate Docker image"
+    )
     build_args = str(build_push["with"]["build-args"])
     assert "KB_GIT_COMMIT=${{ github.sha }}" in build_args
     assert "KB_GIT_COMMIT_COUNT=" in build_args

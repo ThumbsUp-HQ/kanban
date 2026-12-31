@@ -20,7 +20,7 @@ DOCKERHUB_README: Final[Path] = REPO_ROOT / "deploy" / "dockerhub" / "README.md"
 LINKED_BADGE_RE: Final[re.Pattern[str]] = re.compile(r"\[!\[([^\]]+)\]\(([^)]+)\)\]\(([^)]+)\)")
 MD_LINK_RE: Final[re.Pattern[str]] = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
 DOCKER_RUN_BLOCK_RE: Final[re.Pattern[str]] = re.compile(
-    r"```bash\n(docker run\b.*?)```",
+    r"```bash\n((?:export KB_IMAGE=.*?\n)?docker run\b.*?)```",
     re.DOTALL,
 )
 PRIVATE_IPV4_RE: Final[re.Pattern[str]] = re.compile(
@@ -189,9 +189,11 @@ def test_readme_quickstart_dockerhub_image_and_relative_badge_targets() -> None:
     docker_run_match = DOCKER_RUN_BLOCK_RE.search(text)
     assert docker_run_match is not None, "Missing ```bash docker run block in README.md"
     docker_run_snippet = docker_run_match.group(1)
-    assert "adamoutler/thumbs-up-kanban:" in docker_run_snippet
+    assert "ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>" in (
+        docker_run_snippet
+    )
     assert not re.search(r"(?<![/\w-])thumbs-up-kanban:latest\b", docker_run_snippet)
-    assert "adamoutler/thumbs-up-kanban:<X.Y.Z>" in text
+    assert "adamoutler/thumbs-up-kanban" in text
 
     rows = extract_badge_matrix_rows(text)
     relative_links = {
@@ -205,7 +207,7 @@ def test_readme_quickstart_dockerhub_image_and_relative_badge_targets() -> None:
 
     dockerhub_text = DOCKERHUB_README.read_text(encoding="utf-8")
     assert "<dockerhub-namespace>" not in dockerhub_text
-    assert "adamoutler/thumbs-up-kanban:latest" in dockerhub_text
+    assert "ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>" in dockerhub_text
     for expected_url in (
         "https://github.com/ThumbsUp-HQ/kanban/releases",
         "https://git.adamoutler.com/ThumbsUp-HQ/kanban",
