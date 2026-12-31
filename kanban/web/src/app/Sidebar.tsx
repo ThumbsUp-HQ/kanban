@@ -1990,19 +1990,10 @@ export function Sidebar({
           </div>
         )}
 
-        {/* Row 3: Isolated Scrollable Navigation Region */}
+        {/* Row 3: Isolated Scrollable Navigation Region (WORKSPACE always above PROJECTS) */}
         <div className="kb-sidebar-scroll-region" data-testid="sidebar-scroll-region">
-          {activeProject ? (
-            <>
-              {projectsSection}
-              {workspaceSection}
-            </>
-          ) : (
-            <>
-              {workspaceSection}
-              {projectsSection}
-            </>
-          )}
+          {workspaceSection}
+          {projectsSection}
         </div>
 
         {/* Pinned Bottom Footer (admin-only workspace settings shortcut) */}

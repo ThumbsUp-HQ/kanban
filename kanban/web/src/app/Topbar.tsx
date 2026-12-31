@@ -150,6 +150,7 @@ export function Topbar({
   const queryClient = useQueryClient();
   const projectCtx = useProjectRouteContext();
   const locationPathname = loc.pathname;
+  const isHomeRoute = locationPathname === '/' || locationPathname === '';
 
   const isLayoutAliasRoute =
     /^(?:\/projects|\/w\/[^/]+\/p)\/[^/]+\/(?:board|table|calendar|timeline)\/?$/.test(
@@ -374,19 +375,19 @@ export function Topbar({
         </div>
       )}
 
-      {/* Primary Action: + New Issue */}
-      {canCreateIssue && (
+      {/* Primary Action: + New Work Item (hidden on / where Home already renders it) */}
+      {canCreateIssue && !isHomeRoute && (
         <button
           type="button"
           className="kb-topbar-new-issue-btn"
           data-testid="topbar-new-issue-btn"
-          aria-label="New Issue"
+          aria-label="New Work Item"
           onClick={handleTopbarCreateIssue}
         >
           <span className="kb-topbar-new-issue-plus" aria-hidden="true">
             +
           </span>
-          <span className="kb-topbar-new-issue-label">New Issue</span>
+          <span className="kb-topbar-new-issue-label">New Work Item</span>
         </button>
       )}
 
@@ -467,6 +468,7 @@ export function Topbar({
               aria-label="User settings"
               onKeyDown={handleMenuKeyDown}
             >
+              <div className="kb-avatar-menu-body" data-testid="topbar-avatar-menu-body">
               {user && (
                 <>
                   <div className="kb-avatar-user-card" data-testid="topbar-user-profile">
@@ -498,7 +500,7 @@ export function Topbar({
               )}
               <div className="kb-theme-menu-title">Theme</div>
               <div
-                className="kb-theme-radiogroup"
+                className="kb-theme-radiogroup kb-theme-segmented"
                 role="group"
                 aria-label="Theme preference"
               >
@@ -510,20 +512,17 @@ export function Topbar({
                       type="button"
                       role="menuitemradio"
                       aria-checked={isChecked}
-                      className="kb-theme-radio"
+                      className="kb-theme-radio kb-theme-segment"
                       onClick={() => {
                         themeContext.setTheme(opt.id);
                         setAvatarMenuOpen(false);
                         avatarButtonRef.current?.focus();
                       }}
                     >
-                      <span>
-                        <span aria-hidden="true" className="kb-avatar-menu-icon">
-                          {opt.icon}
-                        </span>
-                        {opt.label}
+                      <span aria-hidden="true" className="kb-theme-segment-icon">
+                        {opt.icon}
                       </span>
-                      {isChecked && <span aria-hidden="true">✓</span>}
+                      <span className="kb-theme-segment-label">{opt.label}</span>
                     </button>
                   );
                 })}
@@ -658,7 +657,7 @@ export function Topbar({
                 <>
                   <div className="kb-menu-divider" />
                   <div className="kb-theme-menu-title">Server Studios</div>
-                  <div className="kb-avatar-menu-list">
+                  <div className="kb-avatar-menu-list kb-avatar-menu-grid">
                     <Link
                       to="/admin/auth"
                       role="menuitem"
@@ -803,24 +802,26 @@ export function Topbar({
                 </Link>
               </div>
 
-              <div className="kb-menu-divider" />
+              </div>
 
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="logout-button"
-                className="kb-theme-radio kb-avatar-logout kb-menu-item"
-                onClick={() => {
-                  void handleLogout();
-                }}
-              >
-                <span>
-                  <span aria-hidden="true" className="kb-avatar-menu-icon">
-                    🚪
+              <div className="kb-avatar-menu-footer" data-testid="topbar-avatar-menu-footer">
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="logout-button"
+                  className="kb-theme-radio kb-avatar-logout kb-menu-item"
+                  onClick={() => {
+                    void handleLogout();
+                  }}
+                >
+                  <span>
+                    <span aria-hidden="true" className="kb-avatar-menu-icon">
+                      🚪
+                    </span>
+                    Log out
                   </span>
-                  Log out
-                </span>
-              </button>
+                </button>
+              </div>
             </div>
           )}
         </div>

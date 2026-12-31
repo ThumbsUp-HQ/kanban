@@ -1,0 +1,16 @@
+81705710ff477fef3667a92d01eaa3ce3c7ecd2dee6f8ce0073f011f5a84fb37  docs/qa/KAN-938/api-specialist-review.md
+a83171625fb49e031fab2825ef1ce4ff5313ca7c91ec1bbb570452711ee8b96c  docs/qa/KAN-938/build-check.txt
+db1c4ca5279f24e14b6d9735af5aca1cd1bc2a4877fdc5e19cce0945928c1c3c  docs/qa/KAN-938/git-diff.patch
+f90c9394634ad18aa5624742727a65e9c9c59f6ba42d984e7e2568c3215473a8  docs/qa/KAN-938/message-to-reality-checker.md
+f3f39b493ef2f5f3b1536730cf62749b8a893741c31256191c274a5729d45d8e  docs/qa/KAN-938/primary-source-excerpts.md
+493ef4825dc88c78e7cc3cca02d3b08075ad0ed680015259368ea5b38fca7645  docs/qa/KAN-938/screenshots/board-avatar-menu-dark-1024x768.png
+84aafd59cbf9ee0688c54b90132c3a9e3a8cfc00016f20780b084b33b9a63474  docs/qa/KAN-938/screenshots/board-avatar-menu-dark-1440x900.png
+c252eae25b703edf10427202069edb2c49dc2867096ccfcd22f44315c0f8b857  docs/qa/KAN-938/screenshots/board-avatar-menu-light-1440x900.png
+965f110855573dd29d892067ce6821eb0477faabd8638b6b0931c33d2a312a16  docs/qa/KAN-938/screenshots/home-light-1440x900.png
+a18da76ffcb04ef966f6cfa51cd1a99bddbd6b6cb7794e1f87df5e71025ccbcf  docs/qa/KAN-938/unit-test-results.txt
+3a4b6d55e36201ea978aa1b9c7d234dda4d046e426608d65263b55eb2da0f809  kanban/web/src/app/AppShell.test.tsx
+1868ea8279b4dfe9d4806ed1b7c45181211ec1b3b9995d1d86fa53b45292611a  kanban/web/src/app/Sidebar.test.tsx
+1e371a202e8fceacb76034b16853d01db2c76557cf453937466cf941fb1b72c6  kanban/web/src/app/Sidebar.tsx
+c82918cb414235deafdfee4d9ad5bb4a6711c03fdf13f092e88ddf6ba1f35777  kanban/web/src/app/Topbar.css
+d5fd5ab1f1a393c386bf7480d97e2931a1145ebfaeebb609f6d20e0ad8c85fae  kanban/web/src/app/Topbar.test.tsx
+594958221c82e0395ec2f49745c3977288217cd978132e8b7eaedbfd94c77675  kanban/web/src/app/Topbar.tsx

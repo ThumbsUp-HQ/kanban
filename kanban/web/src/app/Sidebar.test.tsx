@@ -45,9 +45,15 @@ describe('Sidebar', () => {
     expect(screen.queryByTestId('sidebar-action-bar')).toBeNull();
     expect(screen.queryByTestId('sidebar-workspace-settings-gear')).toBeNull();
 
-    // Section headings
-    expect(screen.getByText('Workspace')).toBeDefined();
-    expect(screen.getByText('Projects')).toBeDefined();
+    // Section headings (KAN-938: WORKSPACE always above PROJECTS even with activeProject)
+    const workspaceHeading = screen.getByText('Workspace');
+    const projectsHeading = screen.getByText('Projects');
+    expect(workspaceHeading).toBeDefined();
+    expect(projectsHeading).toBeDefined();
+    expect(
+      workspaceHeading.compareDocumentPosition(projectsHeading) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
     // Workspace items
     expect(screen.getByRole('link', { name: /Home/ })).toBeDefined();
