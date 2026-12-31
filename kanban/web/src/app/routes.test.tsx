@@ -750,7 +750,7 @@ describe('IssuesWorkspaceRoute', () => {
     expect(advancedDetails).not.toBeNull();
     expect(advancedDetails?.open).toBe(false);
     const summary = advancedDetails?.querySelector('summary');
-    expect(summary?.textContent).toContain('Optional Dates & Description');
+    expect(summary?.textContent).toContain('+ Add dates & description (optional)');
 
     // Toggle details to open
     act(() => {

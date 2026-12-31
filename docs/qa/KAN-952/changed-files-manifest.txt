@@ -1,0 +1,16 @@
+f04bab932c0d562c3cdc9702fa4ef856775cc8540410f88b37e12c562a5a4c6d  docs/qa/KAN-952/api-specialist-review.md
+96cd3727b87359b592450e915af1bbd1b83a8ffd01ae763715f47b6a18292b51  docs/qa/KAN-952/build-check.txt
+b7d8af8ad53eb280e85951d00cf52c92fcd8b1378de0dc10e82c9f58d7d948ce  docs/qa/KAN-952/git-diff.patch
+202d7550f264cfb21832d77d392646683b71b89164e65ab133f001de691b1902  docs/qa/KAN-952/message-to-reality-checker.md
+e956e26fedf127b111a95b7a45af081b7e0c69bffb79c08e05eeb0a82cf954fd  docs/qa/KAN-952/primary-source-excerpts.md
+36e5faa91e4fe7fe715df98e0ba24fa1691b03c9adfdfdab648c50ef1dabc087  docs/qa/KAN-952/screenshots/cycles-desktop-dark-1440x900.png
+94ff3981115b87ec21866b5632bb814b7c8318977c453cc6b64f387c91f43f56  docs/qa/KAN-952/screenshots/cycles-desktop-light-1440x900.png
+4ecc096cafcff58756b2e1e32ed02619be3c8b77edbf11c2c24fb62cc5af11c0  docs/qa/KAN-952/screenshots/modules-desktop-dark-1440x900.png
+b497869d8107cec56a7eea8e7eea35d09cea9ca50ba614f11bfe31c3af4702de  docs/qa/KAN-952/screenshots/modules-desktop-light-1440x900.png
+e8d5dd0082e1f77b917d51253b600e28d54ea351c6d0bcd7b8dad2a4882b11d6  docs/qa/KAN-952/unit-test-results.txt
+67a8d1a3ed36d347d7214140dee57c396ad52abf9c5e6037b549e54cae284804  kanban/web/src/app/AppShell.css
+fae06fa3b4b0a1e610df91fcf2ca789521dc534ef521d1502dd86fbe22afe210  kanban/web/src/app/routes.test.tsx
+09a29abdd7188bd5db7ab49d514c0d305591606b9c5034b573cde7b577ba59a0  kanban/web/src/app/routes.tsx
+9502eefef7dfa6e4e64e03562a5d3dfbe84cb92fd1780fb7ded97ffe6817068b  kanban/web/src/app/routesDeepCoverage.test.tsx
+5c430f56a2674167045613d334857f5961e94bdc87e8ed4fb247797b3ecf7c33  kanban/web/src/features/settings/ProjectSettingsPage.css
+3b7a190050dd743eaae0aaa2915e741688ce6fc8c86574a2d6b6e7b68c6b2c77  kanban/web/src/features/settings/__tests__/ProjectSettingsPage.test.tsx

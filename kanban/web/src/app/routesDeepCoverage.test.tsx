@@ -1142,6 +1142,91 @@ describe('routesDeepCoverage', () => {
         expect(screen.queryByTestId('not-found-view')).toBeNull();
       });
     });
+
+    it('KAN-952: renders Modules borderless disclosure and verifies ghost-danger Delete contrast in Light and Dark themes', async () => {
+      const { readFileSync } = await import('node:fs');
+      const { resolve } = await import('node:path');
+
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      vi.spyOn(window, 'fetch').mockImplementation((input) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('/modules')) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                id: 'mod-1',
+                project_id: 'p-1',
+                name: 'Core Platform',
+                status: 'planned',
+                start_date: '2026-06-01',
+                target_date: '2026-06-30',
+                description_markdown: 'Platform module',
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse([]));
+      });
+
+      const { container } = render(
+        <QueryClientProvider client={qc}>
+          <ThemeProvider>
+            <MemoryRouter initialEntries={['/projects/KAN/modules']}>
+              <Routes>
+                <Route
+                  path="/projects/:projectKey/modules"
+                  element={<ProjectModulesView capabilities={['VIEW', 'CREATE', 'EDIT', 'DELETE']} />}
+                />
+              </Routes>
+            </MemoryRouter>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('module-item-mod-1')).toBeTruthy();
+      });
+
+      const details = container.querySelector<HTMLDetailsElement>('details.kb-modules-advanced-fields');
+      expect(details).not.toBeNull();
+      expect(details?.open).toBe(false);
+      expect(details?.querySelector('summary')?.textContent.trim()).toBe('+ Add dates & description (optional)');
+
+      const appShellCss = readFileSync(resolve(process.cwd(), 'src/app/AppShell.css'), 'utf-8');
+      expect(appShellCss).toMatch(/\.kb-modules-advanced-fields\s*\{[^}]*border:\s*none;/s);
+      expect(appShellCss).toMatch(/\.kb-modules-advanced-fields\s*\{[^}]*background:\s*transparent;/s);
+      expect(appShellCss).toMatch(/\[data-testid="project-cycles-view"\],\s*\[data-testid="project-modules-view"\]\s*\{[^}]*max-width:\s*1200px;/s);
+      expect(appShellCss).toMatch(/\.kb-module-item\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;/s);
+      expect(appShellCss).toMatch(/\.kb-cycle-actions\s+\.kb-btn-danger,\s*\.kb-module-actions\s+\.kb-btn-danger\s*\{[^}]*background:\s*transparent;[^}]*color:\s*var\(--danger-fg\);[^}]*border-color:\s*transparent;/s);
+      expect(appShellCss).toMatch(/\.kb-module-actions\s+\.kb-btn-danger:hover:not\(:disabled\)[^{]*\{[^}]*background:\s*var\(--danger-bg\);/s);
+
+      const themeCss = readFileSync(resolve(process.cwd(), 'src/styles/theme.css'), 'utf-8');
+      const lightBlock = /:root\s*\{([\s\S]*?)\n\}/.exec(themeCss)?.[1] ?? '';
+      const darkBlock = /\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/.exec(themeCss)?.[1] ?? '';
+      const readToken = (block: string, token: string): string => {
+        const match = new RegExp(`${token}:\\s*(#[0-9a-fA-F]{6})`).exec(block);
+        expect(match, `Missing hex token ${token}`).not.toBeNull();
+        return match?.[1] ?? '#000000';
+      };
+      const luminance = (hex: string): number => {
+        const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+        const lin = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * (lin[0] ?? 0) + 0.7152 * (lin[1] ?? 0) + 0.0722 * (lin[2] ?? 0);
+      };
+      const contrast = (fg: string, bg: string): number => {
+        const l1 = luminance(fg);
+        const l2 = luminance(bg);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+
+      for (const block of [lightBlock, darkBlock]) {
+        const card = readToken(block, '--surface-card');
+        const dangerFg = readToken(block, '--danger-fg');
+        const dangerBg = readToken(block, '--danger-bg');
+        expect(contrast(dangerFg, card)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(dangerFg, dangerBg)).toBeGreaterThanOrEqual(4.5);
+      }
+    });
   });
 });
 

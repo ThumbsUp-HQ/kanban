@@ -5351,5 +5351,17 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
         .filter((text) => text === 'Project Icon');
       expect(labels).toEqual(['Project Icon']);
     });
+
+    it('KAN-952: scopes solid crimson .kb-btn-danger strictly under .kb-settings-container', async () => {
+      const { readFileSync } = await import('node:fs');
+      const { resolve } = await import('node:path');
+      const cssPath = resolve(process.cwd(), 'src/features/settings/ProjectSettingsPage.css');
+      const css = readFileSync(cssPath, 'utf-8');
+
+      expect(css).toMatch(/\.kb-settings-container\s+\.kb-btn-danger\s*\{/);
+      expect(css).toMatch(/\.kb-settings-container\s+\.kb-btn-danger:hover:not\(:disabled\)\s*\{/);
+      expect(css).not.toMatch(/(?:^|\n)\.kb-btn-danger\s*\{/);
+      expect(css).not.toMatch(/(?:^|\n)\.kb-btn-danger:hover:not\(:disabled\)\s*\{/);
+    });
   });
 });

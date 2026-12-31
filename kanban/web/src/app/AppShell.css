@@ -665,6 +665,11 @@
   max-width: 960px;
 }
 
+[data-testid="project-cycles-view"],
+[data-testid="project-modules-view"] {
+  max-width: 1200px;
+}
+
 .kb-workspace-section-header {
   margin-bottom: var(--space-4, 16px);
 }
@@ -706,27 +711,36 @@
 
 .kb-modules-advanced-fields {
   width: 100%;
-  margin: var(--space-2, 8px) 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm, 4px);
-  padding: var(--space-2, 8px) var(--space-3, 12px);
-  background: var(--bg-surface);
+  margin: var(--space-2, 8px) 0 0;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
 }
 
 .kb-modules-advanced-fields summary {
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 13px;
   font-weight: 500;
-  color: var(--fg-muted);
+  color: var(--accent-text, var(--fg-secondary));
+  list-style: none;
   user-select: none;
+}
+
+.kb-modules-advanced-fields summary::-webkit-details-marker {
+  display: none;
 }
 
 .kb-modules-advanced-fields summary:hover {
   color: var(--fg-primary);
+  text-decoration: underline;
 }
 
 .kb-modules-advanced-fields[open] {
-  padding-bottom: var(--space-3, 12px);
+  padding-bottom: var(--space-2, 8px);
 }
 
 .kb-modules-advanced-row {
@@ -963,6 +977,22 @@
   gap: 8px;
 }
 
+.kb-cycle-actions .kb-btn-danger,
+.kb-module-actions .kb-btn-danger {
+  background: transparent;
+  color: var(--danger-fg);
+  border-color: transparent;
+}
+
+.kb-cycle-actions .kb-btn-danger:hover:not(:disabled),
+.kb-cycle-actions .kb-btn-danger:focus-visible:not(:disabled),
+.kb-module-actions .kb-btn-danger:hover:not(:disabled),
+.kb-module-actions .kb-btn-danger:focus-visible:not(:disabled) {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  border-color: transparent;
+}
+
 .kb-inline-action-link {
   margin-right: 8px;
   font-size: 13px;
@@ -1001,6 +1031,26 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md, 6px);
   padding: 12px 16px;
+}
+
+.kb-module-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.kb-module-actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 767px) {
+  .kb-module-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kb-module-actions {
+    justify-content: flex-start;
+  }
 }
 
 .kb-cycle-info,
