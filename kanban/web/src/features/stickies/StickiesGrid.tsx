@@ -155,7 +155,7 @@ export function StickiesGrid({
     >
       <header className="stickies-container__header">
         <h1 className="stickies-container__title">{title}</h1>
-        {!readOnly && onCreateSticky ? (
+        {!readOnly && onCreateSticky && stickies.length > 0 ? (
           <button
             type="button"
             className="stickies-container__new-btn"
