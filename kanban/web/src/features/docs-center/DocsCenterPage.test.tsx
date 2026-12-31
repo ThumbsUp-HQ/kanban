@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { formatDocsChapterTitle } from './DocsCenterPage';
 
 const docsCenterCssPath = resolve(__dirname, './DocsCenterPage.css');
 const docsWorkspaceCssPath = resolve(__dirname, '../docs/DocsWorkspaceView.css');
@@ -44,5 +45,26 @@ describe('DocsCenterPage & DocsWorkspaceView CSS responsive contracts (KAN-940)'
     expect(mobileBlock).toContain('.docs-title-input');
     expect(mobileBlock).toContain('white-space: pre-wrap');
     expect(mobileBlock).toContain('word-break: break-word');
+  });
+});
+
+describe('formatDocsChapterTitle (KAN-942)', () => {
+  it('strips embedded brand from Welcome chapter so /docs renders single brand', () => {
+    expect(formatDocsChapterTitle('Welcome to 👍kanban Documentation')).toBe(
+      'Documentation - 👍kanban',
+    );
+    expect(formatDocsChapterTitle('Documentation')).toBe('Documentation - 👍kanban');
+  });
+
+  it('strips embedded brand from other chapter titles without double-branding', () => {
+    expect(formatDocsChapterTitle('Getting Started with 👍kanban')).toBe(
+      'Docs - Getting Started - 👍kanban',
+    );
+    expect(formatDocsChapterTitle('Comparing 👍kanban against the others')).toBe(
+      'Docs - Comparing against the others - 👍kanban',
+    );
+    expect(formatDocsChapterTitle('Kanban Boards, 5 Project Views, and Swimlanes')).toBe(
+      'Docs - Kanban Boards, 5 Project Views, and Swimlanes - 👍kanban',
+    );
   });
 });

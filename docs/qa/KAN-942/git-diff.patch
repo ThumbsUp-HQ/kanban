@@ -1,0 +1,239 @@
+diff --git a/kanban/web/src/app/AppShell.test.tsx b/kanban/web/src/app/AppShell.test.tsx
+index d505ae099..9b45542f1 100644
+--- a/kanban/web/src/app/AppShell.test.tsx
++++ b/kanban/web/src/app/AppShell.test.tsx
+@@ -201,6 +201,11 @@ describe('AppShell', () => {
+     expect(computeCurrentSection('/projects/KAN/activity')).toBe('Activity');
+     expect(computeCurrentSection('/projects/KAN/overview')).toBe('Overview');
+     expect(computeCurrentSection('/projects/KAN/issues')).toBe('Work Items');
++    expect(computeCurrentSection('/projects/KAN/issues/KAN-1')).toBe('KAN-1');
++    expect(computeCurrentSection('/w/acme/p/KAN/issues/KAN-42/')).toBe('KAN-42');
++    expect(computeCurrentSection('/admin/diagnostics')).toBe('Diagnostics');
++    expect(computeCurrentSection('/admin/link-auditor')).toBe('Link Auditor');
++    expect(computeCurrentSection('/admin/lemmas')).toBe('Security Lemmas');
+     expect(computeCurrentSection('/other/path', 'Fallback')).toBe('Fallback');
+ 
+     // Test initial collapsed sidebar state from localStorage
+diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
+index 521e0d8cd..a1c376dee 100644
+--- a/kanban/web/src/app/AppShell.tsx
++++ b/kanban/web/src/app/AppShell.tsx
+@@ -102,11 +102,13 @@ export function computeCurrentSection(pathname: string, fallback = 'Work Items')
+   if (pathname.includes('/admin/agents')) {
+     return 'Autonomous Agents';
+   }
+-  if (
+-    pathname.includes('/admin/diagnostics') ||
+-    pathname.includes('/admin/link-auditor') ||
+-    pathname.includes('/admin/lemmas')
+-  ) {
++  if (pathname.includes('/admin/link-auditor')) {
++    return 'Link Auditor';
++  }
++  if (pathname.includes('/admin/lemmas')) {
++    return 'Security Lemmas';
++  }
++  if (pathname.includes('/admin/diagnostics')) {
+     return 'Diagnostics';
+   }
+   if (pathname.includes('/workspaces/settings/ai') || pathname.includes('/settings/workspace/ai')) {
+@@ -169,6 +171,10 @@ export function computeCurrentSection(pathname: string, fallback = 'Work Items')
+   if (pathname.includes('/overview')) {
+     return 'Overview';
+   }
++  const issueDetailMatch = /\/issues\/([A-Z][A-Z0-9]*-\d+)\/?$/.exec(pathname);
++  if (issueDetailMatch?.[1]) {
++    return issueDetailMatch[1];
++  }
+   if (
+     pathname.includes('/issues') ||
+     /\/(?:board|table|calendar|timeline)\/?$/.test(pathname)
+diff --git a/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx b/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
+index e5e51e73d..8e5f6af1c 100644
+--- a/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
++++ b/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
+@@ -535,7 +535,7 @@ describe('Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KA
+       expect(computeCurrentSection('/admin/ai')).toBe('AI Providers');
+       expect(computeCurrentSection('/admin/agents')).toBe('Autonomous Agents');
+       expect(computeCurrentSection('/admin/diagnostics')).toBe('Diagnostics');
+-      expect(computeCurrentSection('/admin/link-auditor')).toBe('Diagnostics');
++      expect(computeCurrentSection('/admin/link-auditor')).toBe('Link Auditor');
+       expect(computeCurrentSection('/docs')).toBe('Docs');
+       expect(computeCurrentSection('/settings/profile')).toBe('Personal Settings');
+       expect(computeCurrentSection('/settings/mcp')).toBe('MCP Keys & OAuth Apps');
+diff --git a/kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx b/kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx
+index 893b5d154..755fbf4fb 100644
+--- a/kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx
++++ b/kanban/web/src/app/__tests__/SEC_WEBAUTH_003.test.tsx
+@@ -517,7 +517,7 @@ describe('SEC-WEBAUTH-003 Production /__dev/* & AppShell Session Hardening (KAN-
+     expect(computeCurrentSection('/admin/ai')).toBe('AI Providers');
+     expect(computeCurrentSection('/admin/agents')).toBe('Autonomous Agents');
+     expect(computeCurrentSection('/admin/diagnostics')).toBe('Diagnostics');
+-    expect(computeCurrentSection('/admin/link-auditor')).toBe('Diagnostics');
++    expect(computeCurrentSection('/admin/link-auditor')).toBe('Link Auditor');
+     expect(computeCurrentSection('/projects/KAN/analytics')).toBe('Analytics');
+ 
+     vi.stubGlobal(
+diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
+index 8beff105d..8230cd4be 100644
+--- a/kanban/web/src/app/routes.test.tsx
++++ b/kanban/web/src/app/routes.test.tsx
+@@ -821,7 +821,7 @@ describe('IssuesWorkspaceRoute', () => {
+     );
+ 
+     await waitFor(() => {
+-      expect(document.title).toBe('KAN-999 - Critical Bug Fix');
++      expect(document.title).toBe('KAN-999 - Critical Bug Fix - 👍kanban');
+     });
+   });
+ 
+@@ -847,13 +847,37 @@ describe('IssuesWorkspaceRoute', () => {
+     );
+ 
+     await waitFor(() => {
+-      expect(document.title).toBe('KAN-313 - Fix double thumbs in tab title');
++      expect(document.title).toBe('KAN-313 - Fix double thumbs in tab title - 👍kanban');
+     });
+ 
+     unmount();
+     expect(document.title).toBe('Work Items - KAN - kanban');
+   });
+ 
++  it('renders FullScreenIssueRoute without summary with formatted brand suffix', async () => {
++    const testQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++    vi.spyOn(client.apiClient, 'get').mockResolvedValue({
++      id: 'iss-3',
++      key: 'KAN-42',
++    });
++
++    render(
++      <QueryClientProvider client={testQueryClient}>
++        <ThemeProvider>
++          <MemoryRouter initialEntries={['/issues/KAN-42']}>
++            <Routes>
++              <Route path="/issues/:issueKey" element={<FullScreenIssueRoute />} />
++            </Routes>
++          </MemoryRouter>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(document.title).toBe('KAN-42 - 👍kanban');
++    });
++  });
++
+   it('verifies NotFoundView sets document.title without leading thumbs', async () => {
+     document.title = 'Initial Title';
+     const { unmount } = render(
+diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
+index a3f24187d..63b726f4c 100644
+--- a/kanban/web/src/app/routes.tsx
++++ b/kanban/web/src/app/routes.tsx
+@@ -2202,7 +2202,7 @@ export function FullScreenIssueRoute(): JSX.Element {
+     if (issueKey) {
+       const prevTitle = document.title;
+       const cleanSummary = issue?.summary ? stripLeadingThumb(issue.summary) : '';
+-      document.title = cleanSummary ? `${issueKey} - ${cleanSummary}` : issueKey;
++      document.title = formatDocumentTitle(cleanSummary ? [issueKey, cleanSummary] : [issueKey]);
+       return () => {
+         document.title = prevTitle;
+       };
+diff --git a/kanban/web/src/app/routesDeepCoverage.test.tsx b/kanban/web/src/app/routesDeepCoverage.test.tsx
+index 8f1a06e47..76751734d 100644
+--- a/kanban/web/src/app/routesDeepCoverage.test.tsx
++++ b/kanban/web/src/app/routesDeepCoverage.test.tsx
+@@ -1062,7 +1062,7 @@ describe('routesDeepCoverage', () => {
+         </QueryClientProvider>,
+       );
+       await waitFor(() => {
+-        expect(document.title).toBe('KAN-999 - Deep Issue Detail');
++        expect(document.title).toBe('KAN-999 - Deep Issue Detail - 👍kanban');
+       });
+     });
+ 
+diff --git a/kanban/web/src/features/a11y/landmarksAndHeadings.test.tsx b/kanban/web/src/features/a11y/landmarksAndHeadings.test.tsx
+index 27f6ffe1c..85c44cf75 100644
+--- a/kanban/web/src/features/a11y/landmarksAndHeadings.test.tsx
++++ b/kanban/web/src/features/a11y/landmarksAndHeadings.test.tsx
+@@ -360,7 +360,7 @@ describe('Strict Landmark Regions, Heading Hierarchy, and Skip-To-Main Enclosure
+ 
+     it('computeCurrentSection correctly handles route paths and fallbacks', () => {
+       expect(computeCurrentSection('/admin/diagnostics')).toBe('Diagnostics');
+-      expect(computeCurrentSection('/admin/link-auditor')).toBe('Diagnostics');
++      expect(computeCurrentSection('/admin/link-auditor')).toBe('Link Auditor');
+       expect(computeCurrentSection('/about')).toBe('About');
+       expect(computeCurrentSection('/settings/workflows')).toBe('Workflows');
+       expect(computeCurrentSection('/settings/custom-fields')).toBe('Custom Fields');
+diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.test.tsx b/kanban/web/src/features/docs-center/DocsCenterPage.test.tsx
+index 47c2d55b9..bf1479813 100644
+--- a/kanban/web/src/features/docs-center/DocsCenterPage.test.tsx
++++ b/kanban/web/src/features/docs-center/DocsCenterPage.test.tsx
+@@ -1,6 +1,7 @@
+ import { describe, it, expect } from 'vitest';
+ import { readFileSync } from 'node:fs';
+ import { resolve } from 'node:path';
++import { formatDocsChapterTitle } from './DocsCenterPage';
+ 
+ const docsCenterCssPath = resolve(__dirname, './DocsCenterPage.css');
+ const docsWorkspaceCssPath = resolve(__dirname, '../docs/DocsWorkspaceView.css');
+@@ -46,3 +47,24 @@ describe('DocsCenterPage & DocsWorkspaceView CSS responsive contracts (KAN-940)'
+     expect(mobileBlock).toContain('word-break: break-word');
+   });
+ });
++
++describe('formatDocsChapterTitle (KAN-942)', () => {
++  it('strips embedded brand from Welcome chapter so /docs renders single brand', () => {
++    expect(formatDocsChapterTitle('Welcome to 👍kanban Documentation')).toBe(
++      'Documentation - 👍kanban',
++    );
++    expect(formatDocsChapterTitle('Documentation')).toBe('Documentation - 👍kanban');
++  });
++
++  it('strips embedded brand from other chapter titles without double-branding', () => {
++    expect(formatDocsChapterTitle('Getting Started with 👍kanban')).toBe(
++      'Docs - Getting Started - 👍kanban',
++    );
++    expect(formatDocsChapterTitle('Comparing 👍kanban against the others')).toBe(
++      'Docs - Comparing against the others - 👍kanban',
++    );
++    expect(formatDocsChapterTitle('Kanban Boards, 5 Project Views, and Swimlanes')).toBe(
++      'Docs - Kanban Boards, 5 Project Views, and Swimlanes - 👍kanban',
++    );
++  });
++});
+diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.tsx b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
+index 3ca7a7b8e..24526b35a 100644
+--- a/kanban/web/src/features/docs-center/DocsCenterPage.tsx
++++ b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
+@@ -38,6 +38,19 @@ import './DocsCenterPage.css';
+ 
+ export type CategoryFilter = 'all' | WikiChapterCategory;
+ 
++export function formatDocsChapterTitle(rawTitle: string): string {
++  const withoutBrand = rawTitle
++    .replace(/\bWelcome to\s+\u{1F44D}\u{FE0F}?\s*kanban\s+/iu, '')
++    .replace(/\s+\bwith\s+\u{1F44D}\u{FE0F}?\s*kanban\b/iu, '')
++    .replace(/\s*\u{1F44D}\u{FE0F}?\s*kanban\s*/giu, ' ')
++    .replace(/\s{2,}/g, ' ')
++    .trim();
++  if (!withoutBrand || withoutBrand === 'Documentation') {
++    return formatDocumentTitle(['Documentation']);
++  }
++  return formatDocumentTitle(['Docs', withoutBrand]);
++}
++
+ export function DocsCenterPage(): JSX.Element {
+   const { slug: rawSlug } = useParams<{ slug?: string }>();
+   const location = useLocation();
+@@ -59,9 +72,7 @@ export function DocsCenterPage(): JSX.Element {
+   const chapter: WikiChapter =
+     getChapter(currentSlug) ?? WIKI_CHAPTERS[0] ?? fallbackChapter;
+ 
+-  useDocumentTitle(
+-    formatDocumentTitle(['Docs', chapter.title !== 'Documentation' ? chapter.title : null]),
+-  );
++  useDocumentTitle(formatDocsChapterTitle(chapter.title));
+ 
+   const wikiReadSentinelRef = useReadCompletionObserver({
+     objectId: chapter.slug,

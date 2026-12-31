@@ -360,7 +360,7 @@ describe('Strict Landmark Regions, Heading Hierarchy, and Skip-To-Main Enclosure
 
     it('computeCurrentSection correctly handles route paths and fallbacks', () => {
       expect(computeCurrentSection('/admin/diagnostics')).toBe('Diagnostics');
-      expect(computeCurrentSection('/admin/link-auditor')).toBe('Diagnostics');
+      expect(computeCurrentSection('/admin/link-auditor')).toBe('Link Auditor');
       expect(computeCurrentSection('/about')).toBe('About');
       expect(computeCurrentSection('/settings/workflows')).toBe('Workflows');
       expect(computeCurrentSection('/settings/custom-fields')).toBe('Custom Fields');

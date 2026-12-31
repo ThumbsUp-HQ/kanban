@@ -535,7 +535,7 @@ describe('Topbar Avatar Menu Consolidation & Unified Admin Studio Hub Subnav (KA
       expect(computeCurrentSection('/admin/ai')).toBe('AI Providers');
       expect(computeCurrentSection('/admin/agents')).toBe('Autonomous Agents');
       expect(computeCurrentSection('/admin/diagnostics')).toBe('Diagnostics');
-      expect(computeCurrentSection('/admin/link-auditor')).toBe('Diagnostics');
+      expect(computeCurrentSection('/admin/link-auditor')).toBe('Link Auditor');
       expect(computeCurrentSection('/docs')).toBe('Docs');
       expect(computeCurrentSection('/settings/profile')).toBe('Personal Settings');
       expect(computeCurrentSection('/settings/mcp')).toBe('MCP Keys & OAuth Apps');

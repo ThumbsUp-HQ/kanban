@@ -2202,7 +2202,7 @@ export function FullScreenIssueRoute(): JSX.Element {
     if (issueKey) {
       const prevTitle = document.title;
       const cleanSummary = issue?.summary ? stripLeadingThumb(issue.summary) : '';
-      document.title = cleanSummary ? `${issueKey} - ${cleanSummary}` : issueKey;
+      document.title = formatDocumentTitle(cleanSummary ? [issueKey, cleanSummary] : [issueKey]);
       return () => {
         document.title = prevTitle;
       };

@@ -38,6 +38,19 @@ import './DocsCenterPage.css';
 
 export type CategoryFilter = 'all' | WikiChapterCategory;
 
+export function formatDocsChapterTitle(rawTitle: string): string {
+  const withoutBrand = rawTitle
+    .replace(/\bWelcome to\s+\u{1F44D}\u{FE0F}?\s*kanban\s+/iu, '')
+    .replace(/\s+\bwith\s+\u{1F44D}\u{FE0F}?\s*kanban\b/iu, '')
+    .replace(/\s*\u{1F44D}\u{FE0F}?\s*kanban\s*/giu, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!withoutBrand || withoutBrand === 'Documentation') {
+    return formatDocumentTitle(['Documentation']);
+  }
+  return formatDocumentTitle(['Docs', withoutBrand]);
+}
+
 export function DocsCenterPage(): JSX.Element {
   const { slug: rawSlug } = useParams<{ slug?: string }>();
   const location = useLocation();
@@ -59,9 +72,7 @@ export function DocsCenterPage(): JSX.Element {
   const chapter: WikiChapter =
     getChapter(currentSlug) ?? WIKI_CHAPTERS[0] ?? fallbackChapter;
 
-  useDocumentTitle(
-    formatDocumentTitle(['Docs', chapter.title !== 'Documentation' ? chapter.title : null]),
-  );
+  useDocumentTitle(formatDocsChapterTitle(chapter.title));
 
   const wikiReadSentinelRef = useReadCompletionObserver({
     objectId: chapter.slug,

@@ -821,7 +821,7 @@ describe('IssuesWorkspaceRoute', () => {
     );
 
     await waitFor(() => {
-      expect(document.title).toBe('KAN-999 - Critical Bug Fix');
+      expect(document.title).toBe('KAN-999 - Critical Bug Fix - 👍kanban');
     });
   });
 
@@ -847,11 +847,35 @@ describe('IssuesWorkspaceRoute', () => {
     );
 
     await waitFor(() => {
-      expect(document.title).toBe('KAN-313 - Fix double thumbs in tab title');
+      expect(document.title).toBe('KAN-313 - Fix double thumbs in tab title - 👍kanban');
     });
 
     unmount();
     expect(document.title).toBe('Work Items - KAN - kanban');
+  });
+
+  it('renders FullScreenIssueRoute without summary with formatted brand suffix', async () => {
+    const testQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.spyOn(client.apiClient, 'get').mockResolvedValue({
+      id: 'iss-3',
+      key: 'KAN-42',
+    });
+
+    render(
+      <QueryClientProvider client={testQueryClient}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/issues/KAN-42']}>
+            <Routes>
+              <Route path="/issues/:issueKey" element={<FullScreenIssueRoute />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(document.title).toBe('KAN-42 - 👍kanban');
+    });
   });
 
   it('verifies NotFoundView sets document.title without leading thumbs', async () => {
