@@ -540,9 +540,11 @@ _run_with_docker_flock() {
 
 if [[ -n "${CI_LOCK_DIR:-}" ]]; then
   _run_with_local_flock "${CI_LOCK_DIR}" "0"
+elif [[ "${CI_USE_DOCKER_LOCK:-}" == "1" ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  _run_with_docker_flock
 elif [[ -d /locks ]]; then
   _run_with_local_flock "/locks" "0"
-elif [[ "${CI:-}" == "true" || "${CI_USE_DOCKER_LOCK:-}" == "1" ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+elif [[ "${CI:-}" == "true" ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   _run_with_docker_flock
 else
   _run_with_local_flock "${TMPDIR:-/tmp}/kanban-ci-locks" "1"

@@ -17,7 +17,7 @@ def _run(
     job: str | None = None,
     log_dir: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    env = {"PATH": "/usr/bin:/bin", "CI_LOG_DIR": log_dir or str(tmp_path / "logs")}
+    env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "CI_LOG_DIR": log_dir or str(tmp_path / "logs")}
     if job is not None:
         env.pop("CI_LOG_DIR")
         env["CI_JOB_NAME"] = job
