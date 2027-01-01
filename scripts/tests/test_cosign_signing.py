@@ -5,7 +5,11 @@
 from __future__ import annotations
 
 import base64
+import os
+import socket
+import stat
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -163,6 +167,9 @@ def test_build_image_sign_command_pins_digest_and_hides_secrets_from_argv(
     assert "-e" in cmd
     assert "COSIGN_PRIVATE_KEY" in cmd
     assert "COSIGN_PASSWORD" in cmd
+    cfg_stat = (docker_dir / "config.json").stat()
+    user_idx = cmd.index("--user")
+    assert cmd[user_idx + 1] == f"{cfg_stat.st_uid}:{cfg_stat.st_gid}"
     assert "-e" in cmd
     assert "DOCKER_CONFIG=/docker-config" in cmd
     assert f"{docker_dir}:/docker-config:ro" in cmd
@@ -470,3 +477,86 @@ def test_default_runner_invokes_subprocess_run(
     assert captured["text"] is True
     assert captured["timeout"] == 120.0
     assert captured["check"] is False
+
+
+def test_volumes_from_self_mounts_config_via_container_id_and_rejects_bad_ids(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Security: --volumes-from-self uses validated hostname + owner UID and rejects bad IDs."""
+    docker_dir = tmp_path / "docker-cfg"
+    docker_dir.mkdir()
+    cfg_file = docker_dir / "config.json"
+    cfg_file.write_text("{}", encoding="utf-8")
+    cfg_stat = cfg_file.stat()
+
+    monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
+    monkeypatch.setenv("COSIGN_PRIVATE_KEY", SYNTHETIC_KEY)
+    monkeypatch.setenv("COSIGN_PASSWORD", SYNTHETIC_PASS)
+    monkeypatch.setattr(socket, "gethostname", lambda: "runner-abc123.local")
+
+    recorded: list[list[str]] = []
+
+    def _ok_runner(
+        cmd: Sequence[str], *, env: Mapping[str, str], timeout: float
+    ) -> subprocess.CompletedProcess[str]:
+        _ = (env, timeout)
+        recorded.append(list(cmd))
+        return subprocess.CompletedProcess(list(cmd), returncode=0, stdout="ok", stderr="")
+
+    rc = main(["--volumes-from-self", "--image-digest", SAMPLE_IMAGE], runner=_ok_runner)
+    assert rc == 0
+    assert len(recorded) == 1
+    cmd = recorded[0]
+    assert cmd[:8] == [
+        "docker",
+        "run",
+        "--rm",
+        "--security-opt=no-new-privileges:true",
+        "--cap-drop=ALL",
+        "--pids-limit=128",
+        "--read-only",
+        "--tmpfs",
+    ]
+    user_idx = cmd.index("--user")
+    assert cmd[user_idx + 1] == f"{cfg_stat.st_uid}:{cfg_stat.st_gid}"
+    vf_idx = cmd.index("--volumes-from")
+    assert cmd[vf_idx + 1] == "runner-abc123.local:ro"
+    assert f"DOCKER_CONFIG={docker_dir.resolve()}" in cmd
+    assert "-v" not in cmd
+    assert "DOCKER_CONFIG=/docker-config" not in cmd
+
+    # Reject invalid container IDs fail-closed in CLI and direct helper call
+    for bad_id in ("", "   ", "-flag", "bad;id", "bad/id", "has space"):
+        monkeypatch.setattr(socket, "gethostname", lambda bid=bad_id: bid)
+        rc_bad = main(["--volumes-from-self", "--image-digest", SAMPLE_IMAGE], runner=_ok_runner)
+        assert rc_bad == 2
+        assert "Invalid container ID" in capsys.readouterr().err
+        with pytest.raises(ValueError, match="Invalid container ID"):
+            build_image_sign_command(
+                SAMPLE_IMAGE,
+                config=SigningConfig(docker_config_dir=docker_dir, volumes_from_cid=bad_id),
+            )
+
+    # Reject DOCKER_CONFIG escaping allowed roots when --volumes-from-self is enabled
+    allowed_tmp = tmp_path / "allowed-tmp"
+    allowed_tmp.mkdir()
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(allowed_tmp))
+    with pytest.raises(ValueError, match="DOCKER_CONFIG escapes allowed roots"):
+        build_image_sign_command(
+            SAMPLE_IMAGE,
+            config=SigningConfig(docker_config_dir=docker_dir, volumes_from_cid="abc123"),
+        )
+
+    # Reject non-regular config.json swapped in after initial is_file() check (TOCTOU guard)
+    real_lstat = os.lstat
+
+    def _fake_symlink_lstat(path: str | Path) -> os.stat_result:
+        if Path(path) == cfg_file:
+            return os.stat_result((stat.S_IFLNK | 0o777, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        return real_lstat(path)
+
+    monkeypatch.setattr(os, "lstat", _fake_symlink_lstat)
+    with pytest.raises(ValueError, match="Docker config file must be a regular file"):
+        build_image_sign_command(SAMPLE_IMAGE, config=SigningConfig(docker_config_dir=docker_dir))

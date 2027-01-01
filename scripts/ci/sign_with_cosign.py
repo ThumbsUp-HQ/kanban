@@ -9,6 +9,8 @@ import base64
 import binascii
 import os
 import re
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -58,6 +60,7 @@ _IMAGE_DIGEST_RE: Final[re.Pattern[str]] = re.compile(
     r"(?::[A-Za-z0-9._-]+)?@sha256:(?P<hex>[0-9a-f]{64})$"
 )
 _FORBIDDEN_REF_CHARS_RE: Final[re.Pattern[str]] = re.compile(r"[\s;|&$`'\"\\<>()]|\.\.")
+_CONTAINER_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 _BEARER_RE: Final[re.Pattern[str]] = re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
 
 
@@ -102,6 +105,7 @@ class SigningConfig:
     rekor_url: str = REKOR_URL
     timeout: float = DEFAULT_TIMEOUT_SECONDS
     docker_config_dir: Path | None = None
+    volumes_from_cid: str | None = None
 
 
 def _read_der_tlv(data: bytes, offset: int) -> tuple[int, bytes, int]:
@@ -289,7 +293,19 @@ def _resolve_docker_config_dir(explicit: Path | None) -> Path | None:
     return None
 
 
-def _base_docker_args(docker_config_dir: Path | None) -> list[str]:
+def _validate_container_id(cid: str) -> str:
+    cleaned = cid.strip()
+    if not cleaned or not _CONTAINER_ID_RE.fullmatch(cleaned):
+        msg = f"Invalid container ID for --volumes-from-self: {cid!r}"
+        raise ValueError(msg)
+    return cleaned
+
+
+def _base_docker_args(
+    docker_config_dir: Path | None,
+    *,
+    volumes_from_cid: str | None = None,
+) -> list[str]:
     args = [
         "docker",
         "run",
@@ -306,14 +322,32 @@ def _base_docker_args(docker_config_dir: Path | None) -> list[str]:
         "COSIGN_PASSWORD",
     ]
     if docker_config_dir is not None:
-        args.extend(
-            [
-                "-e",
-                "DOCKER_CONFIG=/docker-config",
-                "-v",
-                f"{docker_config_dir}:/docker-config:ro",
-            ]
-        )
+        cfg_file = docker_config_dir / "config.json"
+        cfg_stat = os.lstat(cfg_file)
+        if not stat.S_ISREG(cfg_stat.st_mode):
+            msg = f"Docker config file must be a regular file: {cfg_file}"
+            raise ValueError(msg)
+        args.extend(["--user", f"{cfg_stat.st_uid}:{cfg_stat.st_gid}"])
+        if volumes_from_cid is not None:
+            safe_cid = _validate_container_id(volumes_from_cid)
+            safe_cfg = _resolve_allowed_path(docker_config_dir, label="DOCKER_CONFIG")
+            args.extend(
+                [
+                    "--volumes-from",
+                    f"{safe_cid}:ro",
+                    "-e",
+                    f"DOCKER_CONFIG={safe_cfg}",
+                ]
+            )
+        else:
+            args.extend(
+                [
+                    "-e",
+                    "DOCKER_CONFIG=/docker-config",
+                    "-v",
+                    f"{docker_config_dir}:/docker-config:ro",
+                ]
+            )
     return args
 
 
@@ -327,7 +361,7 @@ def build_image_sign_command(
     validated = validate_image_digest(image_digest)
     docker_cfg = _resolve_docker_config_dir(cfg.docker_config_dir)
     return [
-        *_base_docker_args(docker_cfg),
+        *_base_docker_args(docker_cfg, volumes_from_cid=cfg.volumes_from_cid),
         cfg.cosign_image,
         "sign",
         "--yes",
@@ -467,6 +501,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=REKOR_URL,
         help=f"Rekor transparency log URL (default: {REKOR_URL}).",
     )
+    parser.add_argument(
+        "--volumes-from-self",
+        action="store_true",
+        help="Mount DOCKER_CONFIG from the current container via --volumes-from <hostname>:ro.",
+    )
     return parser
 
 
@@ -516,6 +555,9 @@ def main(
             key_algo = verify_public_key_file(safe_pub_key)
             sys.stdout.write(f"Verified public key {args.pub_key} ({key_algo}).\n")
             return _EXIT_SUCCESS
+        volumes_from_cid = (
+            _validate_container_id(socket.gethostname()) if args.volumes_from_self else None
+        )
     except ValueError as exc:
         sys.stderr.write(f"Error: {exc}\n")
         return _EXIT_VALIDATION_ERROR
@@ -529,7 +571,11 @@ def main(
         sys.stdout.write("Notice: COSIGN_PRIVATE_KEY missing; skipping Cosign signing\n")
         return _EXIT_SUCCESS
 
-    cfg = SigningConfig(rekor_url=args.rekor_url, timeout=args.timeout)
+    cfg = SigningConfig(
+        rekor_url=args.rekor_url,
+        timeout=args.timeout,
+        volumes_from_cid=volumes_from_cid,
+    )
     sub_env = dict(os.environ)
     sub_env["COSIGN_PRIVATE_KEY"] = private_key
     sub_env["COSIGN_PASSWORD"] = password
