@@ -163,6 +163,11 @@ async def test_burndown_seeded_activity_progression(
         {"cid": cycle_id, "st": backlog_id, "id": iss2_id},
     )
 
+    # Ensure 2026-11 partition exists regardless of current calendar date (Y2027 rollover)
+    await api_env.seed.execute(
+        text("SELECT ensure_activity_partitions('2026-11-01'::timestamptz, 1, 1)")
+    )
+
     # Insert historical activity events
     # Issue 1 created before start
     await api_env.seed.execute(
