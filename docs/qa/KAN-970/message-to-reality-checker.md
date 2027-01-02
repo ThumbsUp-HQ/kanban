@@ -1,47 +1,61 @@
-# Reality Checker Verification Packet: KAN-970 (Round 2)
+# Reality Checker Verification Packet: KAN-970 (Round 3)
 
-## Fast-Path Verbatim Primary Source Excerpts
-Start with `docs/qa/KAN-970/primary-source-excerpts.md` (L1-L210) for compact verbatim line-numbered excerpts of every critical guard, and verify any file directly using `read_file` with `start_line`/`end_line` (`StartLine`/`EndLine`). Key ranges:
-- `kanban/ai_config/service.py` (L290-L313: `_check_air_gap`, L760-L788: `KAN-922` `secret_session_factory` pool wiring intact, L1461-L1491: `require_local` & `AIR_GAP_EGRESS_DENIED` mapping)
-- `kanban/ai_config/net_guard.py` (L131-L157: 6to4 / Teredo / NAT64 unwrap denial)
-- `agent/providers/router.py` (L213-L220, L247-L276: residency lock & `_get_air_gap_eligible_candidates`)
-- `agent/sparkle/router.py` (L85-L98: `_resolve_sparkle_client_ip` fail-closed contract)
-- `agent/sparkle/retrieval.py` (L254-L265: fail-closed retrieval degradation + structured exception type logging)
+## First-Step Direct Read List (Exact Disk Line Counts)
+1. `docs/qa/KAN-970/primary-source-excerpts.md` (**249 lines**, `EXCERPT_MISMATCHES=0`, `206` verbatim disk lines checked across all 13 security guards)
+2. `docs/qa/KAN-970/unit-test-results.txt` (**341 lines**; summary, `EXIT=0`, all 5 module branch-coverage tables `>=95%`, and `validate-sparkle` `EXIT=0` are in **L1-L55**)
+3. `docs/qa/KAN-970/build-check.txt` (**39 lines**; full `make check` 7/7, `EXIT=0`)
+4. `docs/qa/KAN-970/manifest-verify.txt` (**25 lines**; raw `sha256sum -c` output, `0 FAILED`, `SHA256SUM_EXIT=0`)
+5. `docs/qa/KAN-970/changed-files-manifest.txt` (**23 lines**; excludes itself and `manifest-verify.txt`)
+6. `docs/qa/KAN-970/api-specialist-review.md` (preserved intact for fresh replacement against merged HEAD)
+7. `docs/qa/KAN-970/ui-specialist-review.md` (`N/A - Non-UI Ticket`; `screenshots/ = N/A - Non-UI Ticket`)
+8. Mandated test files:
+   - `agent/tests/sparkle/test_sparkle_security.py` (**1990 lines**, 13 test functions)
+   - `agent/tests/sparkle/test_latency_budget.py` (**154 lines**, 1 test function)
+   - `agent/tests/sparkle/test_retrieval.py` (**544 lines**, 6 test functions)
+   - `kanban/tests/ai_config/test_service.py` (**2033 lines**, 27 test functions)
+   - `agent/tests/providers/test_router.py` (**736 lines**, 21 test functions)
+   - `agent/tests/sparkle/test_router_endpoint.py` (**709 lines**, 11 test functions)
 
-## Summary
-KAN-970 (`[SEC-AISPK-001] Scrub Secrets Pre-Truncation in Sparkle and Enforce Air-Gap, Residency Lock, and Rate Limits`) hardens Sparkle ingestion, retrieval, budget accounting, routing, SSRF protection, air-gap DNS pinning, rate limiting, and surface-matched authorization. Round 2 resolves the two adversarial findings, adds targeted regression unit tests, refreshes full PG16 branch-coverage and static-check logs, adds `primary-source-excerpts.md`, and recomputes the complete 20-file manifest.
+Use `read_file` with `StartLine` / `EndLine` on any file above to verify directly against HEAD.
 
-## Specialist Reviews
-- API Specialist Review: `docs/qa/KAN-970/api-specialist-review.md` (ready for fresh replacement by Wave Security Engineer)
-- UI Specialist Review: `N/A - Non-UI Ticket` (see `docs/qa/KAN-970/ui-specialist-review.md`)
+## Environment & Non-UI Notes
+- Read-only QA gate environment: zero destructive probes, configuration mutations, or load tests were run against the protected pre-production instance.
+- All DB-backed tests and `validate-sparkle` ran strictly against an isolated ephemeral `pgvector/pgvector:pg16` container (`COMPOSE_PROJECT_NAME=kan970r3`, Unix socket `/tmp/kb-kan970r3-pgsock`, prefix `kanban_test_kan970r3`, torn down cleanly via `testdb_down.sh`) under non-superuser `kanban_app` and offline `FixtureLLMProvider`.
+- `screenshots/`: `N/A - Non-UI Ticket` (pure backend/security hardening ticket).
 
-## Round-2 Adversarial Finding Resolutions
-1. **`agent/sparkle/router.py` (L85-L98, `_resolve_sparkle_client_ip` `"unknown"` key):** Kept `"unknown"` intentionally to match the repo-wide fail-closed contract in `kanban/security/client_ip.py` (L193-L195: missing or peerless scope returns `"unknown"` without consulting forwarding headers). Returning a unique/random key would allow malformed-scope requests to bypass per-IP rate limiting; sharing the `"unknown"` bucket caps all peerless callers collectively at `60/60s` while per-principal limiting (`30/60s`) runs first. Documented directly in the docstring and verified by unit test in `agent/tests/sparkle/test_sparkle_security.py` asserting both `"unknown"` return and shared-bucket `429 RATE_LIMITED`.
-2. **`agent/sparkle/retrieval.py` (L254-L265, broad `except` handler):** Kept graceful fail-closed degradation returning `([], "empty")` (zero snippets leaked, never queries without bound RLS context) because both `agent/tests/sparkle/test_retrieval.py` (`test_retrieve_context_statement_timeout_and_db_error`) and `agent/tests/sparkle/test_sparkle_security.py` explicitly require `RuntimeError` during retrieval to return `([], "empty")`. Removed redundant `DBAPIError` tuple member (and unused import), added structured exception type logging (`type(exc).__name__`), documented the fail-closed rationale inline, and added `test_retrieve_context_rls_bind_error_fails_closed_and_logs_type` in `agent/tests/sparkle/test_sparkle_security.py`.
+## Fail-Closed Justifications for Residual Broad Handlers
+1. **`agent/sparkle/pipeline.py:773`** (`with contextlib.suppress(Exception): await stream_iter.aclose()`): Executed inside the outer `finally:` solely to close the async stream iterator after streaming/error handling has already completed. It cannot mask budget or RLS failures: the `budget_enforcer.release(reservation)` block immediately follows at L776-L787 and runs only when `not reservation_finalized` (failed settlement keeps `reservation_finalized = True` so consumed tokens are never refunded).
+2. **`agent/sparkle/retrieval.py:204`** (`except Exception: pass` around `SET LOCAL hnsw.iterative_scan = 'relaxed_order'`): Wrapped in a nested savepoint (`session.begin_nested()`) inside the read-only `app_rls_reader` transaction strictly for older pgvector compatibility where the GUC may not exist. On failure, only the savepoint rolls back; RLS context binding (`bind_rls_context`) and `app_has_object_capability(object_id, 1)` filtering remain enforced, leaking zero unauthorized documents.
+3. **`agent/sparkle/retrieval.py:257`** (`except Exception as exc:`): Fails closed with `([], "empty")` (or `([], "timeout")` on `57014`/`statement_timeout`) and logs `type(exc).__name__`. Required by `test_retrieve_context_statement_timeout_and_db_error` and `test_sparkle_security.py`; zero snippets returned on any binding or driver failure.
+4. **`agent/sparkle/router.py:92-94`** (`_resolve_sparkle_client_ip` returning `"unknown"` for non-mapping scope): Matches `kanban/security/client_ip.py` fail-closed contract; peerless callers share a single capped `60/60s` IP bucket instead of bypassing rate limits via unique keys or forwarding headers, while per-principal limiting (`30/60s`) runs first.
 
-## Key Code Changes (Round 1 + Round 2)
-1. **Scrub Before Truncation:** `agent/sparkle/pipeline.py` scrubs unsliced `req.prefix`/`req.suffix` before 1,500/500 slicing; `agent/sparkle/retrieval.py` scrubs full `raw_chunk` before 400-char slicing.
-2. **Scoped `RLSContext` and Budget Split:** `agent/sparkle/pipeline.py` keeps retrieval `read_only=True` under `app_rls_reader`, runs budget checks in a separate writable `_to_budget_rls_context`, removes `contextlib.suppress(Exception)` around `bind_rls_context`, and sets `reservation_finalized = True` before `settle()`.
-3. **Residency Lock, Per-Workspace Air-Gap, and SSRF Pinning:** `agent/providers/router.py` locks `_select_eligible_from_candidates` strictly to `first_candidate.residency_tier` regardless of `air_gap_mode`. `agent/sparkle/router.py` reads per-workspace `WorkspaceSettings.air_gap_mode` (failing closed to `True` on DB error). `kanban/ai_config/net_guard.py` rejects `PRIVATE_LAN_NETWORKS` for embedded 6to4 (`ip.sixtofour`), Teredo (`ip.teredo`), and NAT64 addresses. `kanban/ai_config/service.py` enforces local/private LAN on `ollama` under `air_gap_mode=True` in `_check_air_gap`, forces `allowed_cidrs = LOCAL_AND_PRIVATE_CIDRS` in `probe_provider` when `require_local` is True, maps non-ollama air-gap CIDR denials to `AIR_GAP_EGRESS_DENIED`, and preserves `KAN-922` `secret_session_factory` pool wiring.
-4. **Rate Limits and Surface-Matched Capabilities:** `agent/sparkle/router.py` enforces fail-closed per-principal (`30/60s`) and per-IP (`60/60s`) rate limits (`429 RATE_LIMITED`, `503 RATE_LIMIT_UNAVAILABLE`) before body/DB/LLM, and requires `COMMENT` (bit 2) for `surface == "comment"` and `EDIT` (bit 4) for ticket/doc/sticky surfaces.
+## Fresh Test, Coverage, CLI, and Static Check Results
+- `docs/qa/KAN-970/unit-test-results.txt` (L1-L55, `COVERAGE_CORE=ctrace`, `-v -W error`, `EXIT=0`):
+  - `AGENT_SPARKLE_EXIT=0`: `agent/sparkle/pipeline.py` **98%**, `agent/sparkle/retrieval.py` **99%**, `agent/sparkle/router.py` **97%**
+  - `KANBAN_AICONFIG_EXIT=0`: `kanban/ai_config/net_guard.py` **96%**, `kanban/ai_config/service.py` **95%**
+  - `LEGACY_COMPANION_EXIT=0`: `test_router_endpoint.py`, `test_sec_agent_002.py`, `test_sec_agent_003.py`, `test_router.py`, `test_validate_tool_call.py`
+  - `VALIDATE_SPARKLE_EXIT=0`: `kanban-agent validate-sparkle --provider fixture --cassette tests/fixtures/ai/sparkle_cli_pkce_ldap.yaml --project KAN --as-user @adam` against non-superuser `kanban_app` (`TTFT: 18.8ms | Total: 18.9ms | Tokens: 32 in, 4 out | Valid: true | Status: ok | Breaker: CLOSED`)
+- `docs/qa/KAN-970/build-check.txt` (L1-L39): `make check` 7/7 (`ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only`), **`EXIT=0`**.
+- Note: Third-party `.venv/.../google/genai/types.py` bytecode was precompiled prior to running `-W error` so its upstream docstring escape sequence did not raise a spurious Python 3.12 `SyntaxWarning` during collection.
 
-## Test, Coverage, and Static Proof (Round 2)
-- **Pre-Production Safety Attestation:** Zero destructive probes, configuration mutations, or load tests were executed against the protected pre-production instance. All verification ran strictly against an isolated local ephemeral `pgvector/pgvector:pg16` container (`kan970r2`, prefix `kanban_test_kan970r2`, torn down immediately after completion) using non-superuser `kanban_app` and offline `FixtureLLMProvider`.
-- `docs/qa/KAN-970/unit-test-results.txt` (L1-L36, pure unfiltered `-W error`, **108 passed, 0 failed, `PYTEST_EXIT=0`**):
-  - `agent/tests/sparkle/test_sparkle_security.py`, `test_latency_budget.py`, `test_retrieval.py`: **22 passed in 46.56s** (`AGENT_SPARKLE_EXIT=0`). Coverage: `agent/sparkle/pipeline.py` **98%**, `agent/sparkle/retrieval.py` **99%**, `agent/sparkle/router.py` **97%**.
-  - `kanban/tests/ai_config/test_service.py`: **27 passed in 2.47s** (`KANBAN_AICONFIG_EXIT=0`). Coverage: `kanban/ai_config/net_guard.py` **96%**, `kanban/ai_config/service.py` **95%**.
-  - Legacy companion suite (`test_router_endpoint.py`, `test_sec_agent_002.py`, `test_sec_agent_003.py`, `test_router.py`, `test_validate_tool_call.py`): **59 passed in 11.47s** (`LEGACY_COMPANION_EXIT=0`).
-  - Note: Third-party `.venv/.../google/genai/types.py` bytecode was precompiled before running pure `-W error` so its upstream docstring escape sequence did not trigger a spurious Python 3.12 `SyntaxWarning` during collection.
-- `docs/qa/KAN-970/build-check.txt` (L1-L37): `ruff check .` (`0`), `ruff format --check .` (`5100 files already formatted`, `0`), `mypy` (`1963 source files`, `0`), `lint-imports` (`2 kept, 0 broken`, `0`), `scripts.check_no_dashes --all` (`0`), **`EXIT_CODE=0`**.
-- `docs/qa/KAN-970/changed-files-manifest.txt`: **20 files** (all source, test, and QA artifacts), verified with `sha256sum -c` (`0 FAILED`).
-
-## Turn-1 Primary Source Files
-- `docs/qa/KAN-970/primary-source-excerpts.md` (L1-L210)
-- `docs/qa/KAN-970/unit-test-results.txt` (L1-L36)
-- `docs/qa/KAN-970/build-check.txt` (L1-L37)
-- `docs/qa/KAN-970/changed-files-manifest.txt` (L1-L20)
-- `agent/sparkle/router.py` (L85-L98)
-- `agent/sparkle/retrieval.py` (L254-L265)
-- `kanban/ai_config/service.py` (L290-L313, L760-L788, L1461-L1491)
-- `kanban/ai_config/net_guard.py` (L131-L157)
-- `agent/providers/router.py` (L213-L220, L247-L276)
+## AST-Verified Case-Level Test Mapping
+| Requirement / Security Invariant | Source Guard | Test File & Line | Test Function |
+| :--- | :--- | :--- | :--- |
+| Scrub prefix/suffix before 1,500/500 slice | `agent/sparkle/pipeline.py` | `agent/tests/sparkle/test_sparkle_security.py:291` | `test_pipeline_scrubs_secrets_straddling_prefix_and_suffix_boundaries` |
+| Scrub chunk before 400-char cap under `kanban_app` RLS | `agent/sparkle/retrieval.py` | `agent/tests/sparkle/test_sparkle_security.py:380` | `test_retrieval_scrubs_before_400_char_cap_under_kanban_app_rls` |
+| Retrieval scope & timeout/driver branches | `agent/sparkle/retrieval.py` | `agent/tests/sparkle/test_sparkle_security.py:595` | `test_retrieval_branches_and_scopes` |
+| Budget `RLSContext` preserves OBO/credentials | `agent/sparkle/pipeline.py` | `agent/tests/sparkle/test_sparkle_security.py:781` | `test_budget_rls_context_preserves_obo_and_credentials` |
+| `bind_rls_context` failure fails closed | `agent/sparkle/pipeline.py` | `agent/tests/sparkle/test_sparkle_security.py:851` | `test_pipeline_bind_rls_context_failure_fails_closed` |
+| Settle failure never refunds consumed tokens | `agent/sparkle/pipeline.py:776` | `agent/tests/sparkle/test_sparkle_security.py:899` | `test_pipeline_settle_failure_does_not_refund_tokens` |
+| Residency locked regardless of `air_gap_mode` | `agent/providers/router.py:190-227` | `agent/tests/sparkle/test_sparkle_security.py:1216` | `test_provider_router_locks_residency_regardless_of_air_gap_mode` |
+| Per-workspace `air_gap_mode` fails closed to `True` | `agent/sparkle/router.py` | `agent/tests/sparkle/test_sparkle_security.py:1270` | `test_sparkle_reads_workspace_air_gap_mode_and_fails_closed` |
+| Fail-closed 30/60s principal & 60/60s IP + `"unknown"` bucket | `agent/sparkle/router.py:85-98` | `agent/tests/sparkle/test_sparkle_security.py:1432` | `test_sparkle_rate_limits_principal_ip_and_fail_closed` |
+| RLS bind error returns `([], "empty")` + logs type | `agent/sparkle/retrieval.py:257-265` | `agent/tests/sparkle/test_sparkle_security.py:1549` | `test_retrieve_context_rls_bind_error_fails_closed_and_logs_type` |
+| Surface-matched `COMMENT` vs `EDIT` capability under RLS | `agent/sparkle/router.py:78-83,280-283` | `agent/tests/sparkle/test_sparkle_security.py:1583` | `test_sparkle_surface_matched_capabilities_real_rls` |
+| Statement timeout returns `timeout`; DB error returns `empty` | `agent/sparkle/retrieval.py:257-265` | `agent/tests/sparkle/test_retrieval.py:515` | `test_retrieve_context_statement_timeout_and_db_error` |
+| `KAN-922` isolated `kanban_agent_runtime` secret pool | `kanban/ai_config/service.py:760-786` | `kanban/tests/ai_config/test_service.py:1630` | `test_unwrap_and_probe_via_isolated_agent_runtime_pool` |
+| All 3 metadata IPs, 6to4/Teredo/NAT64, `ollama` air-gap | `kanban/ai_config/net_guard.py:48-62,131-157` | `kanban/tests/ai_config/test_service.py:1771` | `test_kan970_ollama_metadata_ssrf_and_net_guard_branches` |
+| Air-gap blocks cloud-only candidates without fallback | `agent/providers/router.py:252-276` | `agent/tests/providers/test_router.py:170` | `test_case_8_air_gap_with_only_cloud_candidates_never_falls_back` |
+| Required residency tier isolates failover | `agent/providers/router.py:190-227` | `agent/tests/providers/test_router.py:300` | `test_required_residency_tier_isolates_failover` |
+| Latency budget 200 iterations | `agent/sparkle/pipeline.py` | `agent/tests/sparkle/test_latency_budget.py:61` | `test_case_10_latency_budget_200_iterations` |
+| Unreadable resource returns 404; CSRF/413/SSE contract | `agent/sparkle/router.py` | `agent/tests/sparkle/test_router_endpoint.py:364` | `test_unreadable_resource_returns_404` |

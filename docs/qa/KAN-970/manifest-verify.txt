@@ -1,0 +1,25 @@
+agent/providers/router.py: OK
+agent/sparkle/pipeline.py: OK
+agent/sparkle/retrieval.py: OK
+agent/sparkle/router.py: OK
+agent/tests/cli/test_validate_tool_call.py: OK
+agent/tests/providers/test_router.py: OK
+agent/tests/sparkle/test_latency_budget.py: OK
+agent/tests/sparkle/test_retrieval.py: OK
+agent/tests/sparkle/test_router_endpoint.py: OK
+agent/tests/sparkle/test_sparkle_security.py: OK
+agent/tests/test_sec_agent_002.py: OK
+agent/tests/test_sec_agent_003.py: OK
+docs/qa/KAN-970/api-specialist-review.md: OK
+docs/qa/KAN-970/build-check.txt: OK
+docs/qa/KAN-970/git-diff.patch: OK
+docs/qa/KAN-970/message-to-reality-checker.md: OK
+docs/qa/KAN-970/primary-source-excerpts.md: OK
+docs/qa/KAN-970/ui-specialist-review.md: OK
+docs/qa/KAN-970/unit-test-results.txt: OK
+kanban/ai_config/net_guard.py: OK
+kanban/ai_config/service.py: OK
+kanban/security/ssrf.py: OK
+kanban/tests/ai_config/test_service.py: OK
+MANIFEST_COUNT=23
+SHA256SUM_EXIT=0

@@ -1,13 +1,11 @@
-$ uv run ruff check .
+=== KAN-970 ROUND 3 STATIC CHECKS (make check) ===
+uv run ruff check .
 All checks passed!
-RUFF_CHECK_EXIT=0
-$ uv run ruff format --check .
-5100 files already formatted
-RUFF_FORMAT_EXIT=0
-$ uv run mypy
+uv run ruff format --check .
+5109 files already formatted
+uv run mypy
 Success: no issues found in 1963 source files
-MYPY_EXIT=0
-$ uv run lint-imports
+uv run lint-imports
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -30,8 +28,12 @@ Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored
 mcp forbidden from importing database KEPT (110 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-LINT_IMPORTS_EXIT=0
-$ uv run python -m scripts.check_no_dashes --all
+uv run python -m scripts.check_no_dashes --all
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan970-b817f0d7/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-DASHES_EXIT=0
-EXIT_CODE=0
+uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan970-b817f0d7/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+uv run python -m database.migrations.cli check-migrations --static-only
+OK: All 139 migrations valid. Single head: p6_72_customizable_rework_breaker_bounds
+MAKE_CHECK_EXIT=0
+EXIT=0
