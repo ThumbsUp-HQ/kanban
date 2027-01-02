@@ -1,0 +1,39 @@
+KAN-941 Playwright Coarse-Pointer Capture Log
+distDir=/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan941-8e510cea/kanban/web/dist
+outDir=/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan941-8e510cea/docs/qa/KAN-941/screenshots
+
+--- SCENARIO: desktop-1440x900-login ---
+url=/login?no_auto_passkey=1 viewport=1440x900 pointer_coarse=true scrollWidth=1440 offline_banners=0 offline_text=false
+screenshot=docs/qa/KAN-941/screenshots/desktop-1440x900-login.png
+  target=.auth-checkbox-label idx=0 bbox=242x44px at (485,250.94) minCss=44px/44px req>=44x44px status=PASS label="Keep me signed in on this device"
+  target=.auth-checkbox-input idx=0 bbox=20x20px at (489,262.94) minCss=20px/20px req>=20x20px status=PASS label=""
+  target=.emoji-hint idx=0 bbox=44x44px at (915,104) minCss=44px/44px req>=44x44px status=PASS label="🛡️"
+  target=.emoji-hint idx=1 bbox=44x44px at (911,250.94) minCss=44px/44px req>=44x44px status=PASS label="🛡️"
+  target=.auth-agent-footer-copy-btn idx=0 bbox=110x44px at (849,612.16) minCss=44px/44px req>=44x44px status=PASS label="Copy /llms.txt"
+
+--- SCENARIO: mobile-390x844-login ---
+url=/login?no_auto_passkey=1 viewport=390x844 pointer_coarse=true scrollWidth=390 offline_banners=0 offline_text=false
+screenshot=docs/qa/KAN-941/screenshots/mobile-390x844-login.png
+  target=.auth-checkbox-label idx=0 bbox=242x44px at (45,256.95) minCss=44px/44px req>=44x44px status=PASS label="Keep me signed in on this device"
+  target=.auth-checkbox-input idx=0 bbox=20x20px at (49,268.95) minCss=20px/20px req>=20x20px status=PASS label=""
+  target=.emoji-hint idx=0 bbox=44x44px at (305,84.08) minCss=44px/44px req>=44x44px status=PASS label="🛡️"
+  target=.emoji-hint idx=1 bbox=44x44px at (301,256.95) minCss=44px/44px req>=44x44px status=PASS label="🛡️"
+  target=.auth-agent-footer-copy-btn idx=0 bbox=110x44px at (41,673.64) minCss=44px/44px req>=44x44px status=PASS label="Copy /llms.txt"
+
+--- SCENARIO: desktop-1440x900-home ---
+url=/ viewport=1440x900 pointer_coarse=true scrollWidth=1440 offline_banners=0 offline_text=false
+screenshot=docs/qa/KAN-941/screenshots/desktop-1440x900-home.png
+  target=.kb-home-secondary-btn idx=0 bbox=134x44px at (1132,83.95) minCss=44px/44px req>=44x44px status=PASS label="+ Create Project"
+  target=.kb-home-primary-btn idx=0 bbox=136x44px at (1276,83.95) minCss=44px/44px req>=44x44px status=PASS label="+ New Work Item"
+  target=.kb-notif-bell-btn idx=0 bbox=44x44px at (1316,3.5) minCss=44px/44px req>=44x44px status=PASS label="🔔"
+
+--- SCENARIO: mobile-390x844-home ---
+url=/ viewport=390x844 pointer_coarse=true scrollWidth=390 offline_banners=0 offline_text=false
+screenshot=docs/qa/KAN-941/screenshots/mobile-390x844-home.png
+  target=.kb-home-secondary-btn idx=0 bbox=134x44px at (12,164.13) minCss=44px/44px req>=44x44px status=PASS label="+ Create Project"
+  target=.kb-home-primary-btn idx=0 bbox=136x44px at (156,164.13) minCss=44px/44px req>=44x44px status=PASS label="+ New Work Item"
+  target=.kb-notif-bell-btn idx=0 bbox=44x44px at (292,3.5) minCss=44px/44px req>=44x44px status=PASS label="🔔"
+
+console_errors=0
+page_errors=0
+PLAYWRIGHT_EXIT=0
