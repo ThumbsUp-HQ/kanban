@@ -83,7 +83,12 @@ def _required_surface_capability(surface: str) -> tuple[int, str]:
 
 
 def _resolve_sparkle_client_ip(request: Request) -> str:
-    """Resolve spoof-resistant client IP from ASGI scope for Sparkle rate limiting."""
+    """Resolve spoof-resistant client IP from ASGI scope for Sparkle rate limiting.
+
+    Matches kanban/security/client_ip.py fail-closed contract: non-mapping or
+    peerless scopes return "unknown" so callers share a single capped bucket
+    instead of bypassing per-IP limits via unique keys or forwarding headers.
+    """
     scope = getattr(request, "scope", None)
     if not isinstance(scope, Mapping):
         return "unknown"
