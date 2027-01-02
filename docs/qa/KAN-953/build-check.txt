@@ -1,34 +1,38 @@
 === typecheck ===
+$ (cd kanban/web && npm run typecheck)
 
 > @kanban/web@0.1.0 typecheck
 > tsc -b --noEmit
 
 typecheck EXIT=0
 === lint (changed files, --max-warnings 0) ===
+$ (cd kanban/web && npx eslint --max-warnings 0 src/features/analytics/charts/CfdAreaChart.tsx src/features/analytics/charts/CfdAreaChart.test.tsx src/features/analytics/__tests__/FlowAnalyticsPage.test.tsx)
 lint EXIT=0
 === build ===
+$ (cd kanban/web && npm run build)
 
 > @kanban/web@0.1.0 build
 > tsc -b && vite build
 
 vite v8.3.8 building client environment for production...
 transforming...
-✓ 837 modules transformed.
+✓ 838 modules transformed.
 rendering chunks...
 computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-CKJLbU6v.css            978.02 kB │ gzip:   136.49 kB
-dist/assets/index-CxszdH3m.js           3,746.98 kB │ gzip: 1,028.57 kB
+dist/assets/index-CftePwna.css            991.55 kB │ gzip:   138.50 kB
+dist/assets/index-Cz03QhuB.js           3,776.21 kB │ gzip: 1,036.06 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 2.53s
+✓ built in 1.43s
 build EXIT=0
 === check_no_dashes ===
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan953-72e86d16/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan953-1421d4cc/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 check_no_dashes EXIT=0
 EXIT=0

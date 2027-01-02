@@ -1,12 +1,22 @@
 diff --git a/kanban/web/src/features/analytics/FlowAnalyticsPage.css b/kanban/web/src/features/analytics/FlowAnalyticsPage.css
-index 40ed26b8c..be4294279 100644
+index 40ed26b8c..32723eb2c 100644
 --- a/kanban/web/src/features/analytics/FlowAnalyticsPage.css
 +++ b/kanban/web/src/features/analytics/FlowAnalyticsPage.css
-@@ -249,6 +249,61 @@
+@@ -249,6 +249,71 @@
    border: 1px solid var(--border-success, rgba(16, 185, 129, 0.3));
  }
  
-+/* CFD Legend Swatches (KAN-953: match opaque SVG path fills identically) */
++/* Semantic CFD State Legend Pills (KAN-945: backed by --state-*-{fg,bg,border} tokens) */
++.kb-state-legend-pill {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  padding: 6px 12px;
++  border-radius: 6px;
++  font-size: 0.8125rem;
++  font-weight: 600;
++}
++
 +.kb-cfd-legend-dot {
 +  display: inline-block;
 +  width: 10px;
@@ -15,40 +25,40 @@ index 40ed26b8c..be4294279 100644
 +  flex-shrink: 0;
 +}
 +
-+.kb-cfd-badge-completed {
-+  background: var(--bg-surface, #ffffff);
-+  color: var(--fg-primary, #111827);
-+  border: 1px solid var(--border-subtle, #e5e7eb);
++.kb-state-legend-pill--completed {
++  background: var(--state-completed-bg);
++  color: var(--state-completed-fg);
++  border: 1px solid var(--state-completed-border);
 +}
 +
 +.kb-cfd-dot-completed {
 +  background: var(--state-completed-fg, #10b981);
 +}
 +
-+.kb-cfd-badge-started {
-+  background: var(--bg-surface, #ffffff);
-+  color: var(--fg-primary, #111827);
-+  border: 1px solid var(--border-subtle, #e5e7eb);
++.kb-state-legend-pill--started {
++  background: var(--state-started-bg);
++  color: var(--state-started-fg);
++  border: 1px solid var(--state-started-border);
 +}
 +
 +.kb-cfd-dot-started {
 +  background: var(--state-started-fg, #f59e0b);
 +}
 +
-+.kb-cfd-badge-unstarted {
-+  background: var(--bg-surface, #ffffff);
-+  color: var(--fg-primary, #111827);
-+  border: 1px solid var(--border-subtle, #e5e7eb);
++.kb-state-legend-pill--unstarted {
++  background: var(--state-unstarted-bg);
++  color: var(--state-unstarted-fg);
++  border: 1px solid var(--state-unstarted-border);
 +}
 +
 +.kb-cfd-dot-unstarted {
 +  background: var(--state-unstarted-fg, #60a5fa);
 +}
 +
-+.kb-cfd-badge-backlog {
-+  background: var(--bg-surface, #ffffff);
-+  color: var(--fg-primary, #111827);
-+  border: 1px solid var(--border-subtle, #e5e7eb);
++.kb-state-legend-pill--backlog {
++  background: var(--state-backlog-bg);
++  color: var(--state-backlog-fg);
++  border: 1px solid var(--state-backlog-border);
 +}
 +
 +.kb-cfd-dot-backlog {
@@ -257,8 +267,102 @@ index 60b1e5b53..754676168 100644
 +    expect(longXTicks.length).toBeGreaterThanOrEqual(4);
 +  });
  });
+diff --git a/kanban/web/src/features/analytics/charts/CfdAreaChart.test.tsx b/kanban/web/src/features/analytics/charts/CfdAreaChart.test.tsx
+new file mode 100644
+index 000000000..0e16235ea
+--- /dev/null
++++ b/kanban/web/src/features/analytics/charts/CfdAreaChart.test.tsx
+@@ -0,0 +1,88 @@
++import { describe, expect, it } from 'vitest';
++import { fireEvent, render, screen } from '@testing-library/react';
++import fs from 'node:fs';
++import path from 'node:path';
++import { CfdAreaChart } from './CfdAreaChart';
++
++const SAMPLE_POINTS = [
++  { date: '2026-10-01', backlog: 10, unstarted: 5, started: 4, completed: 2, cancelled: 0, total: 21 },
++  { date: '2026-10-15', backlog: 8, unstarted: 6, started: 5, completed: 6, cancelled: 0, total: 25 },
++];
++
++describe('CfdAreaChart (KAN-945)', () => {
++  it('renders semantic state legend pills without bare kb-badge or percentile classes', () => {
++    const { container } = render(
++      <CfdAreaChart
++        points={SAMPLE_POINTS}
++        states={[
++          { id: 's1', name: 'In Progress', state_group: 'started', color_hex: '#f59e0b', sort_order: 1 },
++          { id: 's2', name: 'In Review', state_group: 'started', color_hex: '#d97706', sort_order: 2 },
++        ]}
++      />,
++    );
++
++    const expectedStates = ['completed', 'started', 'unstarted', 'backlog'] as const;
++    for (const state of expectedStates) {
++      const pill = screen.getByTestId(`cfd-legend-${state}`);
++      expect(pill.classList.contains('kb-state-legend-pill')).toBe(true);
++      expect(pill.classList.contains(`kb-state-legend-pill--${state}`)).toBe(true);
++      expect(pill.classList.contains('kb-badge')).toBe(false);
++      expect(pill.classList.contains('kb-badge-p95')).toBe(false);
++      expect(pill.classList.contains('kb-badge-p85')).toBe(false);
++      expect(pill.classList.contains('kb-badge-p50')).toBe(false);
++      expect(pill.getAttribute('style')).toBeNull();
++      expect(pill.querySelector(`.kb-cfd-dot-${state}`)).not.toBeNull();
++    }
++
++    expect(container.querySelector('[data-testid="cfd-legend"] .kb-badge')).toBeNull();
++    expect(screen.getByTestId('cfd-started-breakdown-note').textContent).toContain(
++      'Active WIP Count aggregates 2 started states (In Progress, In Review)',
++    );
++  });
++
++  it('omits the started-state WIP breakdown note when states is empty or has a single started state', () => {
++    // Intended behavior: breakdown note only appears when 2+ started-group states aggregate into Active WIP Count.
++    const { rerender } = render(<CfdAreaChart points={SAMPLE_POINTS} states={[]} />);
++    expect(screen.queryByTestId('cfd-started-breakdown-note')).toBeNull();
++
++    rerender(
++      <CfdAreaChart
++        points={SAMPLE_POINTS}
++        states={[
++          { id: 's1', name: 'In Progress', state_group: 'started', color_hex: '#f59e0b', sort_order: 1 },
++          { id: 's2', name: 'Done', state_group: 'completed', color_hex: '#10b981', sort_order: 2 },
++        ]}
++      />,
++    );
++    expect(screen.queryByTestId('cfd-started-breakdown-note')).toBeNull();
++  });
++
++  it('backs semantic CFD state legend pills with --state-*-{fg,bg,border} tokens in FlowAnalyticsPage.css', () => {
++    const cssPath = path.resolve(__dirname, '../FlowAnalyticsPage.css');
++    const css = fs.readFileSync(cssPath, 'utf8');
++
++    for (const state of ['completed', 'started', 'unstarted', 'backlog'] as const) {
++      const match = new RegExp(`\\.kb-state-legend-pill--${state}\\s*\\{([^}]+)\\}`).exec(css);
++      expect(match).not.toBeNull();
++      const block = match?.[1] ?? '';
++      expect(block).toContain(`var(--state-${state}-bg)`);
++      expect(block).toContain(`var(--state-${state}-fg)`);
++      expect(block).toContain(`var(--state-${state}-border)`);
++    }
++  });
++
++  it('renders loading, empty, and accessible data table toggle states', () => {
++    const { rerender } = render(<CfdAreaChart points={[]} isLoading />);
++    expect(screen.getByTestId('cfd-loading')).toBeTruthy();
++
++    rerender(<CfdAreaChart points={[]} />);
++    expect(screen.getByTestId('cfd-empty')).toBeTruthy();
++
++    rerender(<CfdAreaChart points={SAMPLE_POINTS} />);
++    const toggle = screen.getByTestId('cfd-table-toggle');
++    expect(screen.queryByTestId('cfd-data-table')).toBeNull();
++    fireEvent.click(toggle);
++    expect(screen.getByTestId('cfd-data-table')).toBeTruthy();
++    expect(toggle.getAttribute('aria-expanded')).toBe('true');
++  });
++});
 diff --git a/kanban/web/src/features/analytics/charts/CfdAreaChart.tsx b/kanban/web/src/features/analytics/charts/CfdAreaChart.tsx
-index dbae80e9f..b98cb6d56 100644
+index dbae80e9f..51f021580 100644
 --- a/kanban/web/src/features/analytics/charts/CfdAreaChart.tsx
 +++ b/kanban/web/src/features/analytics/charts/CfdAreaChart.tsx
 @@ -10,8 +10,106 @@ export interface CfdAreaChartProps {
@@ -426,22 +530,22 @@ index dbae80e9f..b98cb6d56 100644
 -        <span className="kb-badge kb-badge-p95">
 -          <span>●</span> Completed: {points[points.length - 1]?.completed ?? 0}
 +      <div className="kb-percentile-badges" data-testid="cfd-legend">
-+        <span className="kb-badge kb-cfd-badge-completed" data-testid="cfd-legend-completed">
++        <span className="kb-state-legend-pill kb-state-legend-pill--completed" data-testid="cfd-legend-completed">
 +          <span className="kb-cfd-legend-dot kb-cfd-dot-completed" aria-hidden="true" /> Completed: {latest.completed}
          </span>
 -        <span className="kb-badge kb-badge-p85">
 -          <span>●</span> In Progress (Started): {points[points.length - 1]?.started ?? 0}
-+        <span className="kb-badge kb-cfd-badge-started" data-testid="cfd-legend-started">
++        <span className="kb-state-legend-pill kb-state-legend-pill--started" data-testid="cfd-legend-started">
 +          <span className="kb-cfd-legend-dot kb-cfd-dot-started" aria-hidden="true" /> In Progress (Started): {latest.started}
          </span>
 -        <span className="kb-badge kb-badge-p50">
 -          <span>●</span> Unstarted: {points[points.length - 1]?.unstarted ?? 0}
-+        <span className="kb-badge kb-cfd-badge-unstarted" data-testid="cfd-legend-unstarted">
++        <span className="kb-state-legend-pill kb-state-legend-pill--unstarted" data-testid="cfd-legend-unstarted">
 +          <span className="kb-cfd-legend-dot kb-cfd-dot-unstarted" aria-hidden="true" /> Unstarted: {latest.unstarted}
          </span>
 -        <span className="kb-badge">
 -          <span>●</span> Backlog: {points[points.length - 1]?.backlog ?? 0}
-+        <span className="kb-badge kb-cfd-badge-backlog" data-testid="cfd-legend-backlog">
++        <span className="kb-state-legend-pill kb-state-legend-pill--backlog" data-testid="cfd-legend-backlog">
 +          <span className="kb-cfd-legend-dot kb-cfd-dot-backlog" aria-hidden="true" /> Backlog: {latest.backlog}
          </span>
        </div>
