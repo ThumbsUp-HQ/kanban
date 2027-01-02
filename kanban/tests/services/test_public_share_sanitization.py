@@ -749,6 +749,50 @@ async def test_rls_saved_views_aggregate_cf_bytes_and_cache_invalidation(  # noq
             filters_json={},
         )
     )
+    # Workspace-scoped view on proj_a must also be excluded by _ALLOWED_PUBLIC_VIEW_VISIBILITIES
+    view_ws = await create_registered_object(
+        api_env.seed,
+        api_env.workspace_id,
+        kind="view",
+        key="SANA/views/workspace-1",
+        title="Workspace View A",
+        project_id=proj_a,
+        created_by_id=admin.id,
+    )
+    api_env.seed.add(
+        View(
+            id=view_ws,
+            workspace_id=api_env.workspace_id,
+            project_id=proj_a,
+            owner_principal_id=admin.id,
+            visibility="workspace",
+            name="Workspace View A",
+            layout=ViewLayout.LIST,
+            filters_json={},
+        )
+    )
+    # Cross-project view on proj_b with visibility="project" must be excluded by project_id filter
+    view_cross_proj = await create_registered_object(
+        api_env.seed,
+        api_env.workspace_id,
+        kind="view",
+        key="SANB/views/public-b",
+        title="Cross Project View B",
+        project_id=proj_b,
+        created_by_id=admin.id,
+    )
+    api_env.seed.add(
+        View(
+            id=view_cross_proj,
+            workspace_id=api_env.workspace_id,
+            project_id=proj_b,
+            owner_principal_id=admin.id,
+            visibility="project",
+            name="Cross Project View B",
+            layout=ViewLayout.LIST,
+            filters_json={},
+        )
+    )
     # Seed external free_text assignee, comment author/body, and module lead with secrets/emails
     att_hidden = uuid.uuid4()
     api_env.seed.add(
@@ -846,11 +890,17 @@ async def test_rls_saved_views_aggregate_cf_bytes_and_cache_invalidation(  # noq
     assert 0 < len(cfs) < 5
     assert total_bytes <= MAX_PUBLIC_ISSUE_CUSTOM_FIELDS_BYTES
 
-    # 2. Verify saved views exclude private view and cross-project filter UUIDs
+    # 2. Verify saved views exclude private, workspace, cross-project views and filter UUIDs
     r_views = await api_env.client.get(f"/api/v1/public/shares/{token}/views")
     assert r_views.status_code == 200, r_views.text
     views_data = r_views.json()["items"]
     assert [v["name"] for v in views_data] == ["Public View A"]
+    assert "Private View A" not in r_views.text
+    assert "Workspace View A" not in r_views.text
+    assert "Cross Project View B" not in r_views.text
+    assert str(view_priv) not in r_views.text
+    assert str(view_ws) not in r_views.text
+    assert str(view_cross_proj) not in r_views.text
     flt = views_data[0]["filters"]
     assert flt["state_ids"] == [str(state_a)]
     assert flt["priority_ids"] == [str(prio_a)]
