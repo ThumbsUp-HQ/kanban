@@ -6,7 +6,7 @@ c4f91d0ebad641afde86f7177195ba3d9a612ea15d920f1630fab6db627a1203  kanban/web/src
 a477b7c07c8548fd1d53aaeaa1659d897050e23d9362dafdcc94faa789c0079f  kanban/web/src/features/gates/gates.css
 cf4b3f1387a4f203889dcdd8071a91a673a0b3e596901dee55a762c5b83c9774  kanban/web/src/features/board/BoardCard.test.tsx
 f203a476a9be15b9f2d458b47859badc1b5d0cb090b7117a8899ed582d53e2df  kanban/web/src/features/drawer/IssueSurface.test.tsx
-8ccef151d7ca537c8b28bea5d2142693a79db45f8ecdc9d08204402eda9686b5  kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
+fb70d0f2b79a63116268af0ec4f53959f21f1d0b68b51d69bcd787a51d9bed05  kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
 49d3821a8623a99548144662fa16b4da33a42abde5f880ee7c34e1114ca9b8c7  kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx
 1c8503b65b66ed356a7dc536e8dbf08c8dc441beae15f82967d63a48e7f4a66c  kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
 45f4a9983b682d9bcdd63eb747b1750592c8ef7ac5107b4a4a03aaff0cd57c31  kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
@@ -14,9 +14,9 @@ f203a476a9be15b9f2d458b47859badc1b5d0cb090b7117a8899ed582d53e2df  kanban/web/src
 69dfdb7ca6d110bfb95c828ce5abdc3138e4c91c6dcebbd0a4d65d25f9f5dead  docs/qa/KAN-984/api-specialist-review.md
 544bbfb75fb3848e18331f43f9d64c67b6f1998ed17fecd952be239f53b68302  docs/qa/KAN-984/build-check.txt
 975d75d908f4dab9af3e7f12e0a80e893de6ff053dec75638647d77b1bb4bfc7  docs/qa/KAN-984/git-diff.patch
-68e4fc085dd5aa432d6e36dbd9b398bd2bb4d09eda071f1f422b1cf5687c748d  docs/qa/KAN-984/message-to-reality-checker.md
+07c1f05f9e2b59fe82be1435da75fa9d8d25636d6d8e8bd5ba4eaaaa4a991bc5  docs/qa/KAN-984/message-to-reality-checker.md
 587fde7098ebb8eebdb751bab4a1355f4b65470754bd9b9141090683b6f21789  docs/qa/KAN-984/primary-source-excerpts.md
-0c6341087aedd02e216982eb3e424286c6798eb442cd211049602ecd462fd497  docs/qa/KAN-984/ui-specialist-review.md
+d8fe1ea1e3e381908d905b83258e5d81213b0739721164a4feb41f26bc915a52  docs/qa/KAN-984/ui-specialist-review.md
 48025ddb4126f7c9b0674b76bce6734136c09d58afc6b634cd6ab1c39f58a415  docs/qa/KAN-984/unit-test-results.txt
 8a3c6fca278aa4b99ad38c801fd7b7ba94f56814250505a2d51ddbc4403db67f  docs/qa/KAN-984/screenshots/01-board-tripped-pill-desktop-light.png
 2fcc3a7b527ed9d2562d08cefc946d356529be30726109704adf96360fe59a5f  docs/qa/KAN-984/screenshots/02-clear-veto-modal-desktop-dark.png

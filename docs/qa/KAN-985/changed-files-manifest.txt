@@ -1,7 +1,7 @@
 c2771f5ad7bd36ccb9b7d37677361959665054038f60733f117f3ecc620da088  kanban/web/src/features/board/BoardCard.tsx
-ca8de9c585fd71ca7a80a013090caab6ff9a54e1a0d3f8169536aee16cbc5586  kanban/web/src/features/board/BoardCard.test.tsx
-e62aeba5a5e6ce318f8625223b9fef7c025127eec849d86b1c4b1e6b99b77d93  kanban/web/src/features/drawer/IssueSurface.tsx
-c061a57c6bf58a3775a777b9fb5b968b32ce7eebab94e11adb7c49a7636868c5  kanban/web/src/features/drawer/IssueSurface.test.tsx
+cf4b3f1387a4f203889dcdd8071a91a673a0b3e596901dee55a762c5b83c9774  kanban/web/src/features/board/BoardCard.test.tsx
+79c77d07a60fd56a73a7f4f5a64b2b0516332cb39350703c50ed516ca2483eb4  kanban/web/src/features/drawer/IssueSurface.tsx
+f203a476a9be15b9f2d458b47859badc1b5d0cb090b7117a8899ed582d53e2df  kanban/web/src/features/drawer/IssueSurface.test.tsx
 d1fb1f8e3f16db81f5890dc522d2c73c430bc72ccac76ec228b7e798f0ebbb76  docs/qa/KAN-985/api-specialist-review.md
 55be031d1832abffebf5d4cb67735cb45c1bcda96f33e5bfff34b3f148f61a5c  docs/qa/KAN-985/build-check.txt
 7a67374064b6bacd134a67a960d33ac537f067c1d1dd21469f15b1b5319ee62a  docs/qa/KAN-985/git-diff.patch
@@ -18,4 +18,4 @@ fbdb75bcdbb59b9d8165b5e37f17e11a25354ebc755fbb3973ab569c2b04f6ff  docs/qa/KAN-98
 ac74c260a452e78f8a03f8383643e16b634af5f4fbbb46f0cf2a022066a83a51  docs/qa/KAN-985/screenshots/tablet-light-01-drawer-open.png
 8ab0db2b196b612190c207a4ff6d9348108413054176585c294f97738cf7ddb9  docs/qa/KAN-985/screenshots/mobile-light-01-drawer-open.png
 9fddbf647b68d4c142149fabf322014e3815984f503241c28492ce1006b48b4b  docs/qa/KAN-985/screenshots/mobile-light-02-drawer-dismissed.png
-8776c460d4e52722588743554ff79543473e8390e4b033d38f68fc1d0d5faece  docs/qa/KAN-985/ui-specialist-review.md
+6849a54c94aa663443c621c0bb1285a6ada1806577356a4fe5cd4d05cd11012c  docs/qa/KAN-985/ui-specialist-review.md

@@ -1,7 +1,7 @@
-163c884e015542a0c2c3dcb4070d04714eec5d4b6049d5c10108b9a5bec67e4c  docs/qa/KAN-966/api-specialist-review.md
+814cee3854af7e3975a59115c6b3fe7a80e3b1fe471013638a3faec5666f0afc  docs/qa/KAN-966/api-specialist-review.md
 bde2768d6104dc04c9e8cc2cd60d66cd521f7208b03b69664aafe1e1d6aee716  docs/qa/KAN-966/build-check.txt
 d65554b3f85400a0747efbc1623ea6f1c4e926b1efc6c20fa076fedeede04078  docs/qa/KAN-966/git-diff.patch
-b6a4815fd7799b86245618feed38cfd0c5f8cfae90b8a2aa67be672902a27e4c  docs/qa/KAN-966/message-to-reality-checker.md
+3b72b2aec021e8d9a29305a87a320bff2ebb77734aa906d1741642319aa08f25  docs/qa/KAN-966/message-to-reality-checker.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-966/ui-specialist-review.md
 f7cce18376fed2ec9facacc8b85b64aba87833d1366d6fb243205eee90ab0645  docs/qa/KAN-966/unit-test-results.txt
 8690617ec81d5af407ebc5296c07feda83041b2659dffaf17689c98189d5a627  kanban/api/v1/schemas/public_share.py

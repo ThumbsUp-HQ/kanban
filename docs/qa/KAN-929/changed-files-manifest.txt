@@ -11,7 +11,7 @@ f540795de86a99657561abc9ec87914bef0c05e5af660402d3f4894d47150f8a  docs/qa/KAN-92
 6bf413d02ec5f28db2cc5f0ea927320ec9c3c859a67fdfaa8be7459853551bac  docs/qa/KAN-929/screenshots/05-cycles-light-tablet-768.png
 16f391d0888c588a49c1758484073a6581554b718a635e45272d97a256970f80  docs/qa/KAN-929/screenshots/06-cycles-mobile-390-light-disabled-create.png
 2a54ca286ed236faae22181ceedde09549459bf3cd326c6b13aafcd8a9a024c0  docs/qa/KAN-929/screenshots/07-cycles-mobile-390-dark.png
-30f18006b8657fb5d22aaeda7d11daefc99eed7f7f265769e81ac91667370fb3  docs/qa/KAN-929/ui-specialist-review.md
+e08f50d12d359ced1e7a74acb67f0eb0ab1f9794678d70d0664790a825445699  docs/qa/KAN-929/ui-specialist-review.md
 c628c6189eb759f25a891bbe0b06612104a8981d4485bdf5ebc54bf3d820769b  docs/qa/KAN-929/unit-test-results.txt
 67a8d1a3ed36d347d7214140dee57c396ad52abf9c5e6037b549e54cae284804  kanban/web/src/app/AppShell.css
 09a29abdd7188bd5db7ab49d514c0d305591606b9c5034b573cde7b577ba59a0  kanban/web/src/app/routes.tsx

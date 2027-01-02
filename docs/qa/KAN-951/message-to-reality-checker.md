@@ -42,7 +42,7 @@
 | Requirement / DoD Clause | Status | Evidence |
 | :--- | :--- | :--- |
 | `.media-viewport__controls` statically docked footer across all widths (`border-top: 1px solid var(--border-subtle)`, `--surface-well`) | VERIFIED | `MediaViewport.css:L122-L152`, Playwright `controlsPosition: "static"`, `controlsBelowCanvas: true`, `controlsBg: rgb(241, 245, 249)` / `rgb(15, 18, 24)`, `controlsHeight: 41` (desktop/tablet) / `57` (mobile) |
-| `.media-alt-badge` removed from visual canvas into `<figcaption className="sr-only">` with zero `<svg>` inside `.media-viewport` | VERIFIED | `MediaViewport.tsx:L410-L418`, `MediaViewport.css:L189-L206`, `MediaViewport.test.tsx:L176-L241`, Playwright `svgCountInViewport: 0`, `altBadgeTag: "figcaption"`, `altBadgeRect: {w:1,h:1}` |
+| `.media-alt-badge` removed from visual canvas into `<figcaption className="sr-only">` with zero `<svg>` inside `.media-viewport` | VERIFIED | `MediaViewport.tsx:L410-L418`, `MediaViewport.css:L189-L206`, `MediaViewport.test.tsx:L177-L241`, Playwright `svgCountInViewport: 0`, `altBadgeTag: "figcaption"`, `altBadgeRect: {w:1,h:1}` |
 | Doubled `Overview` breadcrumb fixed while distinct subtracks still render | VERIFIED | `DocsCenterPage.tsx:L66,L691-L693`, `DocsCenter.test.tsx:L2568-L2597`, Playwright `/docs/home` `metaTrack: "Overview"`, `metaSubtracks: 0`; `/docs/boards-views-and-swimlanes` `metaSubtracks: 1` |
 | Left `268px` rail stacks `[Guide]` / `[Informational]` badge below full-width title; `<BrandMark />` preserved; `👍kanban` non-breaking | VERIFIED | `DocsCenterPage.css:L389-L407`, `DocsCenterPage.tsx:L409,L500-L517`, Playwright `stackedBadgesOk: true`, `width: 219px`, `maxTitleLines: 3`, `brandMarkPresent: true` |
 | Zero inline `style={{}}` on modified controls/layout; `>=95%` coverage; clean typecheck/lint/build/dash/taxonomy checks | VERIFIED | `unit-test-results.txt` (`MediaViewport.tsx` 100/100/100/100, `DocsCenterPage.tsx` 99.42/95.77/100/100, `vitest_exit=0`), `build-check.txt` (all `exit=0`) |
@@ -50,7 +50,7 @@
 
 ## Verbatim Console Output Note (Playwright / Vite Preview)
 
-All 6 Playwright captures recorded `0` `pageerror`s and the following `2` verbatim `console.error` messages caused by the CSP test-helper string in **`kanban/web/e2e/support/csp.ts:6`** (`PRODUCTION_CSP`, served by `kanban/web/vite.config.ts`), **NOT** `index.html` (which has no CSP meta tag):
+All 7 Playwright captures recorded `0` `pageerror`s and the following `2` verbatim `console.error` messages caused by the CSP test-helper string in **`kanban/web/e2e/support/csp.ts:6`** (`PRODUCTION_CSP`, served by `kanban/web/vite.config.ts`), **NOT** `index.html` (which has no CSP meta tag):
 
 - `console.error: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.`
 - `console.error: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.`

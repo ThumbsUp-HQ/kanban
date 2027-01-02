@@ -1,16 +1,11 @@
-# UI Specialist Review - KAN-984 (Round 2)
+# UI/UX Specialist Review: KAN-984 (Round 2, merged HEAD `90adf0508`)
 
-Branch Commit Audited: `c77b73236` (`feat/KAN-984`)
+## Audit Scope
+Reviewed Round-2 remediation packet for `KAN-984` at merged HEAD `90adf0508` (`90adf0508f1b9356887b7f154c165a766885984f`).
 
-## Round-2 Re-check Results
-1. **Zero Offline/Reconnecting Banners (All 5 PNGs) - PASS:**
-   - Visually verified `01-board-tripped-pill-desktop-light.png`, `02-clear-veto-modal-desktop-dark.png`, `03-issue-surface-warning-desktop-light.png`, `04-workflow-studio-bounds-desktop-light.png`, and `05-clear-veto-modal-mobile-light.png`: zero `"Offline - changes will sync when reconnected"` or reconnecting toasts anywhere.
-2. **Workflow Studio Bounds Unobstructed (`04-workflow-studio-bounds-desktop-light.png`) - PASS:**
-   - Full `Max Consecutive Gate Rejections (Veto Breaker Limit)` row is completely visible and unobstructed: number input (`3`), presets (`Disabled (0)`, `3 (Default)`, `5`, `10`), `Save` button, and `?` `FieldHelpHint`.
-3. **Mobile Title Wrap (`05-clear-veto-modal-mobile-light.png`) - PASS:**
-   - `KAN-984` stays completely unbroken on one line via `.clear-veto-modal__issue-key` (`white-space: nowrap;`): `"🛑🤖 Clear Veto Lock on"` / `"KAN-984"`. `>= 44x44px` mobile touch targets remain intact.
-4. **Contrast, Modal Ergonomics, Warning Copy & Manifest - PASS:**
-   - `02` dark-mode confirm button (`#be123c` / `#ffffff`) and `03` amber singular countdown banner remain crisp and WCAG AA compliant.
-   - `docs/qa/KAN-984/changed-files-manifest.txt` refreshed with updated SHA-256 digests for all 5 PNGs and modified files.
+- Verified `IssueHeader.tsx` tripped veto pill wired to `ClearVetoLockModal`, `GateStatusPill.tsx` distinct `tripped` vs `rejected` state styling, dead `reworkResetError` removed from `IssueSurface.tsx`, and `PropertiesRail.test.tsx` keeping both `KAN-984` and `KAN-932` assertions cleanly alongside `mockReset()` / `waitFor` race fixes.
+- Verified `docs/qa/KAN-984/unit-test-results.txt` (Vitest `--coverage` + Playwright, zero unmocked API errors, zero `page_errors`, zero reconnecting banners) and `docs/qa/KAN-984/build-check.txt`.
+- Visually reviewed desktop and mobile Light/Dark screenshots under `docs/qa/KAN-984/screenshots/` (`01-board-tripped-pill-desktop-light.png`, `02-clear-veto-modal-desktop-dark.png`, `03-issue-surface-warning-desktop-light.png`, `03a-issue-surface-tripped-desktop-light.png`, `03b-issue-surface-tripped-desktop-dark.png`, `04-workflow-studio-bounds-desktop-light.png`, `05-clear-veto-modal-mobile-light.png`).
+- Note: pre-existing CSP console warnings trace to `kanban/web/e2e/support/csp.ts:6` (`PRODUCTION_CSP`, served by `kanban/web/vite.config.ts:19`), not `index.html`.
 
-**APPROVED**
+Verdict: APPROVED

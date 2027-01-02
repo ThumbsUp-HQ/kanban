@@ -12,7 +12,7 @@
 Read these exact files first via `repo_read_file` (disk line counts verified at packet refresh):
 
 1. `docs/qa/KAN-960/primary-source-excerpts.md` (239 lines) - Programmatically extracted verbatim excerpts from disk (1-indexed, `EXCERPT_MISMATCHES=0`) covering `kanban/repos/mirror.py`, `kanban/repos/signature_verifier.py`, and `Dockerfile`.
-2. `docs/qa/KAN-960/unit-test-results.txt` (579 lines) - Full raw pytest `-v -W error` output (`416 passed, 1 deselected in 95.01s`, `EXIT=0` at L579) with branch coverage table (`mirror.py` 96%, `signature_verifier.py` 99%, `TOTAL 97%` at L577).
+2. `docs/qa/KAN-960/unit-test-results.txt` (579 lines) - Full raw pytest `-v -W error` output (`416 passed, 1 deselected in 95.01s` (`tests/deploy/test_standalone_container.py::test_standalone_container_smoke`, `@pytest.mark.container`, excluded by `-m "not container"`), `EXIT=0` at L579) with branch coverage table (`mirror.py` 96%, `signature_verifier.py` 99%, `TOTAL 97%` at L577).
 3. `docs/qa/KAN-960/build-check.txt` (44 lines) - Full raw 7/7 `make check` output (`ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only`; every step `STEP_EXIT=0`, final `EXIT=0`).
 4. `docs/qa/KAN-960/api-specialist-review.md` (29 lines) - Preserved prior `backend-architect` `APPROVED` review (to be replaced fresh against merged HEAD).
 5. `docs/qa/KAN-960/ui-specialist-review.md` (1 line) - `N/A - Non-UI Ticket`.

@@ -1,7 +1,7 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-951/api-specialist-review.md
 cf4c411dce88c4fe84bb667d9e8873d1752d4926fe95823d29cb82b4ee5beeed  docs/qa/KAN-951/build-check.txt
 5d0de32211e71e5ead6a99f15b876de9fdba195e71a088152112ad6e37a22e7c  docs/qa/KAN-951/git-diff.patch
-3a975cc0c902f3acaa91569ad9f5a22b9b115631f2094852c1d6b466306a1e43  docs/qa/KAN-951/message-to-reality-checker.md
+8bd0b6185e742b7aec08d5feaad57ab199e27c4e5e83565683f300fba88c3446  docs/qa/KAN-951/message-to-reality-checker.md
 1dd5796ece5f11e15e5481a45913f78b942b9212350479326321afbfba4c9671  docs/qa/KAN-951/screenshots/docs-home-desktop-dark-1440x900.png
 c7b9f46151c0fb01c5e7a129cacb810d280b010ece49fa935050ab697eacf280  docs/qa/KAN-951/screenshots/docs-home-desktop-light-1440x900.png
 d68bb24f32deeee30a07a318cdde5f2eb1af175adf122248c9272a8f29f5c172  docs/qa/KAN-951/screenshots/docs-mermaid-desktop-dark-1440x900.png
@@ -9,7 +9,7 @@ d68bb24f32deeee30a07a318cdde5f2eb1af175adf122248c9272a8f29f5c172  docs/qa/KAN-95
 5a1a4f28f3c11f2315c795e70454d69481a19082bee1748d56f242a53160d414  docs/qa/KAN-951/screenshots/docs-mermaid-mobile-light-390x844.png
 39e3ee9ff798c55cdfdf5d84da5b0b3e4d87f5231252a2f0e7c81d7914e7b7a2  docs/qa/KAN-951/screenshots/docs-mermaid-tablet-dark-1024x768.png
 8af0d697eaa02b6cbb6166e7d4c39f5029234fe86b3d25160f6035b8d211eb25  docs/qa/KAN-951/screenshots/docs-mermaid-tablet-light-1024x768.png
-72247852dc66758c0f278f0553a8a7dfe327ccd10fece539c5a2c6ef3276a12d  docs/qa/KAN-951/ui-specialist-review.md
+d9339a86318e237f61966e97beb1604d62928125511ed45d107c5efb69194276  docs/qa/KAN-951/ui-specialist-review.md
 a326121b9014331fe082193808f773816ec4327735e2be1386b44a4f249d55b5  docs/qa/KAN-951/unit-test-results.txt
 44017854c6b575ab3fd502e60951243c36274acc88c87b46a7379695bc7595d8  docs/qa/KAN-951/visual-telemetry.json
 5f3ee8b52f4ecf455f241a2a9aa94763e9f272f503d02f2297dc976f82bfa9be  kanban/web/src/editor/media/MediaViewport.css
