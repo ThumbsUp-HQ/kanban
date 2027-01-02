@@ -1,3 +1,11 @@
+## Round-4 Security Re-Audit (9b41445bc): APPROVED
+
+- `test_kan413_run_workouts_finally_cleans_owned_temp_dir_on_exception` (`:555`) exercises real `run_workouts()` `finally:` cleanup on exception (zero DB/network calls, zero raw secrets).
+- Explicit missing PKCE `code_verifier` assertion (`:933`) verifies HTTP `400` fail-closed rejection.
+- Exact `file:line` pointers for `testdb_up.sh`, `oidc_jwks_companion.py`, `slice1_live_companions.py`, `kan413_workout_runner.py`; honest coverage (`kan413_workout_runner` 23%, `oidc_jwks_companion` 95%, `slice1_live_companions` 55%, combined 53%; `25 passed in 10.79s`, `OVERALL_EXIT_CODE=0`).
+
+---
+
 # API & Security Specialist Review: KAN-982 (commit `efc5fe1cd343aed6d62568de348e923fd85b1149`)
 
 ## Verified Source Citations

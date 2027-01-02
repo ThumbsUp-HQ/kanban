@@ -1,6 +1,6 @@
 3e560a8a07786856d69140ff65b5772cc75932f010f70d14eeedf116420272d3  agent/cli_commands/validate_sparkle.py
 2d479db4aa843981b91adedcfbc6da76e183d5941f54a039008ebbeb96774349  docker-compose.test.yml
-0d0df8e80748ba5de2a9ce11a54c9665e3eb8d2f7050f7047742fa5fff36b3f0  docs/qa/KAN-982/api-specialist-review.md
+28774f63939c16fcf078ab2c76f797bcce3bb1f6d3d1510ecebc0fe543aaa7a8  docs/qa/KAN-982/api-specialist-review.md
 6a27c7a2b4da37d90c8bac021444fa1796f922a85c77294aacabc75f754a3828  docs/qa/KAN-982/build-check.txt
 6f03021b194abda33f8d0b2ec2be6b87f7781f4219194e17f673406d98ade5f3  docs/qa/KAN-982/git-diff.patch
 4562a9d990390dae70e50a9535529d177f885bbb8656440d65e394d474388506  docs/qa/KAN-982/message-to-reality-checker.md
