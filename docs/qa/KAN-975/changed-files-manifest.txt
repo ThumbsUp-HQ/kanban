@@ -1,9 +1,10 @@
 c9d24087f997337305f8437ed38506fc27613f52962a03101d2e9f4f40bb9a7f  docs/qa/KAN-975/api-specialist-review.md
-0ba9025a343b226308c367c73950999e2fd0e4696d6861383dce89439bc3748a  docs/qa/KAN-975/build-check.txt
-88fb8b28f0405f66d28aafab45397bcacf1214cb81b45d13db9ae02e6696702e  docs/qa/KAN-975/git-diff.patch
-ee61d3717019bc968745d4ef9d5bc6dff6328bf15f4a291ac06b48fe9ba88318  docs/qa/KAN-975/message-to-reality-checker.md
+7c97335456272dda04dc92e50c9f180e22e2e2a4664e0990954b5e0c388d7ed5  docs/qa/KAN-975/build-check.txt
+35b10007234e123de1e4a566fa57b4cd29bf066ac703082ea4d46d09e482930a  docs/qa/KAN-975/git-diff.patch
+fe162a99a4a3b3bed1f076fe590fb2fc69f3db8f6d5ad05b72bd2925aa4b0911  docs/qa/KAN-975/message-to-reality-checker.md
+1f497e98e04dc0e5214f4e2ffe7c7e8d4623479a463e90a973ef0260de2ec69a  docs/qa/KAN-975/primary-source-excerpts.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-975/ui-specialist-review.md
-e389a40a84253a8dfd8b3d3bd6508650862e2629fe9f068b12e14df644b6c2e7  docs/qa/KAN-975/unit-test-results.txt
+e56ecb63edc11986c6e962b3417f017e2c4c3fac8ac3ada02ea65ea875afa032  docs/qa/KAN-975/unit-test-results.txt
 b482dfe4ed949e3ddcf05168e607d14648e96f92cbe8c972a9e6e7597f003d6c  scripts/ci/bin/ssh-keygen
 5bacfe219a1b487849a3dbe3549a52fe8811aaf5db8c244b2bc24765cffc6caf  scripts/ci/python_dep_audit.py
 de736b93b0c5dfd3d9c41c56ac2aef6e113a7f94be37e774583304b8922c92ef  scripts/ci/run_sonar_scan.py
