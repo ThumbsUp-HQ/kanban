@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import subprocess
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -13,6 +14,7 @@ import pytest
 from agent.context.transition_context import RepoContext, build_transition_context
 from agent.context.verdict import parse_verdict_output
 from agent.harnesses.in_app_sdk import (
+    _DOD_FAIL_MARKER_RE,
     MAX_TOTAL_TOOL_OUTPUT_BYTES,
     InAppSdkHarness,
     StrictRcVerdictSchema,
@@ -173,6 +175,104 @@ def test_dod_fail_marker_permits_passing_security_terminology(passing_dod_entry:
         _ok_read_traces(),
     )
     assert violations == [], f"Unexpected false downgrade for {passing_dod_entry!r}: {violations!r}"
+
+
+@pytest.mark.parametrize(
+    "passing_dod_entry",
+    [
+        (
+            "DoD-2c (exact countdown warnings, never on timeouts): VERIFIED. "
+            "kanban/workflows/gate_types.py:120-141 format_rework_countdown_warning emits "
+            "the three exact spec strings ('This ticket is now locked and requires human "
+            "intervention to clear', '...in 1 more failed attempt', '...in {remaining} more "
+            "failed attempts') and None when max_attempts<=0. Timeout/system-error isolation "
+            "proven by TestTimeoutAndSystemErrorNeverIncrementBreaker "
+            "(unit-test-results.txt:70-73, all PASSED)."
+        ),
+        "PASS: 42 passed, 0 failed in unit-test-results.txt",
+        "PASS: countdown warning says in 3 more failed attempts",
+        "DoD 1: 0 failed tests",
+        "DoD 1: 0 failed, 42 passed",
+        "DoD 1: 00 failed",
+        "DoD 1: 42 passed, 0 FAILED",
+        "DoD 1: zero FAILED tests",
+        "DoD 1: (0 FAILED)",
+        "DoD 1: warnings on failed transitions -> PASS",
+        "DoD 1: failed login returns 401 -> PASS",
+        "DoD 1: Status: failed login returns 401 -> PASS",
+        "DoD 1: unverified email rejected -> PASS",
+        "DoD 1: needs work banner hidden -> PASS",
+        "DoD 3: Rework breaker locks after 3 failed attempts -> PASS",
+        "DoD 3: 5 failed logins -> PASS",
+        "DoD 1: Error states: failed, expired tokens return 401 -> PASS",
+        "DoD 1: Status: fail-closed -> PASS",
+        "DoD 1: status='NEEDS_WORK' hidden -> PASS",
+        "DoD 1: FAILURES=0 -> PASS",
+    ],
+)
+def test_dod_fail_marker_permits_passing_prose_and_counts(passing_dod_entry: str) -> None:
+    """Passing dod_checks prose (incl. KAN-983 DoD-2c and zero-fail counts) must not downgrade."""
+    violations = _evaluate_rc_evidence_gate(
+        _make_rc_verdict(dod_checks=[passing_dod_entry]),
+        _ok_read_traces(),
+    )
+    assert violations == [], f"Unexpected false downgrade for {passing_dod_entry!r}: {violations!r}"
+
+
+@pytest.mark.parametrize(
+    "failing_dod_entry",
+    [
+        "DoD 2: auth check: fail",
+        "DoD 2: auth check: failed.",
+        "DoD 2: auth check: fail - missing test",
+        "DoD 2: auth check -> failed (timeout)",
+        "DoD 2: auth check | fail | line 20",
+        "DoD 2: Status: fail",
+        "DoD 2: Status: failed (timeout)",
+        "DoD 2: (failed)",
+        "DoD 2: [fail]",
+        "FAIL: auth broken",
+        "FAILED - 2 assertions",
+        "DoD 1: auth check FAILED",
+        "DoD 2: 1 failed",
+        "DoD 2: 1 failed test",
+        "DoD 2: 10 failed",
+        "DoD 2: 1 failed, 41 passed",
+        "DoD 2: 1 failed in pytest",
+        "DoD 2: 1 failed - see log",
+        "DoD 2: 1 fail, 41 passed",
+        "DoD 2: 2 FAILED",
+        "DoD 2: 10 FAILED",
+        "DoD 1: rate limit UNVERIFIED",
+        "DoD 1: unit tests NEEDS_WORK",
+        "DoD 1: unit tests NEEDS WORK",
+        "DoD 2: auth check: needs_work",
+    ],
+)
+def test_dod_fail_marker_blocks_expanded_true_negative_markers(failing_dod_entry: str) -> None:
+    """Expanded true negative failure markers must trigger INV-RC-DOD-01 violation."""
+    violations = _evaluate_rc_evidence_gate(
+        _make_rc_verdict(dod_checks=[failing_dod_entry]),
+        _ok_read_traces(),
+    )
+    assert any("INV-RC-DOD-01" in v and "FAIL/UNVERIFIED" in v for v in violations), (
+        f"Expected INV-RC-DOD-01 violation for {failing_dod_entry!r}, got {violations!r}"
+    )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "DoD 1: Status: FAIL" + " " * 20_000 + "x",
+        "1" + "0" * 20_000 + " " * 20_000 + "failed",
+    ],
+)
+def test_dod_fail_marker_regex_redos_smoke(payload: str) -> None:
+    """_DOD_FAIL_MARKER_RE must complete adversarial whitespace/digit inputs in < 0.1s."""
+    start = time.perf_counter()
+    _DOD_FAIL_MARKER_RE.search(payload)
+    elapsed = time.perf_counter() - start
+    assert elapsed < 0.1, f"ReDoS risk: regex took {elapsed:.4f}s on len={len(payload)}"
 
 
 @pytest.mark.asyncio
