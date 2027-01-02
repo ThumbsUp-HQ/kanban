@@ -1,8 +1,34 @@
 diff --git a/kanban/web/src/app/AppShell.test.tsx b/kanban/web/src/app/AppShell.test.tsx
-index d505ae099..9b45542f1 100644
+index d505ae099..eaeb86b41 100644
 --- a/kanban/web/src/app/AppShell.test.tsx
 +++ b/kanban/web/src/app/AppShell.test.tsx
-@@ -201,6 +201,11 @@ describe('AppShell', () => {
+@@ -1,13 +1,15 @@
+ import { describe, it, expect, vi, beforeEach } from 'vitest';
+ import { readFileSync } from 'node:fs';
+ import { resolve } from 'node:path';
+-import { render, screen, act, fireEvent } from '@testing-library/react';
++import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
+ import React from 'react';
+ import { MemoryRouter } from 'react-router';
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+ import { AppShell, computeCurrentSection } from './AppShell';
+ import { ThemeProvider } from '../theme/ThemeProvider';
+ import * as sessionGuardModule from '../features/auth/useSessionGuard';
++import { qk } from '../api/queryKeys';
++import * as switcherApi from '../components/entity/switcherApi';
+ 
+ describe('AppShell', () => {
+   let queryClient: QueryClient;
+@@ -50,7 +52,7 @@ describe('AppShell', () => {
+     expect(document.getElementById('kb-surface-host')).toBeDefined();
+     expect(document.getElementById('kb-hint-root')).toBeDefined();
+ 
+-    // Topbar and Breadcrumb (KAN-573: Work Items label omitted on project issues route; + New Issue in Topbar)
++    // Topbar and Breadcrumb (KAN-573: Work Items label omitted on project issues route; + New Work Item in Topbar)
+     expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
+     expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
+     expect(screen.queryByTestId('sidebar-new-item-btn')).toBeNull();
+@@ -201,6 +203,11 @@ describe('AppShell', () => {
      expect(computeCurrentSection('/projects/KAN/activity')).toBe('Activity');
      expect(computeCurrentSection('/projects/KAN/overview')).toBe('Overview');
      expect(computeCurrentSection('/projects/KAN/issues')).toBe('Work Items');
@@ -14,8 +40,136 @@ index d505ae099..9b45542f1 100644
      expect(computeCurrentSection('/other/path', 'Fallback')).toBe('Fallback');
  
      // Test initial collapsed sidebar state from localStorage
+@@ -743,4 +750,127 @@ describe('AppShell', () => {
+     // KAN-929 status pill additions remain intact
+     expect(css).toContain('.kb-status-pill--active');
+   });
++
++  it('KAN-954: deduplicates startup projects autocomplete request across AppShell and Sidebar and refreshes both on invalidation', async () => {
++    vi.spyOn(sessionGuardModule, 'useSessionGuard').mockReturnValue({
++      status: 'authenticated',
++      initialized: true,
++      authenticated: true,
++      csrfToken: 'test-csrf',
++      principalId: 'u-1',
++      workspaceId: 'ws-1',
++      aalLevel: 1,
++      mfaPending: false,
++    });
++
++    let callCount = 0;
++    const switcherSpy = vi.spyOn(switcherApi, 'fetchProjectsForSwitcher').mockImplementation(() => {
++      callCount += 1;
++      const name = callCount === 1 ? 'Alpha Initial' : 'Alpha Refreshed';
++      return Promise.resolve({
++        items: [{ id: 'p-1', identifier: 'ALP', key: 'ALP', name, modules_enabled: true }],
++        hasMore: false,
++        totalCount: 1,
++      });
++    });
++
++    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
++      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++      if (url.includes('/api/v1/workspaces')) {
++        return Promise.resolve(
++          new Response(
++            JSON.stringify([{ id: 'ws-1', name: 'Main Workspace', slug: 'main', is_current: true }]),
++            { status: 200 },
++          ),
++        );
++      }
++      if (url.includes('/api/v1/auth/me')) {
++        return Promise.resolve(new Response(JSON.stringify({ id: 'u-1', display_name: 'Admin' }), { status: 200 }));
++      }
++      return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
++    });
++
++    render(
++      <QueryClientProvider client={queryClient}>
++        <ThemeProvider>
++          <MemoryRouter initialEntries={['/projects/ALP/issues']}>
++            <AppShell projectKey="ALP" modulesEnabled={true}>
++              <div data-testid="kan954-child">Child</div>
++            </AppShell>
++          </MemoryRouter>
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(screen.getByTestId('sidebar-project-link').textContent).toContain('Alpha Initial');
++    });
++
++    // Exactly one deduplicated request on mount (not 2x from AppShell + Sidebar)
++    expect(switcherSpy).toHaveBeenCalledTimes(1);
++    expect(queryClient.getQueryData<switcherApi.SwitcherProjectRecord[]>(qk.projects())?.[0]?.name).toBe(
++      'Alpha Initial',
++    );
++
++    // Invalidating the shared project switcher query refreshes both AppShell cache and Sidebar UI simultaneously
++    await act(async () => {
++      await queryClient.invalidateQueries({ queryKey: qk.projects() });
++    });
++
++    await waitFor(() => {
++      expect(screen.getByTestId('sidebar-project-link').textContent).toContain('Alpha Refreshed');
++    });
++    expect(switcherSpy).toHaveBeenCalledTimes(2);
++    expect(queryClient.getQueryData<switcherApi.SwitcherProjectRecord[]>(qk.projects())?.[0]?.name).toBe(
++      'Alpha Refreshed',
++    );
++  });
++
++  it('KAN-954: manifest.json and manifest.webmanifest reference /favicon.svg and zero /favicon.ico', () => {
++    for (const filename of ['manifest.json', 'manifest.webmanifest']) {
++      const manifestPath = resolve(import.meta.dirname, '../../public', filename);
++      const raw = readFileSync(manifestPath, 'utf8');
++      expect(raw).not.toContain('/favicon.ico');
++      const parsed = JSON.parse(raw) as { icons?: { src?: string; type?: string }[] };
++      expect(parsed.icons).toBeDefined();
++      expect(parsed.icons?.some((icon) => icon.src === '/favicon.svg' && icon.type === 'image/svg+xml')).toBe(true);
++    }
++  });
++
++  it('KAN-942: renders distinct document.title ending in " - 👍kanban" for /admin/diagnostics, /admin/link-auditor, and /admin/lemmas', async () => {
++    const adminRoutes = [
++      '/admin/diagnostics',
++      '/admin/link-auditor',
++      '/admin/lemmas',
++    ] as const;
++    const observedTitles: string[] = [];
++
++    for (const route of adminRoutes) {
++      document.title = 'Initial Title';
++      const { unmount } = render(
++        <QueryClientProvider client={queryClient}>
++          <ThemeProvider>
++            <MemoryRouter initialEntries={[route]}>
++              <AppShell>
++                <div data-testid="admin-route-child">{route}</div>
++              </AppShell>
++            </MemoryRouter>
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++
++      await waitFor(() => {
++        expect(document.title.endsWith(' - 👍kanban')).toBe(true);
++      });
++      observedTitles.push(document.title);
++      unmount();
++    }
++
++    expect(new Set(observedTitles).size).toBe(3);
++    expect(observedTitles).toEqual([
++      'Diagnostics - 👍kanban',
++      'Link Auditor - 👍kanban',
++      'Security Lemmas - 👍kanban',
++    ]);
++  });
+ });
 diff --git a/kanban/web/src/app/AppShell.tsx b/kanban/web/src/app/AppShell.tsx
-index 521e0d8cd..a1c376dee 100644
+index 521e0d8cd..c493c8051 100644
 --- a/kanban/web/src/app/AppShell.tsx
 +++ b/kanban/web/src/app/AppShell.tsx
 @@ -102,11 +102,13 @@ export function computeCurrentSection(pathname: string, fallback = 'Work Items')
@@ -48,6 +202,14 @@ index 521e0d8cd..a1c376dee 100644
    if (
      pathname.includes('/issues') ||
      /\/(?:board|table|calendar|timeline)\/?$/.test(pathname)
+@@ -578,6 +584,7 @@ export function AppShell({
+               : undefined
+           }
+           projectCapabilities={effectiveProjectCaps}
++          projectsHasMore={projectsHasMore}
+           triggerButtonRef={hamburgerButtonRef}
+           user={currentUser}
+         />
 diff --git a/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx b/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
 index e5e51e73d..8e5f6af1c 100644
 --- a/kanban/web/src/app/__tests__/MenuConsolidation_KAN362.test.tsx
@@ -75,9 +237,18 @@ index 893b5d154..755fbf4fb 100644
  
      vi.stubGlobal(
 diff --git a/kanban/web/src/app/routes.test.tsx b/kanban/web/src/app/routes.test.tsx
-index 8beff105d..8230cd4be 100644
+index 8beff105d..4e94854d1 100644
 --- a/kanban/web/src/app/routes.test.tsx
 +++ b/kanban/web/src/app/routes.test.tsx
+@@ -750,7 +750,7 @@ describe('IssuesWorkspaceRoute', () => {
+     expect(advancedDetails).not.toBeNull();
+     expect(advancedDetails?.open).toBe(false);
+     const summary = advancedDetails?.querySelector('summary');
+-    expect(summary?.textContent).toContain('Optional Dates & Description');
++    expect(summary?.textContent).toContain('+ Add dates & description (optional)');
+ 
+     // Toggle details to open
+     act(() => {
 @@ -821,7 +821,7 @@ describe('IssuesWorkspaceRoute', () => {
      );
  
@@ -87,7 +258,7 @@ index 8beff105d..8230cd4be 100644
      });
    });
  
-@@ -847,13 +847,37 @@ describe('IssuesWorkspaceRoute', () => {
+@@ -847,13 +847,61 @@ describe('IssuesWorkspaceRoute', () => {
      );
  
      await waitFor(() => {
@@ -123,14 +294,196 @@ index 8beff105d..8230cd4be 100644
 +    });
 +  });
 +
++  it('KAN-942: route-level /projects/KAN/issues/KAN-1 sets document.title with KAN-1 and " - 👍kanban"', async () => {
++    const testQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++    vi.spyOn(client.apiClient, 'get').mockResolvedValue({
++      id: 'iss-kan-1',
++      key: 'KAN-1',
++      summary: 'Route Title Verification',
++    });
++
++    const router = createAppRouter(['/projects/KAN/issues/KAN-1']);
++    render(
++      <QueryClientProvider client={testQueryClient}>
++        <ThemeProvider>
++          <RouterProvider router={router} />
++        </ThemeProvider>
++      </QueryClientProvider>,
++    );
++
++    await waitFor(() => {
++      expect(document.title).toContain('KAN-1');
++      expect(document.title).toContain(' - 👍kanban');
++    });
++    expect(document.title.endsWith(' - 👍kanban')).toBe(true);
++  });
++
    it('verifies NotFoundView sets document.title without leading thumbs', async () => {
      document.title = 'Initial Title';
      const { unmount } = render(
+@@ -2632,7 +2680,8 @@ describe('IssuesWorkspaceRoute', () => {
+           'Level 3: Planned Multi-Agent Waves',
+         );
+       });
+-      expect(strip.textContent).toContain('point me at the llms.txt at anytime to reconfigure');
++      expect(strip.textContent).toContain('point me at /llms.txt at any time to reconfigure');
++      expect(strip.textContent).not.toContain('at anytime');
+       const cfgLink = screen.getByTestId('workspace-home-configure-onboarding-link');
+       expect(cfgLink.getAttribute('href')).toBe('/projects/OPS/settings?tab=ai-agents');
+ 
+@@ -2656,5 +2705,96 @@ describe('IssuesWorkspaceRoute', () => {
+         screen.getByTestId('workspace-home-configure-onboarding-link').getAttribute('href'),
+       ).toBe('/settings/profile');
+     });
++
++    it('hides Configure Automation Level link for VIEWER and WORKSPACE_GUEST and shows it for PROJECT_ADMIN and WORKSPACE_ADMIN (KAN-943)', async () => {
++      const renderWithRole = async (
++        user: {
++          workspace_role: string;
++          is_workspace_admin?: boolean;
++          is_server_admin?: boolean;
++        },
++        projects: {
++          id: string;
++          identifier: string;
++          name: string;
++          is_project_admin?: boolean;
++          capabilities?: string[];
++        }[],
++      ) => {
++        window.localStorage.removeItem('kb_workspace_onboarding_strip_dismissed');
++        vi.spyOn(window, 'fetch').mockImplementation((input) => {
++          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
++          if (url.includes('/api/v1/projects')) {
++            return Promise.resolve(
++              new Response(JSON.stringify({ items: projects }), {
++                status: 200,
++                headers: { 'Content-Type': 'application/json' },
++              }),
++            );
++          }
++          return Promise.resolve(new Response(null, { status: 404 }));
++        });
++        vi.spyOn(client, 'apiFetch').mockImplementation((_method, path) => {
++          if (path.includes('/api/v1/auth/me')) {
++            return Promise.resolve(user);
++          }
++          if (path.includes('/api/v1/users/me/preferences')) {
++            return Promise.resolve({ principal_id: 'u-1', workspace_id: 'w-1' });
++          }
++          return Promise.resolve(null);
++        });
++        const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++        const router = createAppRouter(['/']);
++        const rendered = render(
++          <QueryClientProvider client={qc}>
++            <ThemeProvider>
++              <RouterProvider router={router} />
++            </ThemeProvider>
++          </QueryClientProvider>,
++        );
++        await screen.findByTestId('workspace-home-onboarding-strip');
++        await waitFor(() => {
++          expect(screen.getByTestId('workspace-home-onboarding-strip').textContent).toContain(
++            'point me at /llms.txt at any time to reconfigure',
++          );
++        });
++        return rendered;
++      };
++
++      const baseProject = [{ id: 'p-1', identifier: 'OPS', name: 'Operations', capabilities: ['VIEW'] }];
++
++      // 1. VIEWER cannot see Configure Automation Level link
++      const viewerRender = await renderWithRole({ workspace_role: 'VIEWER' }, baseProject);
++      await waitFor(() => {
++        expect(screen.queryByTestId('workspace-home-configure-onboarding-link')).toBeNull();
++      });
++      expect(screen.getByTestId('workspace-home-onboarding-strip').textContent).not.toContain('at anytime');
++      viewerRender.unmount();
++
++      // 2. WORKSPACE_GUEST cannot see Configure Automation Level link
++      const guestRender = await renderWithRole({ workspace_role: 'WORKSPACE_GUEST' }, baseProject);
++      await waitFor(() => {
++        expect(screen.queryByTestId('workspace-home-configure-onboarding-link')).toBeNull();
++      });
++      guestRender.unmount();
++
++      // 3. PROJECT_ADMIN (member with project admin capability) sees the link
++      const projAdminRender = await renderWithRole(
++        { workspace_role: 'WORKSPACE_MEMBER', is_workspace_admin: false },
++        [{ id: 'p-1', identifier: 'OPS', name: 'Operations', is_project_admin: true, capabilities: ['PROJECT_ADMIN'] }],
++      );
++      const projAdminLink = await screen.findByTestId('workspace-home-configure-onboarding-link');
++      expect(projAdminLink.getAttribute('href')).toBe('/projects/OPS/settings?tab=ai-agents');
++      projAdminRender.unmount();
++
++      // 4. WORKSPACE_ADMIN sees the link
++      const wsAdminRender = await renderWithRole(
++        { workspace_role: 'WORKSPACE_ADMIN', is_workspace_admin: true },
++        baseProject,
++      );
++      const wsAdminLink = await screen.findByTestId('workspace-home-configure-onboarding-link');
++      expect(wsAdminLink.getAttribute('href')).toBe('/projects/OPS/settings?tab=ai-agents');
++      wsAdminRender.unmount();
++    });
+   });
+ });
 diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
-index a3f24187d..63b726f4c 100644
+index a3f24187d..45c886fcb 100644
 --- a/kanban/web/src/app/routes.tsx
 +++ b/kanban/web/src/app/routes.tsx
-@@ -2202,7 +2202,7 @@ export function FullScreenIssueRoute(): JSX.Element {
+@@ -633,6 +633,13 @@ function WorkspaceHomeInner({
+         p.capabilities.includes('ADMIN') ||
+         p.is_project_admin,
+     );
++  const hasProjectAdmin = displayProjects.some(
++    (p) =>
++      p.is_project_admin === true ||
++      p.capabilities?.includes('ADMIN') === true ||
++      p.capabilities?.includes('PROJECT_ADMIN') === true,
++  );
++  const canConfigureAutomation = !isViewer && (canCreateProject || hasProjectAdmin);
+   const primaryKey = displayProjects[0]?.identifier ?? '';
+   const effectiveCast = resolveEffectiveCastConfig(onboardingPrefs);
+   const activeLevelMeta =
+@@ -716,17 +723,19 @@ function WorkspaceHomeInner({
+               {overrideCount > 0 ? ` (${String(overrideCount)} custom)` : ''}
+             </span>
+             <span className="kb-workspace-onboarding-strip__hint">
+-              Tell your agent &quot;point me at the llms.txt at anytime to reconfigure&quot;.
++              Tell your agent &quot;point me at /llms.txt at any time to reconfigure&quot;.
+             </span>
+           </div>
+           <div className="kb-workspace-onboarding-strip__actions">
+-            <Link
+-              to={configureOnboardingTo}
+-              className="kb-workspace-onboarding-strip__link"
+-              data-testid="workspace-home-configure-onboarding-link"
+-            >
+-              Configure Automation Level -&gt;
+-            </Link>
++            {canConfigureAutomation && (
++              <Link
++                to={configureOnboardingTo}
++                className="kb-workspace-onboarding-strip__link"
++                data-testid="workspace-home-configure-onboarding-link"
++              >
++                Configure Automation Level -&gt;
++              </Link>
++            )}
+             <button
+               type="button"
+               className="kb-workspace-onboarding-strip__dismiss"
+@@ -1882,7 +1891,7 @@ function ProjectModulesViewInner({
+               </select>
+             </div>
+             <details className="kb-modules-advanced-fields">
+-              <summary>Optional Dates & Description</summary>
++              <summary>+ Add dates &amp; description (optional)</summary>
+               <div className="kb-form-row kb-modules-advanced-row">
+                 <div className="kb-form-field">
+                   <label htmlFor="new-module-start-input" className="kb-form-label">Start Date</label>
+@@ -2202,7 +2211,7 @@ export function FullScreenIssueRoute(): JSX.Element {
      if (issueKey) {
        const prevTitle = document.title;
        const cleanSummary = issue?.summary ? stripLeadingThumb(issue.summary) : '';
@@ -140,7 +493,7 @@ index a3f24187d..63b726f4c 100644
          document.title = prevTitle;
        };
 diff --git a/kanban/web/src/app/routesDeepCoverage.test.tsx b/kanban/web/src/app/routesDeepCoverage.test.tsx
-index 8f1a06e47..76751734d 100644
+index 8f1a06e47..04429e932 100644
 --- a/kanban/web/src/app/routesDeepCoverage.test.tsx
 +++ b/kanban/web/src/app/routesDeepCoverage.test.tsx
 @@ -1062,7 +1062,7 @@ describe('routesDeepCoverage', () => {
@@ -151,6 +504,98 @@ index 8f1a06e47..76751734d 100644
 +        expect(document.title).toBe('KAN-999 - Deep Issue Detail - 👍kanban');
        });
      });
+ 
+@@ -1142,6 +1142,91 @@ describe('routesDeepCoverage', () => {
+         expect(screen.queryByTestId('not-found-view')).toBeNull();
+       });
+     });
++
++    it('KAN-952: renders Modules borderless disclosure and verifies ghost-danger Delete contrast in Light and Dark themes', async () => {
++      const { readFileSync } = await import('node:fs');
++      const { resolve } = await import('node:path');
++
++      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      vi.spyOn(window, 'fetch').mockImplementation((input) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
++        if (url.includes('/modules')) {
++          return Promise.resolve(
++            jsonResponse([
++              {
++                id: 'mod-1',
++                project_id: 'p-1',
++                name: 'Core Platform',
++                status: 'planned',
++                start_date: '2026-06-01',
++                target_date: '2026-06-30',
++                description_markdown: 'Platform module',
++              },
++            ]),
++          );
++        }
++        return Promise.resolve(jsonResponse([]));
++      });
++
++      const { container } = render(
++        <QueryClientProvider client={qc}>
++          <ThemeProvider>
++            <MemoryRouter initialEntries={['/projects/KAN/modules']}>
++              <Routes>
++                <Route
++                  path="/projects/:projectKey/modules"
++                  element={<ProjectModulesView capabilities={['VIEW', 'CREATE', 'EDIT', 'DELETE']} />}
++                />
++              </Routes>
++            </MemoryRouter>
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('module-item-mod-1')).toBeTruthy();
++      });
++
++      const details = container.querySelector<HTMLDetailsElement>('details.kb-modules-advanced-fields');
++      expect(details).not.toBeNull();
++      expect(details?.open).toBe(false);
++      expect(details?.querySelector('summary')?.textContent.trim()).toBe('+ Add dates & description (optional)');
++
++      const appShellCss = readFileSync(resolve(process.cwd(), 'src/app/AppShell.css'), 'utf-8');
++      expect(appShellCss).toMatch(/\.kb-modules-advanced-fields\s*\{[^}]*border:\s*none;/s);
++      expect(appShellCss).toMatch(/\.kb-modules-advanced-fields\s*\{[^}]*background:\s*transparent;/s);
++      expect(appShellCss).toMatch(/\[data-testid="project-cycles-view"\],\s*\[data-testid="project-modules-view"\]\s*\{[^}]*max-width:\s*1200px;/s);
++      expect(appShellCss).toMatch(/\.kb-module-item\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;/s);
++      expect(appShellCss).toMatch(/\.kb-cycle-actions\s+\.kb-btn-danger,\s*\.kb-module-actions\s+\.kb-btn-danger\s*\{[^}]*background:\s*transparent;[^}]*color:\s*var\(--danger-fg\);[^}]*border-color:\s*transparent;/s);
++      expect(appShellCss).toMatch(/\.kb-module-actions\s+\.kb-btn-danger:hover:not\(:disabled\)[^{]*\{[^}]*background:\s*var\(--danger-bg\);/s);
++
++      const themeCss = readFileSync(resolve(process.cwd(), 'src/styles/theme.css'), 'utf-8');
++      const lightBlock = /:root\s*\{([\s\S]*?)\n\}/.exec(themeCss)?.[1] ?? '';
++      const darkBlock = /\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/.exec(themeCss)?.[1] ?? '';
++      const readToken = (block: string, token: string): string => {
++        const match = new RegExp(`${token}:\\s*(#[0-9a-fA-F]{6})`).exec(block);
++        expect(match, `Missing hex token ${token}`).not.toBeNull();
++        return match?.[1] ?? '#000000';
++      };
++      const luminance = (hex: string): number => {
++        const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
++        const lin = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
++        return 0.2126 * (lin[0] ?? 0) + 0.7152 * (lin[1] ?? 0) + 0.0722 * (lin[2] ?? 0);
++      };
++      const contrast = (fg: string, bg: string): number => {
++        const l1 = luminance(fg);
++        const l2 = luminance(bg);
++        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
++      };
++
++      for (const block of [lightBlock, darkBlock]) {
++        const card = readToken(block, '--surface-card');
++        const dangerFg = readToken(block, '--danger-fg');
++        const dangerBg = readToken(block, '--danger-bg');
++        expect(contrast(dangerFg, card)).toBeGreaterThanOrEqual(4.5);
++        expect(contrast(dangerFg, dangerBg)).toBeGreaterThanOrEqual(4.5);
++      }
++    });
+   });
+ });
  
 diff --git a/kanban/web/src/features/a11y/landmarksAndHeadings.test.tsx b/kanban/web/src/features/a11y/landmarksAndHeadings.test.tsx
 index 27f6ffe1c..85c44cf75 100644
@@ -203,10 +648,18 @@ index 47c2d55b9..bf1479813 100644
 +  });
 +});
 diff --git a/kanban/web/src/features/docs-center/DocsCenterPage.tsx b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
-index 3ca7a7b8e..24526b35a 100644
+index 3ca7a7b8e..36ab72be0 100644
 --- a/kanban/web/src/features/docs-center/DocsCenterPage.tsx
 +++ b/kanban/web/src/features/docs-center/DocsCenterPage.tsx
-@@ -38,6 +38,19 @@ import './DocsCenterPage.css';
+@@ -3,6 +3,7 @@
+ 
+ import React, {
+   useEffect,
++  useId,
+   useRef,
+   useState,
+   type JSX,
+@@ -38,6 +39,19 @@ import './DocsCenterPage.css';
  
  export type CategoryFilter = 'all' | WikiChapterCategory;
  
@@ -226,7 +679,7 @@ index 3ca7a7b8e..24526b35a 100644
  export function DocsCenterPage(): JSX.Element {
    const { slug: rawSlug } = useParams<{ slug?: string }>();
    const location = useLocation();
-@@ -59,9 +72,7 @@ export function DocsCenterPage(): JSX.Element {
+@@ -59,9 +73,7 @@ export function DocsCenterPage(): JSX.Element {
    const chapter: WikiChapter =
      getChapter(currentSlug) ?? WIKI_CHAPTERS[0] ?? fallbackChapter;
  
@@ -237,3 +690,126 @@ index 3ca7a7b8e..24526b35a 100644
  
    const wikiReadSentinelRef = useReadCompletionObserver({
      objectId: chapter.slug,
+@@ -114,6 +126,7 @@ export function DocsCenterPage(): JSX.Element {
+     };
+   }, []);
+ 
++  const docsSearchId = useId();
+   useFocusTrap(isMobileChaptersOpen, mobileChaptersDrawerRef, {
+     autoFocus: true,
+     restoreFocus: true,
+@@ -420,6 +433,8 @@ export function DocsCenterPage(): JSX.Element {
+             &#128269;
+           </span>
+           <input
++            id={docsSearchId}
++            name="docs_search"
+             type="search"
+             role="combobox"
+             aria-autocomplete="list"
+diff --git a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+index f86b2bed7..9a479189c 100644
+--- a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
++++ b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
+@@ -2616,5 +2616,101 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+       const navTextRule = navTextMatch?.[1] ?? '';
+       expect(navTextRule).toContain('width: 100%;');
+     });
++
++    it('KAN-955: inline code in DocMarkdownViewer.css and DocsCenterPage.css uses break-word wrapping and compact padding', () => {
++      const viewerCssPath = path.resolve(__dirname, '../DocMarkdownViewer.css');
++      const viewerCss = fs.readFileSync(viewerCssPath, 'utf-8');
++      const inlineMatch = /\.kb-doc-inline-code\s*\{([^}]*)\}/.exec(viewerCss);
++      expect(inlineMatch).not.toBeNull();
++      const inlineRule = inlineMatch?.[1] ?? '';
++      expect(inlineRule).toContain('padding: 0.08em 0.28em;');
++      expect(inlineRule).toContain('overflow-wrap: break-word;');
++      expect(inlineRule).toContain('word-break: normal;');
++
++      const proseTableInlineMatch =
++        /\.kb-doc-table-wrap--prose\s+\.kb-doc-inline-code\s*\{([^}]*)\}/.exec(viewerCss);
++      expect(proseTableInlineMatch).not.toBeNull();
++      const proseTableInlineRule = proseTableInlineMatch?.[1] ?? '';
++      expect(proseTableInlineRule).toContain('overflow-wrap: break-word;');
++      expect(proseTableInlineRule).toContain('word-break: normal;');
++      expect(proseTableInlineRule).not.toContain('overflow-wrap: anywhere;');
++
++      const mobileInlineMatch =
++        /\.kb-callout\s+\.kb-doc-inline-code\s*\{([^}]*)\}/.exec(viewerCss);
++      expect(mobileInlineMatch).not.toBeNull();
++      const mobileInlineRule = mobileInlineMatch?.[1] ?? '';
++      expect(mobileInlineRule).toContain('overflow-wrap: break-word;');
++      expect(mobileInlineRule).toContain('word-break: normal;');
++      expect(mobileInlineRule).not.toContain('overflow-wrap: anywhere;');
++
++      const pageCssPath = path.resolve(__dirname, '../DocsCenterPage.css');
++      const pageCss = fs.readFileSync(pageCssPath, 'utf-8');
++      const pageInlineMatch = /\.kb-docs-main\s+:not\(pre\)\s*>\s*code\s*\{([^}]*)\}/.exec(pageCss);
++      expect(pageInlineMatch).not.toBeNull();
++      const pageInlineRule = pageInlineMatch?.[1] ?? '';
++      expect(pageInlineRule).toContain('padding: 0.08em 0.28em;');
++      expect(pageInlineRule).toContain('overflow-wrap: break-word;');
++      expect(pageInlineRule).toContain('word-break: normal;');
++    });
++
++    it('KAN-955: renders KAN-914, CfdAreaChart.tsx, and FORCE RLS intact inside inline code in paragraphs and parentheses', () => {
++      const hash80 = 'f0e1d2c3'.repeat(10);
++      expect(hash80).toHaveLength(80);
++      const md = [
++        '## Inline Code Wrapping Check',
++        '',
++        'See ticket `KAN-914` and component `CfdAreaChart.tsx` guarded by `FORCE RLS`.',
++        '',
++        'Parenthesized references (`KAN-914`, `CfdAreaChart.tsx`) stay intact inside prose.',
++        '',
++        `Long unbroken digest: \`${hash80}\`.`,
++      ].join('\n');
++
++      const { container } = render(
++        <MemoryRouter>
++          <DocMarkdownViewer content={md} />
++        </MemoryRouter>,
++      );
++
++      const paragraphs = Array.from(container.querySelectorAll('p.kb-doc-p'));
++      expect(paragraphs.length).toBeGreaterThanOrEqual(3);
++
++      const firstCodes = Array.from(paragraphs[0]?.querySelectorAll('code.kb-doc-inline-code') ?? []);
++      expect(firstCodes.map((el) => el.textContent)).toEqual([
++        'KAN-914',
++        'CfdAreaChart.tsx',
++        'FORCE RLS',
++      ]);
++
++      const parenCodes = Array.from(paragraphs[1]?.querySelectorAll('code.kb-doc-inline-code') ?? []);
++      expect(parenCodes.map((el) => el.textContent)).toEqual([
++        'KAN-914',
++        'CfdAreaChart.tsx',
++      ]);
++      expect(paragraphs[1]?.textContent).toContain('(KAN-914, CfdAreaChart.tsx)');
++
++      const hashCode = paragraphs[2]?.querySelector('code.kb-doc-inline-code');
++      expect(hashCode).not.toBeNull();
++      expect(hashCode?.textContent).toBe(hash80);
++      expect(hashCode?.textContent).toHaveLength(80);
++    });
++
++    it('KAN-942: renders /docs with 👍kanban appearing exactly once in document.title', async () => {
++      document.title = 'Initial Title';
++      const { unmount } = render(
++        <MemoryRouter initialEntries={['/docs']}>
++          <Routes>
++            <Route path="/docs" element={<DocsCenterPage />} />
++          </Routes>
++        </MemoryRouter>,
++      );
++
++      await waitFor(() => {
++        expect(document.title).toBe('Documentation - 👍kanban');
++      });
++      const brandMatches = document.title.match(/👍kanban/g) ?? [];
++      expect(brandMatches).toHaveLength(1);
++      unmount();
++    });
+   });
+ });

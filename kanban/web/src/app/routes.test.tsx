@@ -878,6 +878,30 @@ describe('IssuesWorkspaceRoute', () => {
     });
   });
 
+  it('KAN-942: route-level /projects/KAN/issues/KAN-1 sets document.title with KAN-1 and " - 👍kanban"', async () => {
+    const testQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.spyOn(client.apiClient, 'get').mockResolvedValue({
+      id: 'iss-kan-1',
+      key: 'KAN-1',
+      summary: 'Route Title Verification',
+    });
+
+    const router = createAppRouter(['/projects/KAN/issues/KAN-1']);
+    render(
+      <QueryClientProvider client={testQueryClient}>
+        <ThemeProvider>
+          <RouterProvider router={router} />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(document.title).toContain('KAN-1');
+      expect(document.title).toContain(' - 👍kanban');
+    });
+    expect(document.title.endsWith(' - 👍kanban')).toBe(true);
+  });
+
   it('verifies NotFoundView sets document.title without leading thumbs', async () => {
     document.title = 'Initial Title';
     const { unmount } = render(
