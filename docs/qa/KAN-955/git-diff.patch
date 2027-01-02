@@ -20,7 +20,7 @@ index 47e70509f..0049069ed 100644
  
  .safe-md__link {
 diff --git a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
-index 59c042e75..ebff04e13 100644
+index 59c042e75..1c37fa5df 100644
 --- a/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
 +++ b/kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
 @@ -1,6 +1,8 @@
@@ -32,7 +32,7 @@ index 59c042e75..ebff04e13 100644
  import {
    SafeMarkdownPreview,
    registerCommentBodyRenderer,
-@@ -646,5 +648,17 @@ describe('SafeMarkdownPreview', () => {
+@@ -646,5 +648,57 @@ describe('SafeMarkdownPreview', () => {
        ).toBe('Hello & <b> "ok" \'x\'');
        expect(stripTagsToText('Empty <> angles')).toBe('Empty  angles');
      });
@@ -47,6 +47,46 @@ index 59c042e75..ebff04e13 100644
 +      expect(rule).toContain('word-break: normal;');
 +      expect(rule).not.toContain('overflow-wrap: anywhere;');
 +      expect(rule).toContain('padding: 0.08em 0.28em;');
++    });
++
++    it('KAN-955: renders 80-char unbroken hash inside inline code with overflow containment intact', () => {
++      const hash80 = 'a1b2c3d4'.repeat(10);
++      expect(hash80).toHaveLength(80);
++      const longUrl = `https://example.com/${'segment012'.repeat(6)}`;
++      const md = `Digest \`${hash80}\` and URL \`${longUrl}\` plus (\`KAN-914\`, \`CfdAreaChart.tsx\`, \`FORCE RLS\`).`;
++      const { container } = render(<SafeMarkdownPreview markdown={md} />);
++
++      const outer = container.querySelector('.safe-md-preview');
++      expect(outer).not.toBeNull();
++      const paragraph = outer?.querySelector('p.safe-md__p');
++      expect(paragraph).not.toBeNull();
++
++      const inlineCodes = Array.from(paragraph?.querySelectorAll('code.safe-md__inline-code') ?? []);
++      expect(inlineCodes.map((el) => el.textContent)).toEqual([
++        hash80,
++        longUrl,
++        'KAN-914',
++        'CfdAreaChart.tsx',
++        'FORCE RLS',
++      ]);
++      expect(paragraph?.textContent).toContain('(KAN-914, CfdAreaChart.tsx, FORCE RLS)');
++
++      // Verify stylesheet preserves container overflow containment alongside break-word inline code
++      const cssPath = path.resolve(__dirname, './SafeMarkdownPreview.css');
++      const css = fs.readFileSync(cssPath, 'utf-8');
++      const containerMatch = /\.safe-md-preview,\s*\.safe-md__details-inner\s*\{([^}]*)\}/.exec(css);
++      expect(containerMatch).not.toBeNull();
++      const containerRule = containerMatch?.[1] ?? '';
++      expect(containerRule).toContain('min-width: 0;');
++      expect(containerRule).toContain('max-width: 100%;');
++      expect(containerRule).toContain('overflow-wrap: anywhere;');
++
++      const pMatch = /\.safe-md__p\s*\{([^}]*)\}/.exec(css);
++      expect(pMatch).not.toBeNull();
++      const pRule = pMatch?.[1] ?? '';
++      expect(pRule).toContain('min-width: 0;');
++      expect(pRule).toContain('max-width: 100%;');
++      expect(pRule).toContain('overflow-wrap: anywhere;');
 +    });
    });
  });
@@ -106,10 +146,10 @@ index 23bbbe260..f9b81c7bb 100644
    display: flex;
    flex-wrap: wrap;
 diff --git a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
-index f86b2bed7..7247fd1d4 100644
+index f86b2bed7..f99e3cb08 100644
 --- a/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
 +++ b/kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx
-@@ -2616,5 +2616,41 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
+@@ -2616,5 +2616,83 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
        const navTextRule = navTextMatch?.[1] ?? '';
        expect(navTextRule).toContain('width: 100%;');
      });
@@ -148,6 +188,48 @@ index f86b2bed7..7247fd1d4 100644
 +      expect(pageInlineRule).toContain('padding: 0.08em 0.28em;');
 +      expect(pageInlineRule).toContain('overflow-wrap: break-word;');
 +      expect(pageInlineRule).toContain('word-break: normal;');
++    });
++
++    it('KAN-955: renders KAN-914, CfdAreaChart.tsx, and FORCE RLS intact inside inline code in paragraphs and parentheses', () => {
++      const hash80 = 'f0e1d2c3'.repeat(10);
++      expect(hash80).toHaveLength(80);
++      const md = [
++        '## Inline Code Wrapping Check',
++        '',
++        'See ticket `KAN-914` and component `CfdAreaChart.tsx` guarded by `FORCE RLS`.',
++        '',
++        'Parenthesized references (`KAN-914`, `CfdAreaChart.tsx`) stay intact inside prose.',
++        '',
++        `Long unbroken digest: \`${hash80}\`.`,
++      ].join('\n');
++
++      const { container } = render(
++        <MemoryRouter>
++          <DocMarkdownViewer content={md} />
++        </MemoryRouter>,
++      );
++
++      const paragraphs = Array.from(container.querySelectorAll('p.kb-doc-p'));
++      expect(paragraphs.length).toBeGreaterThanOrEqual(3);
++
++      const firstCodes = Array.from(paragraphs[0]?.querySelectorAll('code.kb-doc-inline-code') ?? []);
++      expect(firstCodes.map((el) => el.textContent)).toEqual([
++        'KAN-914',
++        'CfdAreaChart.tsx',
++        'FORCE RLS',
++      ]);
++
++      const parenCodes = Array.from(paragraphs[1]?.querySelectorAll('code.kb-doc-inline-code') ?? []);
++      expect(parenCodes.map((el) => el.textContent)).toEqual([
++        'KAN-914',
++        'CfdAreaChart.tsx',
++      ]);
++      expect(paragraphs[1]?.textContent).toContain('(KAN-914, CfdAreaChart.tsx)');
++
++      const hashCode = paragraphs[2]?.querySelector('code.kb-doc-inline-code');
++      expect(hashCode).not.toBeNull();
++      expect(hashCode?.textContent).toBe(hash80);
++      expect(hashCode?.textContent).toHaveLength(80);
 +    });
    });
  });

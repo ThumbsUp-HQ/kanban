@@ -1,19 +1,234 @@
-$ npx vitest run --coverage --coverage.include='src/features/docs-center/DocMarkdownViewer.tsx' --coverage.include='src/features/docs-center/DocsCenterPage.tsx' src/features/activity/SafeMarkdownPreview.test.tsx src/features/docs-center/__tests__/DocsCenter.test.tsx src/features/docs-center/DocsCenterPage.test.tsx src/features/docs-center/__tests__/DocsA11yAudit.test.tsx
-       ✓ asserts resolveSectionElement resolves Studio-Configuration-Reference Slice-2 section anchors 437ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 5133ms
-       ✓ asserts resolveSectionElement and parseDocHref resolve all Wave B4b docHref targets to real rendered heading IDs (KAN-494) 515ms
+$ pnpm --dir kanban/web exec vitest run --coverage --coverage.include='src/**/SafeMarkdownPreview.tsx' --coverage.include='src/**/DocMarkdownViewer.tsx' src/features/activity/SafeMarkdownPreview.test.tsx src/features/activity/__tests__/SEC_WEBUI_006.test.tsx src/features/docs-center/__tests__/DocsCenter.test.tsx src/features/docs-center/__tests__/DocsA11yAudit.test.tsx src/components/ui/gfmAlerts.test.tsx src/styles/__tests__/cssTokensAudit.test.ts
 
- Test Files  4 passed (4)
-      Tests  113 passed (113)
-   Start at  12:27:30
-   Duration  31.16s (tests 85%, environment 10%, import 3%, transform 1%, worker 1%)
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan955-r2-891a0ccc/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/styles/__tests__/cssTokensAudit.test.ts (13 tests) 66ms
+stderr | src/components/ui/gfmAlerts.test.tsx > GFM Alerts in SafeMarkdownPreview & DocMarkdownViewer > renders > [!NOTE] as Callout variant="info" in both SafeMarkdownPreview and DocMarkdownViewer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > neutralizes HTML tags (<script>, <img>) by rendering them as escaped text without DOM nodes
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/components/ui/gfmAlerts.test.tsx > GFM Alerts in SafeMarkdownPreview & DocMarkdownViewer > renders > [!TIP] as Callout variant="tip" in both SafeMarkdownPreview and DocMarkdownViewer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/components/ui/gfmAlerts.test.tsx > GFM Alerts in SafeMarkdownPreview & DocMarkdownViewer > renders > [!IMPORTANT] as Callout variant="important" in both SafeMarkdownPreview and DocMarkdownViewer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > strips javascript: and vbscript: URIs to plain text without creating clickable links
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/components/ui/gfmAlerts.test.tsx > GFM Alerts in SafeMarkdownPreview & DocMarkdownViewer > renders > [!WARNING] as Callout variant="warning" in both SafeMarkdownPreview and DocMarkdownViewer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/components/ui/gfmAlerts.test.tsx > GFM Alerts in SafeMarkdownPreview & DocMarkdownViewer > renders > [!CAUTION] as Callout variant="danger" in both SafeMarkdownPreview and DocMarkdownViewer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/components/ui/gfmAlerts.test.tsx > GFM Alerts in SafeMarkdownPreview & DocMarkdownViewer > rejects XSS, dangerous URIs, and [!NOTE](javascript:alert(1)) link spoofing
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/components/ui/gfmAlerts.test.tsx > GFM Alerts in SafeMarkdownPreview & DocMarkdownViewer > never leaks GFM alerts from 3-backtick, nested 4-backtick, or ~~~ tilde code fences
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/components/ui/gfmAlerts.test.tsx > GFM Alerts in SafeMarkdownPreview & DocMarkdownViewer > strips HTML comments and invisible Unicode around GFM alert markers
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/components/ui/gfmAlerts.test.tsx (9 tests) 179ms
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders safe https: and mailto: links with noopener noreferrer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders fenced code blocks and inline code safely
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders unordered lists with bullet markers
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders ordered numbered lists with numbers
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > handles empty paragraphs and multiline whitespace gracefully
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders bold and italic formatting
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders PDF attachment links as PdfAttachmentCard
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > supports pluggable custom renderer via registerCommentBodyRenderer
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/__tests__/SEC_WEBUI_006.test.tsx > KAN-784 / SEC-WEBUI-006: SafeMarkdownPreview Hardening > 1. Authorized Happy-Path Non-Regression: renders GFM, collapsible <details>, valid gateTranscript pushState, SVG/Mermaid blob imgs, and external links
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/__tests__/SEC_WEBUI_006.test.tsx > KAN-784 / SEC-WEBUI-006: SafeMarkdownPreview Hardening > 2a. Exploit Closure: bans blob: on anchor links while preserving safe image URLs
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders Markdown images via MediaViewport and disarms unsafe image urls
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/__tests__/SEC_WEBUI_006.test.tsx > KAN-784 / SEC-WEBUI-006: SafeMarkdownPreview Hardening > 2b. Exploit Closure: rejects external and protocol-relative ?gateTranscript= links from pushState
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/__tests__/SEC_WEBUI_006.test.tsx > KAN-784 / SEC-WEBUI-006: SafeMarkdownPreview Hardening > 2c. Exploit Closure: suppresses single-block and multi-block <details>, <br>, and <hr> HTML when suppressRawHtml={true}
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders fenced svg code blocks via MediaViewport and handles unclosed code blocks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders fenced mermaid code blocks via MermaidBlockView with CRLF and case normalization
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/__tests__/SEC_WEBUI_006.test.tsx > KAN-784 / SEC-WEBUI-006: SafeMarkdownPreview Hardening > 2d. Exploit Closure: unclosed inline <script>/<style> tags suppress tag tokens without swallowing trailing plain text
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders fenced svg blocks via createSafeSvgBlobUrl and handles invalid svg safely
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders h1 through h6 headings and unmounts valid svg blob safely
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/__tests__/SEC_WEBUI_006.test.tsx > KAN-784 / SEC-WEBUI-006: SafeMarkdownPreview Hardening > 3. Environment & Mode Compatibility Parity: handles suppressRawHtml toggle, disableMedia, airGapMode, and zero inline JSX style
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > switches between ul, ol, headings, plain paragraphs, and pdf/http/unsafe links cleanly
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > KAN-580: renders ?gateTranscript= anchor links while stripping arbitrary ?evil=1 and javascript: URLs
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders GFM tables with data-align, zero inline style, escaped pipes, and responsive wrapper
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders blockquotes, task lists, nested lists, hr, tilde fences, and _italic_
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > handles GFM autolinks and in-app ?gateTranscript= links without full page reload
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > renders <details><summary> disclosure blocks safely without executing HTML
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/__tests__/SEC_WEBUI_006.test.tsx > KAN-784 / SEC-WEBUI-006: SafeMarkdownPreview Hardening > 4. Resource, Concurrency & Boundary Limits: handles deeply nested blocks, 100-row tables, and large inline HTML streams
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > covers renderInlineContent, isSafeUrl relative/blocked schemes, breaks, comments, and ordered list start
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > supports disableMedia and suppressRawHtml at MDAST level
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/activity/__tests__/SEC_WEBUI_006.test.tsx (7 tests) 510ms
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > KAN-579 branch coverage: renders a mixed GFM corpus without unsafe DOM
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > KAN-579 branch coverage: details blocks, PDF cards, nested lists and gate-link clicks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > KAN-579 branch coverage: nested link children, path gateTranscript click, disabled image paragraph, and sparse MDAST nodes
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+In HTML, <a> cannot be a descendant of <a>.
+This will cause a hydration error.
+
+  <SafeMarkdownPreview markdown={"[![img-a..."}>
+    <div className="safe-md-pr...">
+      <div className="safe-md__p...">
+>       <a
+>         href="https://example.com"
+>         target="_blank"
+>         rel="noopener noreferrer"
+>         className="safe-md__link"
+>         title={undefined}
+>       >
+          <MediaViewport src="https://ex..." alt="img-alt" airGapMode={false} resolveAttachmentUrl={undefined} ...>
+            <figure className="media-view..." data-testid="p-0-0-media-0" data-kind={undefined} aria-label="img-alt">
+              <div>
+              <figcaption>
+              <div className="media-view..." data-testid="p-0-0-medi...">
+                <EmojiHint>
+                <button>
+                <button>
+                <button>
+                <EmojiHint>
+>               <a
+>                 download="a.png"
+>                 href="/api/v1/media-proxy?u=https%3A%2F%2Fexample.com%2Fa.png"
+>                 className="media-btn"
+>                 aria-label="Download media asset"
+>                 data-testid="p-0-0-media-0-download"
+>               >
+                ...
+              ...
+        ...
+      ...
+
+<a> cannot contain a nested <a>.
+See this log for the ancestor stack trace.
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/activity/SafeMarkdownPreview.test.tsx > SafeMarkdownPreview > Test Case 5: Negative / security & rendering > KAN-955: renders 80-char unbroken hash inside inline code with overflow containment intact
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/activity/SafeMarkdownPreview.test.tsx (30 tests) 683ms
+ ✓ src/features/docs-center/__tests__/DocsA11yAudit.test.tsx (12 tests) 2169ms
+   ✓ KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Remediation (Docs & Shell) (12)
+     ✓ implements WAI-ARIA 1.2 combobox and keyboard navigation on DocsCenterPage search 782ms
+     ✓ covers ResizeObserver header measurement, resize fallback, table ResizeObserver, depth cap, and combobox re-focus 575ms
+Not implemented: navigation to another Document
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (70 tests) 14858ms
+   ✓ DocsCenter & Help System (KAN-16) (70)
+     ✓ DocsCenterPage Component (13)
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 632ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (33)
+       ✓ opens mobile chapters drawer, selects a chapter to auto-close, and dismisses on Escape or backdrop click 449ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 2370ms
+       ✓ renders <details> blocks, nested-bracket bare wiki links, and Home cross-chapter navigation in DocsCenterPage 427ms
+       ✓ covers DocsCenterPage skip to main link, category filter tabs, and copy agent prompt 459ms
+       ✓ covers DocsCenterPage mobile chapters drawer, last chapter, search click outside and selection 333ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 1932ms
+       ✓ asserts resolveSectionElement resolves Studio-Configuration-Reference Slice-2 section anchors 312ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 3604ms
+       ✓ asserts resolveSectionElement and parseDocHref resolve all Wave B4b docHref targets to real rendered heading IDs (KAN-494) 383ms
+
+ Test Files  6 passed (6)
+      Tests  141 passed (141)
+   Start at  02:11:43
+   Duration  16.65s (tests 70%, environment 19%, import 8%, transform 1%, worker 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |   98.97 |    95.02 |     100 |   99.82 |                   
- ...downViewer.tsx |    98.8 |    95.03 |     100 |   99.75 | 92                
- ...CenterPage.tsx |    99.4 |       95 |     100 |     100 | 60-63,96,222-225  
+All files          |   99.19 |    95.97 |     100 |   99.72 |                   
+ activity          |   99.69 |    96.84 |     100 |   99.68 |                   
+  ...wnPreview.tsx |   99.69 |    96.84 |     100 |   99.68 | 109               
+ docs-center       |    98.8 |    95.03 |     100 |   99.75 |                   
+  ...ownViewer.tsx |    98.8 |    95.03 |     100 |   99.75 | 92                
 -------------------|---------|----------|---------|---------|-------------------
 EXIT=0
