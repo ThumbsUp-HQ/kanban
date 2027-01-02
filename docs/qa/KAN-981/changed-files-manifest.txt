@@ -1,7 +1,7 @@
 c4d61878ac2b5bdf0e7ceff743ae65e7e10c44c21119d8c2940d9ab012f2284a  docs/qa/KAN-981/api-specialist-review.md
 35d47ddf03890b649541b64068dcc54befe83b7186747b8fd2865a4629ffd263  docs/qa/KAN-981/build-check.txt
 fc83e8394af44341abfbbe8b612627e5b4e083092275469fac472f4e36e18c84  docs/qa/KAN-981/git-diff.patch
-75bd87d8d8c87ea888e34720cd7de669347198eeed02530fd146a5529690acd9  docs/qa/KAN-981/message-to-reality-checker.md
+b8df163dafed346d5076dc968f2f77671b6466380ce2b0a5bd4a91d39e59698a  docs/qa/KAN-981/message-to-reality-checker.md
 4ab218baf69c983ce6cea819c12bed40691f79e29b21414f937e869ff69a8b2c  docs/qa/KAN-981/primary-source-excerpts.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-981/ui-specialist-review.md
 8cbbbadbe2658375df63b913c8504fbca3210a284320d30548f6fce306c7edb1  docs/qa/KAN-981/unit-test-results.txt
