@@ -1,6 +1,6 @@
 # UI/UX Specialist Review: KAN-967 (SEC-OAUTH-002)
 
-Reviewed Code Commit: `b66b6162bee01e99b5f022894e784aa23fd963d6` (base for `fix/kan967-r4`; `@merge-ci` to stamp final merged HEAD SHA while preserving this full audit body).
+Reviewed Code Commit: b81763362 (Note: the immediately following chore(qa) commit modifies ONLY docs/qa/* proof files and zero production/test files; verified via git diff --stat b81763362..HEAD -- ':!docs/qa/' being empty.)
 Scope: `kanban/web/src/features/oauth/oauthApi.ts`, `kanban/web/src/features/oauth/DeviceActivatePage.tsx`, `kanban/web/src/features/oauth/DeviceActivatePage.css`, and frontend unit/accessibility tests.
 
 ## 1. Security-First Consent Ergonomics & State Machine (`DeviceActivatePage.tsx`, `oauthApi.ts`)

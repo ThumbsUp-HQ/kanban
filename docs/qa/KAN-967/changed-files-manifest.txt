@@ -1,4 +1,4 @@
-ecc5c3a4dae216504d58c761d3d14be1b37a18892a1094ff0bc8d2b179966c2d  docs/qa/KAN-967/api-specialist-review.md
+e34ded87953d8169202b0abfdddd40217396a7dbdff0f326db487577b1fd927f  docs/qa/KAN-967/api-specialist-review.md
 798d0adcc438b56ae55e79e401bf5f20141cf04164423b12984ec5715a1da482  docs/qa/KAN-967/build-check.txt
 0772e3efa0d135a363165f4a86be400775cf1575ab82a0ebaec9f42b3a7faf2d  docs/qa/KAN-967/git-diff.patch
 00ace0835b2e317e5e2ec01fce243af81186e1bd289f0fb604b5df1ce6bd1eb8  docs/qa/KAN-967/message-to-reality-checker.md
@@ -13,7 +13,7 @@ d1f09cc5dad127ff1978697cd5538d01c279518175977272409d6cd857577974  docs/qa/KAN-96
 52c5293ba9c2c95daafb6d450f4de57e6e423551db2fdae498e18636fed10560  docs/qa/KAN-967/screenshots/06b-aal2-required-error-desktop-light.png
 1d3c0577362c68284f5c6b3f52e934dbd33ed6d1303e800c456b2ea7654a39dc  docs/qa/KAN-967/screenshots/07-completion-approved-desktop-light.png
 1e57caf23d5ec1e99fb54bd1267750b520a210f5c28bd945920c8afc6b9232b4  docs/qa/KAN-967/screenshots/08-completion-denied-desktop-dark.png
-3395e0893a83ef387a787933765cf2f872eee46f650aacbbe3387d3673aeb799  docs/qa/KAN-967/ui-specialist-review.md
+855a6f80786f14123ed23f23da218a9e0459ce981b7e4c3205e46a7a754e9c80  docs/qa/KAN-967/ui-specialist-review.md
 5339201bc451ce7ee5d5efe36d62149c60ad291527300561721d337b0f6ade00  docs/qa/KAN-967/unit-test-results.txt
 68a4bc19a0b1d2e1f0f7f5d69df60926fe678707e8b5d156afc05fc227340cf8  docs/qa/KAN-967/unit-test-summary.md
 85377caa3f07f0141a7487b235422ce93341e7ed703072c62321ac34e4cbefc9  kanban/api/v1/oauth.py

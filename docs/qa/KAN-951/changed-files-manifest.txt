@@ -10,7 +10,7 @@ d68bb24f32deeee30a07a318cdde5f2eb1af175adf122248c9272a8f29f5c172  docs/qa/KAN-95
 5a1a4f28f3c11f2315c795e70454d69481a19082bee1748d56f242a53160d414  docs/qa/KAN-951/screenshots/docs-mermaid-mobile-light-390x844.png
 39e3ee9ff798c55cdfdf5d84da5b0b3e4d87f5231252a2f0e7c81d7914e7b7a2  docs/qa/KAN-951/screenshots/docs-mermaid-tablet-dark-1024x768.png
 8af0d697eaa02b6cbb6166e7d4c39f5029234fe86b3d25160f6035b8d211eb25  docs/qa/KAN-951/screenshots/docs-mermaid-tablet-light-1024x768.png
-92b17b0a7af669e35c2c29376919d6d05f1a2535b761dd0787f8ca5e5894a04d  docs/qa/KAN-951/ui-specialist-review.md
+bc906435b7ba2704e019ec114b7373f848969ca6f368eb180077d78fb3af71c0  docs/qa/KAN-951/ui-specialist-review.md
 c823e28deb9712792c21a4d7222ed4f3e8a5b02177f308e0153cd9147a6ee23d  docs/qa/KAN-951/unit-test-results.txt
 44017854c6b575ab3fd502e60951243c36274acc88c87b46a7379695bc7595d8  docs/qa/KAN-951/visual-telemetry.json
 5f3ee8b52f4ecf455f241a2a9aa94763e9f272f503d02f2297dc976f82bfa9be  kanban/web/src/editor/media/MediaViewport.css

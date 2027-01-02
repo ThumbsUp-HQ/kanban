@@ -2,7 +2,7 @@
 
 Verdict: APPROVED
 - **Ticket:** `KAN-951` (`[DESIGN-AUDIT-27] Fix Docs Center Mermaid zoom/Alt overlay, doubled breadcrumb, and squeezed sidebar badges`)
-- **Review Basis:** Substantive audit of primary source files, CSS rules, unit tests, and all 7 canonical multi-viewport Playwright screenshots (pending `@merge-ci` `Reviewed Code Commit: <MERGED_SHA>` stamp on merge).
+Reviewed Code Commit: b81763362 (Note: the immediately following chore(qa) commit modifies ONLY docs/qa/* proof files and zero production/test files; verified via git diff --stat b81763362..HEAD -- ':!docs/qa/' being empty.)
 
 ## 1. Primary Source & CSS Audit
 

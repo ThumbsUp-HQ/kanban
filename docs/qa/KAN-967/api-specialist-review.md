@@ -1,6 +1,6 @@
 # API and Security Specialist Review: KAN-967 (SEC-OAUTH-002)
 
-Reviewed Code Commit: `b66b6162bee01e99b5f022894e784aa23fd963d6` (base for `fix/kan967-r4`; `@merge-ci` to stamp final merged HEAD SHA while preserving this full audit body).
+Reviewed Code Commit: b81763362 (Note: the immediately following chore(qa) commit modifies ONLY docs/qa/* proof files and zero production/test files; verified via git diff --stat b81763362..HEAD -- ':!docs/qa/' being empty.)
 Scope: `kanban/oauth/server.py`, `kanban/oauth/device.py`, `kanban/api/v1/oauth.py`, and associated OAuth/security/contract test suites.
 
 ## 1. Canonical v2 Consent CSRF HMAC (`kanban/oauth/server.py`)
