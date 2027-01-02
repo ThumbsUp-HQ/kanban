@@ -660,5 +660,45 @@ describe('SafeMarkdownPreview', () => {
       expect(rule).not.toContain('overflow-wrap: anywhere;');
       expect(rule).toContain('padding: 0.08em 0.28em;');
     });
+
+    it('KAN-955: renders 80-char unbroken hash inside inline code with overflow containment intact', () => {
+      const hash80 = 'a1b2c3d4'.repeat(10);
+      expect(hash80).toHaveLength(80);
+      const longUrl = `https://example.com/${'segment012'.repeat(6)}`;
+      const md = `Digest \`${hash80}\` and URL \`${longUrl}\` plus (\`KAN-914\`, \`CfdAreaChart.tsx\`, \`FORCE RLS\`).`;
+      const { container } = render(<SafeMarkdownPreview markdown={md} />);
+
+      const outer = container.querySelector('.safe-md-preview');
+      expect(outer).not.toBeNull();
+      const paragraph = outer?.querySelector('p.safe-md__p');
+      expect(paragraph).not.toBeNull();
+
+      const inlineCodes = Array.from(paragraph?.querySelectorAll('code.safe-md__inline-code') ?? []);
+      expect(inlineCodes.map((el) => el.textContent)).toEqual([
+        hash80,
+        longUrl,
+        'KAN-914',
+        'CfdAreaChart.tsx',
+        'FORCE RLS',
+      ]);
+      expect(paragraph?.textContent).toContain('(KAN-914, CfdAreaChart.tsx, FORCE RLS)');
+
+      // Verify stylesheet preserves container overflow containment alongside break-word inline code
+      const cssPath = path.resolve(__dirname, './SafeMarkdownPreview.css');
+      const css = fs.readFileSync(cssPath, 'utf-8');
+      const containerMatch = /\.safe-md-preview,\s*\.safe-md__details-inner\s*\{([^}]*)\}/.exec(css);
+      expect(containerMatch).not.toBeNull();
+      const containerRule = containerMatch?.[1] ?? '';
+      expect(containerRule).toContain('min-width: 0;');
+      expect(containerRule).toContain('max-width: 100%;');
+      expect(containerRule).toContain('overflow-wrap: anywhere;');
+
+      const pMatch = /\.safe-md__p\s*\{([^}]*)\}/.exec(css);
+      expect(pMatch).not.toBeNull();
+      const pRule = pMatch?.[1] ?? '';
+      expect(pRule).toContain('min-width: 0;');
+      expect(pRule).toContain('max-width: 100%;');
+      expect(pRule).toContain('overflow-wrap: anywhere;');
+    });
   });
 });

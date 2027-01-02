@@ -2652,5 +2652,47 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       expect(pageInlineRule).toContain('overflow-wrap: break-word;');
       expect(pageInlineRule).toContain('word-break: normal;');
     });
+
+    it('KAN-955: renders KAN-914, CfdAreaChart.tsx, and FORCE RLS intact inside inline code in paragraphs and parentheses', () => {
+      const hash80 = 'f0e1d2c3'.repeat(10);
+      expect(hash80).toHaveLength(80);
+      const md = [
+        '## Inline Code Wrapping Check',
+        '',
+        'See ticket `KAN-914` and component `CfdAreaChart.tsx` guarded by `FORCE RLS`.',
+        '',
+        'Parenthesized references (`KAN-914`, `CfdAreaChart.tsx`) stay intact inside prose.',
+        '',
+        `Long unbroken digest: \`${hash80}\`.`,
+      ].join('\n');
+
+      const { container } = render(
+        <MemoryRouter>
+          <DocMarkdownViewer content={md} />
+        </MemoryRouter>,
+      );
+
+      const paragraphs = Array.from(container.querySelectorAll('p.kb-doc-p'));
+      expect(paragraphs.length).toBeGreaterThanOrEqual(3);
+
+      const firstCodes = Array.from(paragraphs[0]?.querySelectorAll('code.kb-doc-inline-code') ?? []);
+      expect(firstCodes.map((el) => el.textContent)).toEqual([
+        'KAN-914',
+        'CfdAreaChart.tsx',
+        'FORCE RLS',
+      ]);
+
+      const parenCodes = Array.from(paragraphs[1]?.querySelectorAll('code.kb-doc-inline-code') ?? []);
+      expect(parenCodes.map((el) => el.textContent)).toEqual([
+        'KAN-914',
+        'CfdAreaChart.tsx',
+      ]);
+      expect(paragraphs[1]?.textContent).toContain('(KAN-914, CfdAreaChart.tsx)');
+
+      const hashCode = paragraphs[2]?.querySelector('code.kb-doc-inline-code');
+      expect(hashCode).not.toBeNull();
+      expect(hashCode?.textContent).toBe(hash80);
+      expect(hashCode?.textContent).toHaveLength(80);
+    });
   });
 });
