@@ -1,36 +1,512 @@
-$ KB_TEST_DB_PREFIX=kanban_test_kan970r2 uv run pytest agent/tests/sparkle/test_sparkle_security.py agent/tests/sparkle/test_latency_budget.py agent/tests/sparkle/test_retrieval.py -q -W error --cov=agent.sparkle --cov-branch --cov-report=term-missing
-......................                                                   [100%]
-================================ tests coverage ================================
-_______________ coverage: platform linux, python 3.12.7-final-0 ________________
-
-Name                             Stmts   Miss Branch BrPart  Cover   Missing
-----------------------------------------------------------------------------
-agent/sparkle/__init__.py            5      0      0      0   100%
-agent/sparkle/output_filter.py     143     74     62      9    41%   84->89, 88, 94-108, 113-118, 128-143, 158-182, 190-193, 202-205, 209-211, 226-227, 255, 277, 281, 286-287
-agent/sparkle/pipeline.py          322      4     96      6    98%   310, 500->504, 585-598, 624->658, 692, 772->776
-agent/sparkle/retrieval.py         130      0     50      1    99%   68->73
-agent/sparkle/router.py            269      6     96      6    97%   158->163, 167, 383, 385->401, 399, 413, 602-603
-----------------------------------------------------------------------------
-TOTAL                              869     84    304     22    88%
-22 passed in 46.56s
+=== KAN-970 ROUND 4 TEST & 7-MODULE COVERAGE SUMMARY ===
+EXIT=0
 AGENT_SPARKLE_EXIT=0
-$ KB_TEST_DB_PREFIX=kanban_test_kan970r2 uv run pytest kanban/tests/ai_config/test_service.py -q -W error --cov=kanban.ai_config --cov-branch --cov-report=term-missing
-...........................                                              [100%]
-================================ tests coverage ================================
-_______________ coverage: platform linux, python 3.12.7-final-0 ________________
-
-Name                                     Stmts   Miss Branch BrPart  Cover   Missing
-------------------------------------------------------------------------------------
-kanban/ai_config/__init__.py                 3      0      0      0   100%
-kanban/ai_config/model_capabilities.py     298     22    118     14    91%   145, 164->163, 166->163, 168, 178->173, 201, 214-215, 221, 307, 325-327, 342-348, 354-357, 442, 612-613, 621-623, 632
-kanban/ai_config/net_guard.py              200      5     92      4    96%   140, 173->177, 272-275, 287->289
-kanban/ai_config/service.py                764     26    260     19    95%   303, 342, 400, 740, 816->818, 897-898, 979, 990-991, 1054->1066, 1066->1069, 1197->1202, 1208->1218, 1210->1218, 1213->1218, 1253->1268, 1397, 1442, 1535, 1537-1566, 1575, 1647->1682, 1668-1678
-------------------------------------------------------------------------------------
-TOTAL                                     1265     53    470     37    94%
-27 passed in 2.47s
+AGENT_PROVIDER_ROUTER_EXIT=0
 KANBAN_AICONFIG_EXIT=0
-$ KB_TEST_DB_PREFIX=kanban_test_kan970r2 uv run pytest agent/tests/sparkle/test_router_endpoint.py agent/tests/test_sec_agent_002.py agent/tests/test_sec_agent_003.py agent/tests/providers/test_router.py agent/tests/cli/test_validate_tool_call.py -q -W error
-...........................................................              [100%]
-59 passed in 11.47s
+KANBAN_SSRF_EXIT=0
 LEGACY_COMPANION_EXIT=0
-PYTEST_EXIT=0
+VALIDATE_SPARKLE_EXIT=0
+COVERAGE_CORE=ctrace
+PG_CONTAINER=kan970r5 (pgvector/pgvector:pg16, isolated Unix socket, torn down after run)
+
+--- agent.sparkle (pipeline.py, retrieval.py, router.py) ---
+Name                         Stmts   Miss Branch BrPart  Cover   Missing
+------------------------------------------------------------------------
+agent/sparkle/pipeline.py      322      4     96      6    98%   310, 500->504, 585-598, 624->658, 692, 772->776
+agent/sparkle/retrieval.py     130      0     50      1    99%   68->73
+agent/sparkle/router.py        269      6     96      6    97%   158->163, 167, 383, 385->401, 399, 413, 602-603
+------------------------------------------------------------------------
+TOTAL                          721     10    242     13    98%
+--- agent.providers.router ---
+Name                        Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------
+agent/providers/router.py     337      3    104      6    98%   152-153, 179->183, 234->246, 279->exit, 331->316, 472
+-----------------------------------------------------------------------
+TOTAL                         337      3    104      6    98%
+
+--- kanban.ai_config (net_guard.py, service.py) ---
+Name                            Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------
+kanban/ai_config/net_guard.py     200      5     92      4    96%   140, 173->177, 272-275, 287->289
+kanban/ai_config/service.py       764     26    260     19    95%   303, 342, 400, 740, 816->818, 897-898, 979, 990-991, 1054->1066, 1066->1069, 1197->1202, 1208->1218, 1210->1218, 1213->1218, 1253->1268, 1397, 1442, 1535, 1537-1566, 1575, 1647->1682, 1668-1678
+---------------------------------------------------------------------------
+TOTAL                             964     31    352     23    95%
+--- kanban.security.ssrf ---
+Name                      Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------
+kanban/security/ssrf.py     151      1     52      1    99%   415
+---------------------------------------------------------------------
+TOTAL                       151      1     52      1    99%
+
+--- CLI validate-sparkle Output (EXIT=0) ---
+👍 === 1. RENDERED CONTEXT ===
+👍 Project: KAN (Kanban Core) | User: @adam | Surface: description
+Redactions Detected: 0
+--- Rendered Prompt (after secret scrubbing) ---
+<<<UNTRUSTED_CONTEXT_DEMO>>>
+Context from KAN
+<<<UNTRUSTED_CONTEXT_DEMO>>>
+
+Enforce PKCE S256 on OAuth2 cards and verify  [CURSOR]  before LDAP bind.
+👍
+👍 === 2. TOOL TRACE ===
+👍 Calls: 1; Tools: retrieval_trace
+👍
+👍 === 3. LATENCY & TOKENS ===
+👍 TTFT: 20.3ms | Total: 20.4ms | Tokens: 32 in, 4 out
+👍
+👍 === 4. SCHEMA & POLICY STATUS ===
+👍 Valid: true (valid: true) | Status: ok
+👍 Detail: Completion accepted (4 tokens); output filter: none
+👍
+👍 === 5. ROUTE TRACE ===
+👍   - Provider: 0b9ec0bf-916b-4e87-a020-22e800038e1d | Outcome: success | Breaker: CLOSED | TTFT: 18.0ms
+
+=== FULL PYTEST -v -W error: agent/tests/sparkle/ ===
+👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
+👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_01_baseline -> p1_02_objects_spine, Workspaces and objects spine, object_kind enum, and register_object.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_02_objects_spine -> p1_03_principals, Principals, users, groups, and cycle-safe principal_group_closure.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_03_principals -> p1_04_projects, Projects, workflow_states, project_priorities, and project_labels.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_04_projects -> p1_11_object_links, Object links, link_kind enum, and link_type_matrix allowlist.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_11_object_links -> p1_10_views, Views table, view_layout enum, and filter/WIP JSON validators.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_10_views -> p1_05_issues, Issues table, atomic sequence allocation, and build_markdown_tsvector.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_05_issues -> p1_12_activity_ledger, Partitioned SHA-256 hash-chained activity_records, append_activity & verify_activity_chain.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_12_activity_ledger -> p1_13_access_control, Role bindings, resource ACL entries, and effective_resource_access.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_13_access_control -> p1_08_planning_joins, Cycles, modules, assignees, labels, and subscriptions join tables.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_08_planning_joins -> p1_06_parent_dag, Parent DAG trigger with FOR UPDATE ancestor locks and ltree ancestry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_06_parent_dag -> p1_09_prose_tables, Prose tables: issue_comments, docs, pages, page_versions, and stickies.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_09_prose_tables -> p1_07_creator_provenance, Created-by provenance trigger with admin-only override and CREATOR_OVERRIDDEN ledger entry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_07_creator_provenance -> p1_14_force_rls, FORCE ROW LEVEL SECURITY policies, session context helpers, and schema-wide RLS catalog gate.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_14_force_rls -> p1_15_link_auditor, audit_object_links() 6-reason detector, invalid_object_link_audits & incremental triggers.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_15_link_auditor -> p1_16_link_purger, purge_invalid_object_links() admin-only audited purge & INVALID_OBJECT_LINK_PURGED ledger.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_16_link_purger -> p1_18_outbox, Transactional outbox_events, OutboxRelay (SKIP LOCKED) and RealtimeBroker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p1_18_outbox -> p5_06_object_embeddings, object_embeddings (pgvector HNSW + FORCE RLS).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_06_object_embeddings -> p2_03_auth_provider_cards, auth_provider_cards DDL, kb_auth data boundary and envelope encryption (KB-P2-03).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_03_auth_provider_cards -> p2_18_rate_limit_buckets, Rate limit buckets (PG-backed + Valkey-backed sliding window).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_18_rate_limit_buckets -> p2_02_sessions, Server-side sessions, HMAC-signed __Host- cookies, rotation, timeouts and CSRF (KB-P2-02).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_02_sessions -> p5_16_agent_definitions, agent_definitions registry (KB-P5-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_16_agent_definitions -> p3_01b_workflow_state_wip_limits, Workflow states WIP limits (KB-P3-01b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_01b_workflow_state_wip_limits -> p2_15_attachments, attachments (FORCE RLS, metadata guards, content-addressed storage keys).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_15_attachments -> p2_04_local_admin_credentials, Local Admin credentials and kb_auth functions (KB-P2-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_04_local_admin_credentials -> p2_06_oidc_auth_requests, OIDC and OAuth2 authentication requests and state tracking (KB-P2-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_06_oidc_auth_requests -> p3_05_comment_threads_reactions, Threaded comments, reactions, permalinks and access-checked mentions (KB-P3-05).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_05_comment_threads_reactions -> p2_05a_mfa_totp_recovery, RFC 6238 TOTP, recovery codes, and kb_auth functions (KB-P2-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05a_mfa_totp_recovery -> p3_10b_modules, Modules schema: description, lead, status, and issue_modules audit (KB-P3-10b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_10b_modules -> p3_04_creator_override_reason, Add reason and old/new creator IDs to CREATOR_OVERRIDDEN activity payload (KB-P3-04).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_04_creator_override_reason -> p4_02a_mcp_api_keys, Scoped kb_* API keys, surface binding, scopes & token introspection (KB-P4-02a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02a_mcp_api_keys -> p2_07_ldap_group_mappings, LDAP group mappings table with FORCE RLS (KB-P2-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_07_ldap_group_mappings -> p3_06_notifications, Issue subscriptions, auto-subscribe rules, per-event mute & notifications (KB-P3-06).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_06_notifications -> p2_05b_webauthn_credentials, WebAuthn and Passkeys registration, assertion, credentials, and challenges (KB-P2-05b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_05b_webauthn_credentials -> p3_08_issue_copy, Make a copy issue subtree collector function (KB-P3-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_08_issue_copy -> p3_09b_issue_delete_blast_radius, Security Definer helpers for issue blast radius calculation.
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_09b_issue_delete_blast_radius -> p5_11_custom_fields, Custom field definitions, Admin-only RBAC/RLS WITH CHECK gate & 7-format schema (KB-P5-11).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_11_custom_fields -> p2_09_lockout_prevented, Add LOCKOUT_PREVENTED 3-layer safeguards and emergency unlock (KB-P2-09).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_09_lockout_prevented -> p2_12_setup_claim_tokens, First-boot setup claim tokens and kb_auth functions (KB-P2-12).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_12_setup_claim_tokens -> p3_17_search_indexes, Add search_tsv generated columns and GIN indexes for search (KB-P3-17).
+👍 INFO  [alembic.runtime.migration] Running upgrade p3_17_search_indexes -> p4_02b_oauth_clients_codes, OAuth 2.1 authorization server, clients, codes, grants & tokens (KB-P4-02b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_02b_oauth_clients_codes -> p2_08_user_identities, Identity linking without email auto-merge: user_identities and identity_link_intents (KB-P2-08).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_08_user_identities -> p2_10_auth_card_admin_ops, Auth card admin ops and public enabled projection (KB-P2-10).
+👍 INFO  [alembic.runtime.migration] Running upgrade p2_10_auth_card_admin_ops -> p5_12_custom_field_approvals, Cryptographic manifest_sha256 escalation approvals (KB-P5-12, S13.2, S4.2, S3.2).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_12_custom_field_approvals -> p6_01_import_entity_mappings, Lossless Plane importer entity mappings table (KB-P6-01, S1.3, S15.5).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_01_import_entity_mappings -> p4_13_mcp_ephemeral_tokens, Ephemeral kb_agt_eph_* read-only MCP tokens (KB-P4-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_13_mcp_ephemeral_tokens -> p4_09a_workspace_settings, DDL workspace_settings table, FORCE RLS, defaults & triggers (KB-P4-09a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_09a_workspace_settings -> p5_05a_ai_providers_and_ledgers, ai_provider_configs (KMS-wrapped keys), ai_token_ledgers & atomic BudgetEnforcer (KB-P5-05a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_05a_ai_providers_and_ledgers -> p4_16_oauth_device_codes, RFC 8628 Headless CLI Device Authorization Codes (KB-P4-16).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_16_oauth_device_codes -> p4_12_destructive_tokens, Destructive confirmation tokens table (KB-P4-12, S11.4, S7.2, S12.3).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_12_destructive_tokens -> p5_13_approved_wasm_modules, approved_wasm_modules table for sandboxed custom fields and sync hooks (KB-P5-13).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_13_approved_wasm_modules -> p4_14_mcp_scopable_keys, Hierarchical scopable MCP API keys, narrowing, RLS & unlimited expiry (KB-P4-14 / KANBA-106).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_14_mcp_scopable_keys -> p5_19b_project_repo_bindings, project_repo_bindings registry for hardened bare git mirrors (KB-P5-19b).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_19b_project_repo_bindings -> p4_07_mcp_read_taint, mcp_read_taint table for session read-taint exfiltration guard (KB-P4-07).
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_07_mcp_read_taint -> p5_17a_workflow_hooks, Workflow hook DDL, executions, and invocations (KB-P5-17a).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_17a_workflow_hooks -> p5_22a_remote_runners, remote_runners and enrollment tokens registry (KB-P5-22a, S14.2, S11.4).
+👍 INFO  [alembic.runtime.migration] Running upgrade p5_22a_remote_runners -> p4_18_oauth_mcp_scoping, OAuth & MCP scoping helpers, label column, and RLS-safe workspace functions.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_18_oauth_mcp_scoping -> p4_19_persistent_sessions, Persistent sessions and remember_me.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_19_persistent_sessions -> p4_20_user_personal_settings, User personal settings preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_20_user_personal_settings -> p4_21_workspace_project_rbac_fix, workspace project rbac fix.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_21_workspace_project_rbac_fix -> p4_22_outbox_replay_reader, Add SECURITY DEFINER outbox replay read routines.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_22_outbox_replay_reader -> p4_23_oidc_link_intent_fk, Fix oidc_auth_requests link_intent_id foreign key to reference identity_link_intents.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_23_oidc_link_intent_fk -> p4_24_agent_safe_sequences, Add swarm batch sequence allocator, skip loaded sequences and SEQUENCE_SKIPPED event.
+👍 INFO  [alembic.runtime.migration] Running upgrade p4_24_agent_safe_sequences -> p6_02_pdf_attachments, Allow application/pdf attachments and page_count.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_02_pdf_attachments -> p6_03_multi_source_imports_and_aliases, Multi source imports and issue key aliases.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_03_multi_source_imports_and_aliases -> p6_04_enforce_credential_boundary_rls_gucs, Enforce credential boundary rls gucs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_04_enforce_credential_boundary_rls_gucs -> p6_05_issue_leases_and_fencing, Issue leases and fencing.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_05_issue_leases_and_fencing -> p6_06_crypto_shredded_activity_ledger, Envelope-encrypted activity records payloads and AAL2 two-stage crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_06_crypto_shredded_activity_ledger -> p6_07_content_provenance_and_taint, Content provenance trust tiers and untrusted content taint tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_07_content_provenance_and_taint -> p6_08_workload_identity_policies, Workload identity policies and JTI replay prevention (KB-AUTH-OIDC-EXCHANGE-01, KAN-74).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_08_workload_identity_policies -> p6_09_scm_webhooks_and_outbound_bus, SCM webhooks, artifacts, and outbound webhook bus (KB-DEVSECOPS-BUS-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_09_scm_webhooks_and_outbound_bus -> p6_11_git_truststore_and_attestations, Git truststore and commit signature attestations (KB-DEVSECOPS-ATTEST-01).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_11_git_truststore_and_attestations -> p6_13_csv_import_export_governance, csv import export governance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_13_csv_import_export_governance -> p6_14_jinja_report_templates, jinja report templates.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_14_jinja_report_templates -> p6_10_issue_workpads_and_rework_breaker, Issue workpads and rework breaker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_10_issue_workpads_and_rework_breaker -> p6_12_granular_rbac_roles, Granular rbac roles.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_12_granular_rbac_roles -> p6_15_hardened_workspace_switch_and_module_issues, Hardened workspace switch and module_issues security invoker.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_15_hardened_workspace_switch_and_module_issues -> p6_16_oauth_confidential_clients, Support confidential OAuth 2.1 clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_16_oauth_confidential_clients -> p6_17_server_admin_role_access, Update app_principal_has_role for server admin scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_17_server_admin_role_access -> p6_18_websudo_sliding_aal2, WebSudo sliding window and request replay.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_18_websudo_sliding_aal2 -> p6_19_server_admin_cross_workspace_role_access, Fix app_principal_has_role for cross-workspace server admin and credential scoping.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_19_server_admin_cross_workspace_role_access -> p6_20_oauth_clients_status_check, Update oauth_clients status check constraint for suspended and revoked.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_20_oauth_clients_status_check -> p6_21_agent_onboarding_preferences, Add agent_onboarding_prefs_json to user_preferences.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_21_agent_onboarding_preferences -> p6_22_mcp_api_keys_capability_mask_boundary, Allow capability_mask 0 for deny-all MCP keys.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_22_mcp_api_keys_capability_mask_boundary -> p6_23_gate_timeouts_and_project_defaults, Add project default_gate_timeout_ms, hook timeout_ms, invocation deadline_at, and 600s caps.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_23_gate_timeouts_and_project_defaults -> p6_24_default_workflow_hooks, Add default_workflow_hooks templates and inherited_from_template_id.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_24_default_workflow_hooks -> p6_25_drop_mcp_read_taint, Drop mcp_read_taint table (KAN-535).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_25_drop_mcp_read_taint -> p6_26_entity_icons_and_general_ws, Add workspace and project icon columns, General default seed, and icon RPCs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_26_entity_icons_and_general_ws -> p6_27_workflow_gate_transcripts, Persist full workflow gate transaction transcripts.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_27_workflow_gate_transcripts -> p6_28_dedupe_list_user_workspaces, Dedupe kb_auth_list_user_workspaces by role precedence.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_28_dedupe_list_user_workspaces -> p6_29_editable_custom_fields, Add editable custom fields and issue_custom_field_values with FORCE RLS.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_29_editable_custom_fields -> p6_30_workflow_state_emoji, Add custom emoji column to workflow_states.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_30_workflow_state_emoji -> p6_31_oauth_grant_resource_and_pkce_enforce, Add scope_tier and resource to oauth_grants and pkce_enforce to oauth_clients.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_31_oauth_grant_resource_and_pkce_enforce -> p6_32_meatloaf_achievements, add meatloaf achievement tables and user preference fields.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_meatloaf_achievements -> p6_32_workspace_admin_rls_parity, workspace admin rls parity for custom fields approvals and provenance.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_32_workspace_admin_rls_parity -> p6_33_webauthn_discoverable_login, support unauthenticated discoverable passkey login challenges and principal lookup.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_33_webauthn_discoverable_login -> p6_34_configurable_feature_toggles, Add workspace features_json and project feature_overrides_json with modules RLS parity.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_34_configurable_feature_toggles -> p6_35_project_public_shares, Add project_public_shares table with FORCE RLS and kb_auth token resolver.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_35_project_public_shares -> p6_36_drop_workspace_settings_display_name, Drop redundant workspace_settings.display_name column.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_36_drop_workspace_settings_display_name -> p6_37_user_project_order, Add per-user project_order_json to user_preferences (KAN-623).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_37_user_project_order -> p6_38_rls_credential_boundary_gucs, Enforce credential boundary GUCs in RLS helpers (KAN-654).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_rls_credential_boundary_gucs -> p6_39_mcp_api_keys_personal_rls, Harden mcp_api_keys personal_user RLS policies (KAN-745).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_39_mcp_api_keys_personal_rls -> p6_38_shred_confirmation_tokens, Add shred_confirmation_tokens table with FORCE RLS for crypto-shredding.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_38_shred_confirmation_tokens -> p6_40_harden_security_definer_rpcs, Harden SECURITY DEFINER RPCs and isolate outbox relay role (KAN-746).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_40_harden_security_definer_rpcs -> p6_41_session_recheck_readonly, Add non-sliding read-only session check and enforce principal ACTIVE status (KAN-645).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_session_recheck_readonly -> p6_41_harden_email_automerge_and_switch, Remove local_admin email auto-merge and switch email promotion (KAN-747).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_41_harden_email_automerge_and_switch -> p6_42_harden_outbox_rls_and_replay, Harden outbox replay RPCs and outbox_events insert RLS (KAN-748).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_harden_outbox_rls_and_replay -> p6_42_attachment_references, Add indexed attachment_references table and triggers for public share reference tracking.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_42_attachment_references -> p6_43_public_share_archived_filter, Enforce archived_at IS NULL in kb_auth.resolve_public_share_token.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_public_share_archived_filter -> p6_43_harden_ai_provider_secret_rls, Revoke agent-runtime from kanban_app and harden ai_provider_secret (KAN-786).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_43_harden_ai_provider_secret_rls -> p6_44_harden_phase56_rls_policies, Harden phase 5-6 WASM, workflow execution, transcript, and commit attestation RLS (KAN-787).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_44_harden_phase56_rls_policies -> p6_45_harden_workspace_null_rls, Harden workspace NULL RLS policies and empty allowlist sentinel (KAN-788).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_45_harden_workspace_null_rls -> p6_46_harden_tenant_rls_membership, Harden tenant RLS membership scope and workspace webhooks.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_46_harden_tenant_rls_membership -> p6_47_harden_rbac_triggers_and_era, Harden RBAC governance triggers, effective_resource_access, and policy scope.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_47_harden_rbac_triggers_and_era -> p6_48_workload_jwt_revocation_and_principal, Support workload JWT revocation without grant_id and bind service principals.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_48_workload_jwt_revocation_and_principal -> p6_49_access_manifest_object_era_rpc, Add capability-gated effective_resource_access RPCs for AccessManifest rendering.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_49_access_manifest_object_era_rpc -> p6_50_agent_kill_switch_era_rpc, Add capability-gated agent kill switch RPC and cross-workspace agent DENY support (KAN-691).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_50_agent_kill_switch_era_rpc -> p6_51_harden_role_bindings_server_admin_rls, Harden role_bindings RLS policies against SERVER_ADMIN escalation (KAN-707).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_51_harden_role_bindings_server_admin_rls -> p6_52_restore_agency_agents_reality_checker, Restore verbatim Agency Agents Reality Checker on reality-checker agent definitions.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_52_restore_agency_agents_reality_checker -> p6_53_harden_migration_governance_invariants, Re-assert FORCE RLS and grants on p6_09 SCM/webhook tables without transaction breaks.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_53_harden_migration_governance_invariants -> p6_54_harden_activity_ledger_chain_integrity, Harden activity ledger hash chain, timestamps, immutability, and RLS (KAN-738).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_54_harden_activity_ledger_chain_integrity -> p6_55_global_workload_jti_issuer_uniqueness, Enforce global (issuer, jti) uniqueness on workload_jti_replays (KAN-778, SEC-AUTH-018).
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_55_global_workload_jti_issuer_uniqueness -> p6_56_oauth_client_token_auth_lookup, Add SECURITY DEFINER lookup_oauth_client_for_token_auth RPC.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_56_oauth_client_token_auth_lookup -> p6_57_restrictive_rls_and_secdef_hardening, Add AS RESTRICTIVE workspace RLS guards, harden SECDEF ACLs, and fix ERA split-brains.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_57_restrictive_rls_and_secdef_hardening -> p6_58_outbox_diagnostics_stats_rpc, Add SECURITY DEFINER get_outbox_diagnostics_stats RPC for outbox telemetry.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_58_outbox_diagnostics_stats_rpc -> p6_59_webauthn_multi_origin_policy, webauthn multi origin policy and system settings.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_59_webauthn_multi_origin_policy -> p6_60_attachment_owner_and_manifest_conservation, Add attachment owner_object_id FK, backfill, and manifest conservation helpers.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_60_attachment_owner_and_manifest_conservation -> p6_61_cas_refcount_include_user_avatars, Include user_preferences.avatar_storage_key in app_filter_unreferenced_storage_keys.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_61_cas_refcount_include_user_avatars -> p6_62_attachments_rls_view_bit_symmetry, Require VIEW bit in attachments_insert_rls and uploader attachments_delete_rls.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_62_attachments_rls_view_bit_symmetry -> p6_63_access_manifest_role_bindings_rpc, Add capability-gated guest-safe list_objects_manifest_role_bindings RPC for AccessManifest.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_63_access_manifest_role_bindings_rpc -> p6_64_harden_manifest_role_bindings_rpc, Scope guest checks per workspace/project and allowlist non-guest role labels in manifest RPC.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_64_harden_manifest_role_bindings_rpc -> p6_65_raise_gate_timeout_ceiling_60m, Raise workflow gate timeout ceiling to 60m and default RC Done gate to 30m.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_65_raise_gate_timeout_ceiling_60m -> p6_66_ephemeral_mcp_token_ttl_3600s, Raise mcp_ephemeral_tokens TTL constraint ceiling to 3600s.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_66_ephemeral_mcp_token_ttl_3600s -> p6_67_project_benchmark_fixture_flag, Add is_benchmark_fixture to projects.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_67_project_benchmark_fixture_flag -> p6_68_fake_env_decoy_settings, Add fake_env_decoy_enabled and salt to system_settings.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_68_fake_env_decoy_settings -> p6_69_harden_system_settings_and_rls_gucs, Harden system_settings RPCs and app_has_object_capability RLS GUCs.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_69_harden_system_settings_and_rls_gucs -> p6_70_wire_agent_runtime_secret_role, wire_agent_runtime_secret_role.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_70_wire_agent_runtime_secret_role -> p6_71_harden_rls_gucs_switch_and_era, Harden RLS GUC helpers, workspace switch, role scope dominance, and ERA triggers.
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_71_harden_rls_gucs_switch_and_era -> p6_72_customizable_rework_breaker_bounds, customizable rework breaker bounds.
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan970-b817f0d7/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan970-b817f0d7
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 23 items
+
+agent/tests/sparkle/test_sparkle_security.py::test_pipeline_scrubs_secrets_straddling_prefix_and_suffix_boundaries PASSED [  4%]
+agent/tests/sparkle/test_sparkle_security.py::test_retrieval_scrubs_before_400_char_cap_under_kanban_app_rls PASSED [  8%]
+agent/tests/sparkle/test_sparkle_security.py::test_retrieval_branches_and_scopes PASSED [ 13%]
+agent/tests/sparkle/test_sparkle_security.py::test_budget_rls_context_preserves_obo_and_credentials PASSED [ 17%]
+agent/tests/sparkle/test_sparkle_security.py::test_pipeline_bind_rls_context_failure_fails_closed PASSED [ 21%]
+agent/tests/sparkle/test_sparkle_security.py::test_pipeline_settle_failure_does_not_refund_tokens PASSED [ 26%]
+agent/tests/sparkle/test_sparkle_security.py::test_pipeline_helpers_timeouts_and_error_paths PASSED [ 30%]
+agent/tests/sparkle/test_sparkle_security.py::test_provider_router_locks_residency_regardless_of_air_gap_mode[False] PASSED [ 34%]
+agent/tests/sparkle/test_sparkle_security.py::test_provider_router_locks_residency_regardless_of_air_gap_mode[None] PASSED [ 39%]
+agent/tests/sparkle/test_sparkle_security.py::test_provider_router_locks_residency_regardless_of_air_gap_mode[True] PASSED [ 43%]
+agent/tests/sparkle/test_sparkle_security.py::test_provider_router_open_primary_breaker_never_fails_over_cross_residency PASSED [ 47%]
+agent/tests/sparkle/test_sparkle_security.py::test_sparkle_reads_workspace_air_gap_mode_and_fails_closed PASSED [ 52%]
+agent/tests/sparkle/test_sparkle_security.py::test_sparkle_rate_limits_principal_ip_and_fail_closed PASSED [ 56%]
+agent/tests/sparkle/test_sparkle_security.py::test_retrieve_context_rls_bind_error_fails_closed_and_logs_type PASSED [ 60%]
+agent/tests/sparkle/test_sparkle_security.py::test_sparkle_surface_matched_capabilities_real_rls PASSED [ 65%]
+agent/tests/sparkle/test_sparkle_security.py::test_sparkle_router_edge_branches PASSED [ 69%]
+agent/tests/sparkle/test_latency_budget.py::test_case_10_latency_budget_200_iterations PASSED [ 73%]
+agent/tests/sparkle/test_retrieval.py::test_is_timeout_error_detection PASSED [ 78%]
+agent/tests/sparkle/test_retrieval.py::test_retrieve_context_none_factory PASSED [ 82%]
+agent/tests/sparkle/test_retrieval.py::test_retrieve_context_session_factory_flavors PASSED [ 86%]
+agent/tests/sparkle/test_retrieval.py::test_retrieve_context_all_object_types_and_scrubbing PASSED [ 91%]
+agent/tests/sparkle/test_retrieval.py::test_retrieve_context_skips_unknown_types_and_missing_rows PASSED [ 95%]
+agent/tests/sparkle/test_retrieval.py::test_retrieve_context_statement_timeout_and_db_error PASSED [100%]
+
+============================= 23 passed in 48.26s ==============================
+=== FULL PYTEST -v -W error: agent/tests/providers/test_router.py + test_probe_tool_call.py + sec_agent ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan970-b817f0d7/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan970-b817f0d7
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 82 items
+
+agent/tests/providers/test_router.py::test_case_1_primary_healthy_single_call PASSED [  1%]
+agent/tests/providers/test_router.py::test_case_5_failover_same_residency_tier_only PASSED [  2%]
+agent/tests/providers/test_router.py::test_case_8_air_gap_with_only_cloud_candidates_never_falls_back PASSED [  3%]
+agent/tests/providers/test_router.py::test_case_9_ttft_deadline_breach_calls_aclose_and_counts_failure PASSED [  4%]
+agent/tests/providers/test_router.py::test_case_10_stream_error_after_first_chunk_propagates_without_failover PASSED [  6%]
+agent/tests/providers/test_router.py::test_case_12_max_8_attempts_with_10_eligible_failing_candidates PASSED [  7%]
+agent/tests/providers/test_router.py::test_cross_tier_failover_5_providers PASSED [  8%]
+agent/tests/providers/test_router.py::test_required_residency_tier_isolates_failover PASSED [  9%]
+agent/tests/providers/test_router.py::test_generate_structured_failover_and_schema_error PASSED [ 10%]
+agent/tests/providers/test_router.py::test_embed_batch_failover PASSED   [ 12%]
+agent/tests/providers/test_router.py::test_health_probe_failover PASSED  [ 13%]
+agent/tests/providers/test_router.py::test_all_circuit_breakers_open PASSED [ 14%]
+agent/tests/providers/test_router.py::test_router_empty_candidates_and_residency PASSED [ 15%]
+agent/tests/providers/test_router.py::test_stream_empty_and_policy_error PASSED [ 17%]
+agent/tests/providers/test_router.py::test_stream_tail_aclose_on_failure PASSED [ 18%]
+agent/tests/providers/test_router.py::test_generate_structured_skipped_and_ttft PASSED [ 19%]
+agent/tests/providers/test_router.py::test_embed_batch_skipped_and_policy_error PASSED [ 20%]
+agent/tests/providers/test_router.py::test_health_probe_all_unhealthy_and_skipped PASSED [ 21%]
+agent/tests/providers/test_router.py::test_kind_detection_and_residency_fallback PASSED [ 23%]
+agent/tests/providers/test_router.py::test_ttft_asyncio_timeout_in_stream_and_structured PASSED [ 24%]
+agent/tests/providers/test_router.py::test_all_candidates_probe_in_flight_last_err_none PASSED [ 25%]
+agent/tests/providers/test_router.py::test_open_primary_skips_cloud_and_routes_to_same_tier_priority_2 PASSED [ 26%]
+agent/tests/providers/test_router.py::test_router_remaining_coverage_branches PASSED [ 28%]
+agent/tests/providers/test_probe_tool_call.py::test_openai_probe_tool_call_early_abort_and_errors PASSED [ 29%]
+agent/tests/providers/test_probe_tool_call.py::test_ollama_probe_tool_call_streaming_abort_and_400 PASSED [ 30%]
+agent/tests/providers/test_probe_tool_call.py::test_gemini_probe_tool_call_early_abort_and_400 PASSED [ 31%]
+agent/tests/providers/test_probe_tool_call.py::test_router_probe_tool_call_failover_and_policy_no_failover PASSED [ 32%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_is_registered PASSED [ 34%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_fixture_pass_text_and_json PASSED [ 35%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_negative_cassettes_exit_2[cassette_body0-TOOL_NOT_CALLED] PASSED [ 36%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_negative_cassettes_exit_2[cassette_body1-WRONG_TOOL_CALLED] PASSED [ 37%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_negative_cassettes_exit_2[cassette_body2-MULTIPLE_TOOLS_CALLED] PASSED [ 39%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_negative_cassettes_exit_2[cassette_body3-NONCE_MISMATCH] PASSED [ 40%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_negative_cassettes_exit_2[cassette_body4-SCHEMA_INVALID] PASSED [ 41%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_router_and_air_gap PASSED [ 42%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_cli_pipe_and_scrubbing PASSED [ 43%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_openai_gemini_and_http_cassette PASSED [ 45%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_unsupported_provider_namespace PASSED [ 46%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_runtime_errors_exit_1 PASSED [ 47%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_happy_path_settles_with_fresh_session PASSED [ 48%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_no_closed_session_leak_across_outcomes PASSED [ 50%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_cancelled_error_and_unexpected_exception_release_reservation PASSED [ 51%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_historical_exhausted_or_frozen_ledger_does_not_dos_today PASSED [ 52%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_shared_router_isolation_and_breaker_scoping PASSED [ 53%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_factory_flavors_and_duck_typed_router_parity PASSED [ 54%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_resolve_provider_by_kind_without_router_mutation PASSED [ 56%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_concurrent_conservation_and_boundary_cap PASSED [ 57%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_happy_path_authorized_object_and_project PASSED [ 58%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_cross_project_object_and_project_bypass_blocked PASSED [ 59%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_scoped_credentials_ephemeral_and_obo_enforced PASSED [ 60%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_fail_closed_when_session_factory_none PASSED [ 62%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_legacy_kb_csrf_cookie_rejected PASSED [ 63%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_rls_context_and_mock_session_parity PASSED [ 64%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_streaming_body_cap_and_exact_boundary PASSED [ 65%]
+agent/tests/test_sec_agent_005.py::test_sec_agent_005_positive_half_open_probe_and_fixture_parity PASSED [ 67%]
+agent/tests/test_sec_agent_005.py::test_sec_agent_005_negative_non_availability_errors_never_wedge_half_open PASSED [ 68%]
+agent/tests/test_sec_agent_005.py::test_sec_agent_005_negative_cancellation_and_health_probe_never_wedge PASSED [ 69%]
+agent/tests/test_sec_agent_005.py::test_sec_agent_005_parity_deadline_and_bounded_log PASSED [ 70%]
+agent/tests/test_sec_agent_005.py::test_sec_agent_005_concurrency_and_unsupported_probe_slot PASSED [ 71%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_happy_path_non_regression PASSED [ 73%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_sparkle_bidi_double_entity_and_dangerous_uris PASSED [ 74%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_sticky_post_append_normalization PASSED [ 75%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_auditor_system_prompt_role_isolation PASSED [ 76%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_bundle_inspector_rejects_negated_approvals[Verdict: NOT APPROVED] PASSED [ 78%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_bundle_inspector_rejects_negated_approvals[Status: not approved] PASSED [ 79%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_bundle_inspector_rejects_negated_approvals[Verdict: UNAPPROVED] PASSED [ 80%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_bundle_inspector_rejects_negated_approvals[NEVER APPROVED] PASSED [ 81%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_bundle_inspector_rejects_negated_approvals[DISAPPROVED] PASSED [ 82%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_bundle_inspector_rejects_negated_approvals[Verdict: NEEDS_WORK] PASSED [ 84%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_bundle_inspector_rejects_negated_approvals[Status: NEEDS WORK] PASSED [ 85%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_bundle_inspector_rejects_negated_approvals[Verdict: REJECTED] PASSED [ 86%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_bundle_inspector_rejects_negated_approvals[REJECTED] PASSED [ 87%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_bundle_inspector_rejects_negated_approvals[Summary: Previously APPROVED.
+Verdict: NOT APPROVED] PASSED [ 89%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_bundle_inspector_rejects_negated_approvals[Non-approved change] PASSED [ 90%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_bundle_inspector_rejects_negated_approvals[No longer approved] PASSED [ 91%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_parse_ticket_file_rejects_fifo_and_symlinks PASSED [ 92%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_cli_and_fixture_mode_parity PASSED [ 93%]
+agent/tests/test_sec_agent_013.py::test_sec_agent_013_concurrency_and_fd_boundaries PASSED [ 95%]
+agent/tests/sparkle/test_sparkle_security.py::test_provider_router_locks_residency_regardless_of_air_gap_mode[False] PASSED [ 96%]
+agent/tests/sparkle/test_sparkle_security.py::test_provider_router_locks_residency_regardless_of_air_gap_mode[None] PASSED [ 97%]
+agent/tests/sparkle/test_sparkle_security.py::test_provider_router_locks_residency_regardless_of_air_gap_mode[True] PASSED [ 98%]
+agent/tests/sparkle/test_sparkle_security.py::test_provider_router_open_primary_breaker_never_fails_over_cross_residency PASSED [100%]
+
+============================= 82 passed in 19.62s ==============================
+
+=== FULL PYTEST -v -W error: kanban/tests/ai_config/test_service.py ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan970-b817f0d7/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan970-b817f0d7
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 27 items
+
+kanban/tests/ai_config/test_service.py::test_01_positive_create_and_unwrap_secret PASSED [  3%]
+kanban/tests/ai_config/test_service.py::test_03_gcm_tag_tamper_fails_closed PASSED [  7%]
+kanban/tests/ai_config/test_service.py::test_04_save_gemini_air_gap_violation PASSED [ 11%]
+kanban/tests/ai_config/test_service.py::test_05_plaintext_bytearray_zeroized_after_create PASSED [ 14%]
+kanban/tests/ai_config/test_service.py::test_base_url_validation_matrix PASSED [ 18%]
+kanban/tests/ai_config/test_service.py::test_field_validation_errors PASSED [ 22%]
+kanban/tests/ai_config/test_service.py::test_crud_and_lifecycle_operations PASSED [ 25%]
+kanban/tests/ai_config/test_service.py::test_unwrap_edge_cases PASSED    [ 29%]
+kanban/tests/ai_config/test_service.py::test_private_lan_and_ssrf_base_urls PASSED [ 33%]
+kanban/tests/ai_config/test_service.py::test_air_gap_with_local_openai PASSED [ 37%]
+kanban/tests/ai_config/test_service.py::test_probe_provider_ollama PASSED [ 40%]
+kanban/tests/ai_config/test_service.py::test_probe_provider_gemini_and_headers PASSED [ 44%]
+kanban/tests/ai_config/test_service.py::test_probe_provider_openai_and_network_errors PASSED [ 48%]
+kanban/tests/ai_config/test_service.py::test_budget_additional_branches PASSED [ 51%]
+kanban/tests/ai_config/test_service.py::test_probe_provider_zero_rebinding_and_ssrf_rejection PASSED [ 55%]
+kanban/tests/ai_config/test_service.py::test_probe_provider_gemini_aq_key_fallback PASSED [ 59%]
+kanban/tests/ai_config/test_service.py::test_probe_provider_exception_scrubs_secrets PASSED [ 62%]
+kanban/tests/ai_config/test_service.py::test_service_coverage_branches PASSED [ 66%]
+kanban/tests/ai_config/test_service.py::test_probe_provider_strict_timeout_cutoff PASSED [ 70%]
+kanban/tests/ai_config/test_service.py::test_probe_provider_openwebui_url_variants_html_fallback_and_excluded_models PASSED [ 74%]
+kanban/tests/ai_config/test_service.py::test_probe_provider_vllm_llamacpp_and_gemini_metadata PASSED [ 77%]
+kanban/tests/ai_config/test_service.py::test_model_capabilities_parsers_and_edge_cases PASSED [ 81%]
+kanban/tests/ai_config/test_service.py::test_probe_provider_ollama_show_capabilities_and_errors PASSED [ 85%]
+kanban/tests/ai_config/test_service.py::test_probe_provider_openwebui_show_capabilities_and_errors PASSED [ 88%]
+kanban/tests/ai_config/test_service.py::test_probe_provider_openai_error_paths_and_daily_budget PASSED [ 92%]
+kanban/tests/ai_config/test_service.py::test_unwrap_and_probe_via_isolated_agent_runtime_pool PASSED [ 96%]
+kanban/tests/ai_config/test_service.py::test_kan970_ollama_metadata_ssrf_and_net_guard_branches PASSED [100%]
+
+============================== 27 passed in 2.52s ==============================
+=== FULL PYTEST -v -W error: kanban/security/ssrf ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan970-b817f0d7/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan970-b817f0d7
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 57 items
+
+kanban/tests/security/test_shared_ssrf_transport.py::test_is_public_global_ip_accepts_valid_public_ips PASSED [  1%]
+kanban/tests/security/test_shared_ssrf_transport.py::test_is_public_global_ip_rejects_internal_and_dangerous_ranges PASSED [  3%]
+kanban/tests/security/test_shared_ssrf_transport.py::test_unwrap_ip_handles_mapped_and_nat64 PASSED [  5%]
+kanban/tests/security/test_shared_ssrf_transport.py::test_resolve_and_select_pinned_ip_success PASSED [  7%]
+kanban/tests/security/test_shared_ssrf_transport.py::test_resolve_and_select_pinned_ip_zero_records PASSED [  8%]
+kanban/tests/security/test_shared_ssrf_transport.py::test_resolve_and_select_pinned_ip_rejects_mixed_records PASSED [ 10%]
+kanban/tests/security/test_shared_ssrf_transport.py::test_resolve_and_select_pinned_ip_timeout PASSED [ 12%]
+kanban/tests/security/test_shared_ssrf_transport.py::test_default_async_host_resolver_success_and_error PASSED [ 14%]
+kanban/tests/security/test_shared_ssrf_transport.py::test_validate_not_redirect PASSED [ 15%]
+kanban/tests/security/test_shared_ssrf_transport.py::test_pinned_connection_transport_protocol PASSED [ 17%]
+kanban/tests/security/test_shared_ssrf_transport.py::test_resolve_and_select_pinned_ip_with_callable_and_invalid_resolver PASSED [ 19%]
+kanban/tests/security/test_shared_ssrf_transport.py::test_default_pinned_connection_transport_open_connection PASSED [ 21%]
+kanban/tests/media_proxy/test_ssrf_and_rebinding.py::test_case_3_ssrf_ip_matrix PASSED [ 22%]
+kanban/tests/media_proxy/test_ssrf_and_rebinding.py::test_case_4_dns_rebinding_toctou PASSED [ 24%]
+kanban/tests/media_proxy/test_ssrf_and_rebinding.py::test_dns_resolver_failures_and_timeouts PASSED [ 26%]
+kanban/tests/media_proxy/test_ssrf_and_rebinding.py::test_default_async_host_resolver PASSED [ 28%]
+kanban/tests/media_proxy/test_ssrf_and_rebinding.py::test_is_public_global_ip_coverage PASSED [ 29%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_shared_hard_denied_metadata_networks_constant PASSED [ 31%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[169.254.169.254] PASSED [ 33%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[169.254.170.2] PASSED [ 35%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[169.254.0.1] PASSED [ 36%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[100.100.100.200] PASSED [ 38%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[fd00:ec2::254] PASSED [ 40%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[64:ff9b:1::1] PASSED [ 42%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[64:ff9b:1::a9fe:a9fe] PASSED [ 43%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[168.63.129.16] PASSED [ 45%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[::ffff:169.254.169.254] PASSED [ 47%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[::ffff:169.254.170.2] PASSED [ 49%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[::ffff:100.100.100.200] PASSED [ 50%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[::ffff:168.63.129.16] PASSED [ 52%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[64:ff9b::a9fe:a9fe] PASSED [ 54%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[64:ff9b::a9fe:aa02] PASSED [ 56%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[64:ff9b::6464:64c8] PASSED [ 57%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[64:ff9b::a83f:8110] PASSED [ 59%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[2002:a9fe:a9fe::1] PASSED [ 61%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[2002:a83f:8110::1] PASSED [ 63%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[2001:0000:a9fe:a9fe:0000:0000:a2b3:c4d5] PASSED [ 64%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_metadata_ips_never_bypassed_even_when_allowlisted[2001:0000:4136:e378:8000:63bf:5601:5601] PASSED [ 66%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_split_horizon_still_allows_rfc1918_and_cgnat_non_metadata PASSED [ 68%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_strict_allowlist_hostname_validation PASSED [ 70%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_https_to_http_redirect_downgrade_blocked_even_allowlisted[301] PASSED [ 71%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_https_to_http_redirect_downgrade_blocked_even_allowlisted[302] PASSED [ 73%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_https_to_http_redirect_downgrade_blocked_even_allowlisted[303] PASSED [ 75%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_https_to_http_redirect_downgrade_blocked_even_allowlisted[307] PASSED [ 77%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_https_to_http_redirect_downgrade_blocked_even_allowlisted[308] PASSED [ 78%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_fetch_media_revalidates_initial_ip[public.example.com-10.0.0.5-allowed0] PASSED [ 80%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_fetch_media_revalidates_initial_ip[public.example.com-168.63.129.16-allowed1] PASSED [ 82%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_fetch_media_revalidates_initial_ip[public.example.com-169.254.169.254-allowed2] PASSED [ 84%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_fetch_media_revalidates_initial_ip[git.internal.local-169.254.169.254-allowed3] PASSED [ 85%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_fetch_media_revalidates_initial_ip[git.internal.local-100.100.100.200-allowed4] PASSED [ 87%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_fetch_media_revalidates_initial_ip[git.internal.local-fd00:ec2::254-allowed5] PASSED [ 89%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_fetch_media_revalidates_initial_ip[git.internal.local-64:ff9b:1::1-allowed6] PASSED [ 91%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_fetch_media_revalidates_initial_ip[git.internal.local-127.0.0.1-allowed7] PASSED [ 92%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_generic_client_safe_errors_and_sanitized_logs PASSED [ 94%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_tunnel_ip_blocks_and_415_content_type_not_reflected PASSED [ 96%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_client_bounded_read_header_and_redirect_errors PASSED [ 98%]
+kanban/tests/media_proxy/test_ssrf_split_horizon.py::test_client_chunked_body_error_responses PASSED [100%]
+
+============================== 57 passed in 3.78s ==============================
+=== FULL PYTEST -v -W error: Legacy Companion + validate_sparkle ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan970-b817f0d7/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan970-b817f0d7
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 56 items
+
+agent/tests/sparkle/test_router_endpoint.py::test_csrf_validation_missing_and_mismatch PASSED [  1%]
+agent/tests/sparkle/test_router_endpoint.py::test_body_size_cap_413 PASSED [  3%]
+agent/tests/sparkle/test_router_endpoint.py::test_streaming_sse_headers_and_contract PASSED [  5%]
+agent/tests/sparkle/test_router_endpoint.py::test_streaming_sse_secret_scrubbed_terminal_done PASSED [  7%]
+agent/tests/sparkle/test_router_endpoint.py::test_case_08b_empty_and_timeout_sse_events PASSED [  8%]
+agent/tests/sparkle/test_router_endpoint.py::test_unreadable_resource_returns_404 PASSED [ 10%]
+agent/tests/sparkle/test_router_endpoint.py::test_readable_and_editable_resources_and_object_id_discipline PASSED [ 12%]
+agent/tests/sparkle/test_router_endpoint.py::test_resolve_provider_router_fallback_and_session_factory_flavors PASSED [ 14%]
+agent/tests/sparkle/test_router_endpoint.py::test_complete_sparkle_disconnect_and_cancellation PASSED [ 16%]
+agent/tests/sparkle/test_router_endpoint.py::test_asgi_fallback_idx_none PASSED [ 17%]
+agent/tests/sparkle/test_router_endpoint.py::test_asgi_routing_parity PASSED [ 19%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_happy_path_settles_with_fresh_session PASSED [ 21%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_no_closed_session_leak_across_outcomes PASSED [ 23%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_cancelled_error_and_unexpected_exception_release_reservation PASSED [ 25%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_historical_exhausted_or_frozen_ledger_does_not_dos_today PASSED [ 26%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_shared_router_isolation_and_breaker_scoping PASSED [ 28%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_factory_flavors_and_duck_typed_router_parity PASSED [ 30%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_resolve_provider_by_kind_without_router_mutation PASSED [ 32%]
+agent/tests/test_sec_agent_002.py::test_sec_agent_002_concurrent_conservation_and_boundary_cap PASSED [ 33%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_happy_path_authorized_object_and_project PASSED [ 35%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_cross_project_object_and_project_bypass_blocked PASSED [ 37%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_scoped_credentials_ephemeral_and_obo_enforced PASSED [ 39%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_fail_closed_when_session_factory_none PASSED [ 41%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_legacy_kb_csrf_cookie_rejected PASSED [ 42%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_rls_context_and_mock_session_parity PASSED [ 44%]
+agent/tests/test_sec_agent_003.py::test_sec_agent_003_streaming_body_cap_and_exact_boundary PASSED [ 46%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_is_registered PASSED [ 48%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_fixture_pass_text_and_json PASSED [ 50%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_negative_cassettes_exit_2[cassette_body0-TOOL_NOT_CALLED] PASSED [ 51%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_negative_cassettes_exit_2[cassette_body1-WRONG_TOOL_CALLED] PASSED [ 53%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_negative_cassettes_exit_2[cassette_body2-MULTIPLE_TOOLS_CALLED] PASSED [ 55%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_negative_cassettes_exit_2[cassette_body3-NONCE_MISMATCH] PASSED [ 57%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_negative_cassettes_exit_2[cassette_body4-SCHEMA_INVALID] PASSED [ 58%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_router_and_air_gap PASSED [ 60%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_cli_pipe_and_scrubbing PASSED [ 62%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_openai_gemini_and_http_cassette PASSED [ 64%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_unsupported_provider_namespace PASSED [ 66%]
+agent/tests/cli/test_validate_tool_call.py::test_validate_tool_call_runtime_errors_exit_1 PASSED [ 67%]
+agent/tests/cli/test_validate_sparkle.py::test_case_1_positive_pkce_ldap PASSED [ 69%]
+agent/tests/cli/test_validate_sparkle.py::test_case_2_security_rls_isolation PASSED [ 71%]
+agent/tests/cli/test_validate_sparkle.py::test_case_3_security_bypass_role_refused PASSED [ 73%]
+agent/tests/cli/test_validate_sparkle.py::test_case_4_security_scrub_first PASSED [ 75%]
+agent/tests/cli/test_validate_sparkle.py::test_case_5_negative_markers_and_usage PASSED [ 76%]
+agent/tests/cli/test_validate_sparkle.py::test_case_6_fault_ttft_timeout_and_db_unreachable PASSED [ 78%]
+agent/tests/cli/test_validate_sparkle.py::test_case_7_fault_prompt_override PASSED [ 80%]
+agent/tests/cli/test_validate_sparkle.py::test_case_8_boundary_iterations_and_json_schema PASSED [ 82%]
+agent/tests/cli/test_validate_sparkle.py::test_unknown_principal_and_project PASSED [ 83%]
+agent/tests/cli/test_validate_sparkle.py::test_cli_embedder PASSED       [ 85%]
+agent/tests/cli/test_validate_sparkle.py::test_provider_resolution_variants PASSED [ 87%]
+agent/tests/cli/test_validate_sparkle.py::test_filter_action_secret_echo PASSED [ 89%]
+agent/tests/cli/test_validate_sparkle.py::test_latency_sla_breach PASSED [ 91%]
+agent/tests/cli/test_validate_sparkle.py::test_provider_unavailable_fault PASSED [ 92%]
+agent/tests/cli/test_validate_sparkle.py::test_html_stripped_filter_action PASSED [ 94%]
+agent/tests/cli/test_validate_sparkle.py::test_default_database_url_and_trace_error PASSED [ 96%]
+agent/tests/cli/test_validate_sparkle.py::test_pipeline_none_result PASSED [ 98%]
+agent/tests/cli/test_validate_sparkle.py::test_direct_select_fallbacks PASSED [100%]
+
+============================= 56 passed in 13.98s ==============================
