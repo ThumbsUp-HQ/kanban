@@ -5,7 +5,12 @@
 
 from __future__ import annotations
 
-from mcp.errors import McpErrorCode
+import json
+
+import httpx
+import pytest
+
+from mcp.errors import KbMcpError, McpErrorCode
 from mcp.internal_client import KanbanApiClient
 from mcp.surfaces.agent.complete_work import _format_complete_response
 from mcp.surfaces.agent.transition_ticket import _format_transition_response
@@ -25,6 +30,47 @@ class TestMcpReworkMappingAndFormatting:
             )
             == McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED
         )
+
+    @pytest.mark.asyncio
+    async def test_client_request_maps_http_409_rework_loop_limit(self) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                409,
+                headers={"content-type": "application/problem+json"},
+                content=json.dumps(
+                    {
+                        "type": "https://kanban.local/errors/rework-loop-limit-exceeded",
+                        "title": "Rework Loop Limit Exceeded",
+                        "status": 409,
+                        "code": "REWORK_LOOP_LIMIT_EXCEEDED",
+                        "detail": (
+                            "Agent-initiated transitions are blocked because the rework loop "
+                            "limit has been exceeded on this issue."
+                        ),
+                    }
+                ),
+            )
+
+        settings = type(
+            "_Settings",
+            (),
+            {
+                "mode": "cli_remote",
+                "kanban_api_base_url": "http://127.0.0.1:8000",
+                "internal_hmac_secret": None,
+            },
+        )()
+        client = KanbanApiClient(
+            settings=settings,
+            transport=httpx.MockTransport(handler),
+            api_token="mock-bearer-fixture",  # noqa: S106
+        )
+        try:
+            with pytest.raises(KbMcpError) as exc_info:
+                await client.request("POST", "/api/v1/issues/KAN-1/transitions")
+            assert exc_info.value.code == McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED
+        finally:
+            await client.aclose()
 
     def test_mcp_rejected_responses_include_rework_fields(self) -> None:
         warning = (
