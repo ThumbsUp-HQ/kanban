@@ -2,6 +2,15 @@
 
 Ticket: `KAN-959` - Fix Attestation Gate CI Short-Circuit, Unverified Rekor `integratedTime`, and Empty `oidc_rules` Fail-Open.
 
+## Primary Source Excerpts (Read First)
+
+- `docs/qa/KAN-959/primary-source-excerpts.md` (`L1-L271`) - Verbatim line-numbered excerpts from `kanban/workflows/attestation_gate.py`:
+  - `_evaluate_forgejo_response` (`kanban/workflows/attestation_gate.py:L578-L691`, excerpt `L5-L123`)
+  - `_parse_rekor_integrated_time` (`kanban/workflows/attestation_gate.py:L1219-L1236`, excerpt `L124-L146`)
+  - `_resolve_bundle_check_time` (`kanban/workflows/attestation_gate.py:L1239-L1251`, excerpt `L147-L164`)
+  - `_matches_oidc_identities` (`kanban/workflows/attestation_gate.py:L1254-L1272`, excerpt `L165-L188`)
+  - `_validate_in_toto_statement` (`kanban/workflows/attestation_gate.py:L1451-L1529`, excerpt `L189-L271`)
+
 ## Summary of Hardening Changes
 
 1. **All-Sibling CI Evaluation & Anchored URL Parsing (`kanban/workflows/attestation_gate.py`, `kanban/issues/proof.py`):**
@@ -43,8 +52,10 @@ Ticket: `KAN-959` - Fix Attestation Gate CI Short-Circuit, Unverified Rekor `int
 | `kanban/workflows/attestation_gate.py` | `L1265-L1325` | Rekor time + fail-closed `_matches_oidc_identities` |
 | `kanban/workflows/attestation_gate.py` | `L1425-L1475` | `_find_matching_subject` (allowlisted `sha256`/`sha512`, exact 128-hex check) |
 | `kanban/issues/proof.py` | `L101-L140` | `_validate_ci_url_chars`, `validate_ci_run_url` hardening |
-| `docs/qa/KAN-959/unit-test-results.txt` | `L1-L2, L73-L82` | Command header, 63 passed, branch coverage (`proof.py` 97%, `attestation_gate.py` 96%) |
-| `docs/qa/KAN-959/build-check.txt` | `L1-L28` | `ruff check`, `ruff format --check`, `mypy` (1928 files), `lint-imports`, `check_no_dashes` (`EXIT_CODE=0`) |
+| `docs/qa/KAN-959/primary-source-excerpts.md` | `L1-L271` | Verbatim line-numbered excerpts of the 5 core functions in `kanban/workflows/attestation_gate.py` |
+| `docs/qa/KAN-959/unit-test-results.txt` | full log | `-W error` pytest output (63 passed) and branch coverage (`proof.py` >=95%, `attestation_gate.py` >=95%) with literal `EXIT_CODE=0` |
+| `docs/qa/KAN-959/build-check.txt` | full log | `ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes` with literal `EXIT_CODE=0` per command |
+| `docs/qa/KAN-959/changed-files-manifest.txt` | full list | SHA-256 manifest covering source files, BOTH test files (`test_attestation_gate.py`, `test_proof.py`), and all QA artifacts |
 | `docs/qa/KAN-959/ui-specialist-review.md` | `L1-L1` | `N/A - Non-UI Ticket` |
 
 ## Additional Proof Artifacts
