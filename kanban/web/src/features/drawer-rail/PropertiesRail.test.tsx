@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PropertiesRail, runIfAllowed } from './PropertiesRail';
+import { StatePriorityRows } from './StatePriorityRows';
 import type { IssueDetail } from '../drawer/slots';
 import type { ProjectMetadata } from './railApi';
 import * as railApi from './railApi';
@@ -1485,6 +1486,75 @@ describe('PropertiesRail', () => {
       const trippedPill = await screen.findByTestId('drawer-gate-tripped');
       expect(trippedPill.closest('[data-status="tripped"]')).not.toBeNull();
       expect(screen.queryByTestId('drawer-gate-vetoed')).toBeNull();
+    });
+
+    it('renders StatePriorityRows tripped pill instead of pending/rejected/approved when rework_tripped_at is set', () => {
+      const onStateChange = vi.fn().mockResolvedValue(undefined);
+      const onPriorityChange = vi.fn().mockResolvedValue(undefined);
+      const base = {
+        ...mockIssue,
+        key: 'KAN-984',
+      };
+
+      const { rerender } = render(
+        <StatePriorityRows
+          issue={{
+            ...base,
+            rework_tripped_at: '2026-12-31T12:00:00Z',
+            pending_gate: { execution_id: 'e1', hook_name: 'gate', agent_slug: 'reality-checker', harness_label: 'cli', started_at: '2026-12-31T11:00:00Z' },
+          }}
+          canEdit={true}
+          canTransition={true}
+          onStateChange={onStateChange}
+          onPriorityChange={onPriorityChange}
+        />,
+      );
+      expect(screen.getByTestId('drawer-gate-tripped').closest('[data-status="tripped"]')).not.toBeNull();
+      expect(screen.queryByTestId('drawer-gate-pending')).toBeNull();
+
+      rerender(
+        <StatePriorityRows
+          issue={{ ...base, gate_status: 'pending' }}
+          canEdit={true}
+          canTransition={true}
+          onStateChange={onStateChange}
+          onPriorityChange={onPriorityChange}
+        />,
+      );
+      expect(screen.getByTestId('drawer-gate-pending')).toBeDefined();
+
+      rerender(
+        <StatePriorityRows
+          issue={{ ...base, latest_gate_verdict: { decision: 'reject', hook_name: 'gate' } }}
+          canEdit={true}
+          canTransition={true}
+          onStateChange={onStateChange}
+          onPriorityChange={onPriorityChange}
+        />,
+      );
+      expect(screen.getByTestId('drawer-gate-vetoed').closest('[data-status="rejected"]')).not.toBeNull();
+
+      rerender(
+        <StatePriorityRows
+          issue={{
+            ...base,
+            state: undefined,
+            priority: undefined,
+            latest_gate_verdict: { decision: 'approve', hook_name: 'gate' },
+          }}
+          projectStates={[{ id: 's-1', name: 'Todo', group: 'unstarted' }]}
+          projectPriorities={[{ slug: 'custom' }]}
+          canEdit={true}
+          canTransition={true}
+          onStateChange={onStateChange}
+          onPriorityChange={onPriorityChange}
+        />,
+      );
+      expect(screen.getByTestId('drawer-gate-approved')).toBeDefined();
+      fireEvent.change(screen.getByLabelText('State'), { target: { value: 's-1' } });
+      expect(onStateChange).toHaveBeenCalledWith('s-1');
+      fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'custom' } });
+      expect(onPriorityChange).toHaveBeenCalledWith('custom');
     });
   });
 });

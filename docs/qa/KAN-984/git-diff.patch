@@ -1,639 +1,192 @@
 diff --git a/kanban/web/e2e/kan984-veto-breaker.spec.ts b/kanban/web/e2e/kan984-veto-breaker.spec.ts
-new file mode 100644
-index 000000000..6cbf98df1
---- /dev/null
+index 6cbf98df1..3daa5277e 100644
+--- a/kanban/web/e2e/kan984-veto-breaker.spec.ts
 +++ b/kanban/web/e2e/kan984-veto-breaker.spec.ts
-@@ -0,0 +1,331 @@
-+/**
-+ * Playwright E2E Verification & Visual Proofs for KAN-984 Veto Breaker UI.
-+ */
-+import fs from 'node:fs';
-+import path from 'node:path';
-+import type { Page } from '@playwright/test';
-+import { test, expect } from './support/test';
-+import { loadFixture, mockApi } from './support/mockApi';
-+
-+const SCREENSHOT_DIR = path.resolve(
-+  import.meta.dirname,
-+  '../../../docs/qa/KAN-984/screenshots',
-+);
-+
-+interface MockIssue {
-+  id: string;
-+  key: string;
-+  summary: string;
-+  state_id: string;
-+  board_rank: string;
-+  capabilities?: string[];
-+  rework_tripped_at?: string | null;
-+  rework_rejection_streak?: number | null;
-+  rework_max_attempts?: number | null;
-+  rework_remaining_attempts?: number | null;
-+  latest_gate_verdict?: Record<string, unknown> | null;
-+  gate_status?: string;
-+}
-+
-+async function setupKan984Mocks(page: Page, opts: { isAgent?: boolean } = {}) {
-+  const projectData = loadFixture<Record<string, unknown>>('project-kan');
-+  const meBase = loadFixture<Record<string, unknown>>('me-adam');
-+  const me = opts.isAgent
-+    ? { ...meBase, id: 'agent-984', handle: 'reality-checker', principal_type: 'AGENT', type: 'AGENT', is_agent: true }
-+    : { ...meBase, principal_type: 'USER', type: 'USER', is_agent: false };
-+  const systemStatus = loadFixture<Record<string, unknown>>('system-status-prod');
-+  const accessProject = loadFixture<Record<string, unknown>>('access-project-kan');
-+  const accessKan142 = loadFixture<Record<string, unknown>>('access-kan-142');
-+  const activityKan142 = loadFixture<Record<string, unknown>>('activity-kan-142');
-+  const commentsKan142 = loadFixture<Record<string, unknown>>('comments-kan-142');
-+  const states = (projectData as { states?: { id: string; name: string; group: string }[] }).states ?? [];
-+  const startedStateId = states.find((s) => s.group === 'started')?.id ?? states[0]?.id ?? 'state-in-progress';
-+  const todoStateId = states.find((s) => s.group === 'unstarted')?.id ?? states[0]?.id ?? 'state-todo';
-+
-+  const issues: MockIssue[] = [
-+    {
-+      id: 'iss-984',
-+      key: 'KAN-984',
-+      summary: 'Tripped veto lock breaker ticket',
-+      state_id: startedStateId,
-+      board_rank: '0000000000000001',
-+      capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'COMMENT'],
-+      rework_tripped_at: '2026-12-31T12:00:00Z',
-+      rework_rejection_streak: 3,
-+      rework_max_attempts: 3,
-+      rework_remaining_attempts: 0,
-+      gate_status: 'rejected',
-+      latest_gate_verdict: {
-+        decision: 'reject',
-+        hook_name: 'agency-reality-checker-done-gate',
-+        agent_slug: 'reality-checker',
-+        reason_preview: 'Missing primary source proof for edge case.',
-+        completed_at: '2026-12-31T12:00:00Z',
-+      },
-+    },
-+    {
-+      id: 'iss-985',
-+      key: 'KAN-985',
-+      summary: 'Warning countdown approaching lock',
-+      state_id: todoStateId,
-+      board_rank: '0000000000000002',
-+      capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'COMMENT'],
-+      rework_tripped_at: null,
-+      rework_rejection_streak: 2,
-+      rework_max_attempts: 3,
-+      rework_remaining_attempts: 1,
-+      gate_status: 'rejected',
-+      latest_gate_verdict: {
-+        decision: 'reject',
-+        hook_name: 'agency-reality-checker-done-gate',
-+        agent_slug: 'reality-checker',
-+        reason_preview: 'Needs one more verification artifact.',
-+        completed_at: '2026-12-31T11:30:00Z',
-+      },
-+    },
-+  ];
-+
-+  await page.addInitScript(() => {
-+    document.cookie = '__Host-kb_csrf=csrf-test-token-123; path=/; SameSite=Lax';
-+    // Stub WebSocket to OPEN so no offline/reconnecting banners appear
-+    class OpenMockWS {
-+      static readonly CONNECTING = 0;
-+      static readonly OPEN = 1;
-+      static readonly CLOSING = 2;
-+      static readonly CLOSED = 3;
-+      readyState = 1;
-+      onopen: ((ev: Event) => void) | null = null;
-+      onmessage: ((ev: MessageEvent) => void) | null = null;
-+      onclose: ((ev: CloseEvent) => void) | null = null;
-+      onerror: ((ev: Event) => void) | null = null;
-+      constructor() {
-+        setTimeout(() => {
-+          this.onopen?.(new Event('open'));
-+        }, 0);
-+      }
-+      send() { /* noop */ }
-+      close() { this.readyState = 3; }
-+      addEventListener(type: string, cb: EventListener) {
-+        if (type === 'open') setTimeout(() => cb(new Event('open')), 0);
-+      }
-+      removeEventListener() { /* noop */ }
-+    }
-+    (window as unknown as { WebSocket: typeof OpenMockWS }).WebSocket = OpenMockWS;
-+  });
-+
-+  await page.unroute('**/api/v1/**');
-+  await mockApi(page, {
-+    'GET /api/v1/me': { json: me },
-+    'GET /api/v1/auth/me': { json: me },
-+    'GET /api/v1/users/me': { json: me },
-+    'GET /api/v1/auth/session': {
-+      json: { authenticated: true, aal_level: 2, csrf_token: 'csrf-test-token-123', user: me },
-+    },
-+    'GET /api/v1/system/status': { json: systemStatus },
-+    'GET /api/v1/setup/status': { json: { initialized: true, is_initialized: true, requires_setup: false } },
-+    'GET /api/v1/session/csrf': { json: { csrf_token: 'csrf-test-token-123' } },
-+    'GET /api/v1/workspaces': {
-+      json: {
-+        items: [{ id: 'ws-default', slug: 'kanban', name: '👍kanban Workspace' }],
-+        active_workspace_id: 'ws-default',
-+      },
-+    },
-+    'GET /api/v1/workspaces/:wsId': {
-+      json: { id: 'ws-default', slug: 'kanban', name: '👍kanban Workspace', is_current: true },
-+    },
-+    'GET /api/v1/notifications': { json: { items: [], unread_count: 0 } },
-+    'GET /api/v1/projects': { json: { items: [projectData] } },
-+    'GET /api/v1/projects/KAN': {
-+      json: {
-+        ...projectData,
-+        default_max_rework_attempts: 3,
-+        is_project_admin: !opts.isAgent,
-+        capabilities: opts.isAgent
-+          ? ['VIEW', 'EDIT', 'TRANSITION']
-+          : ['PROJECT_ADMIN', 'ISSUE_MOVE', 'EDIT', 'TRANSITION', 'ADMIN'],
-+      },
-+    },
-+    'GET /api/v1/projects/KAN/states': { json: { items: states } },
-+    'GET /api/v1/projects/KAN/priorities': { json: { items: (projectData as { priorities?: unknown[] }).priorities ?? [] } },
-+    'GET /api/v1/projects/KAN/labels': { json: { items: (projectData as { labels?: unknown[] }).labels ?? [] } },
-+    'GET /api/v1/projects/KAN/cycles': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/modules': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/saved-views': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/views': { json: [] },
-+    'GET /api/v1/projects/KAN/custom-fields': { json: [] },
-+    'GET /api/v1/projects/KAN/docs/tree': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/issues': { json: { items: issues, next_cursor: null } },
-+    'GET /api/v1/issues/:key': (req) => {
-+      const found = issues.find((i) => i.key === req.params.key) ?? issues[0];
-+      const st = states.find((s) => s.id === found?.state_id) ?? { id: startedStateId, name: 'In Progress', group: 'started' };
-+      return {
-+        status: 200,
-+        json: {
-+          ...found,
-+          project_key: 'KAN',
-+          description_markdown: 'Verification ticket body for KAN-984.',
-+          state: st,
-+          assignees: [],
-+          labels: [],
-+          links: [],
-+          attachments: [],
-+          comments: [],
-+          activity: [],
-+        },
-+      };
-+    },
-+    'GET /api/v1/issues/:key/comments': { json: commentsKan142 },
-+    'GET /api/v1/issues/:key/activity': { json: activityKan142 },
-+    'GET /api/v1/issues/:key/links': { json: { outbound: [], inbound: [] } },
-+    'GET /api/v1/issues/:key/subscription': { json: { subscribed: false } },
-+    'GET /api/v1/issues/:key/state': { json: { id: startedStateId, name: 'In Progress', group: 'started' } },
-+    'GET /api/v1/issues/:key/delete-preview': { json: { can_delete: true, cascade_counts: {} } },
-+    'GET /api/v1/issues/:key/custom-fields': { json: [] },
-+    'GET /api/v1/issues/:key/access': { json: accessKan142 },
-+    'POST /api/v1/issues/:key/reset-rework-breaker': { json: { status: 'reset' } },
-+    'GET /api/v1/projects/KAN/access': { json: accessProject },
-+    'GET /api/v1/projects/KAN/assignee-suggestions': { json: { items: [] } },
-+    'GET /api/v1/objects/:id/canonical-url': (req) => ({
-+      status: 200,
-+      json: { url: `/projects/KAN/issues/${req.params.id ?? 'KAN-984'}` },
-+    }),
-+    'GET /api/v1/objects/:id/access': (req) => ({
-+      status: 200,
-+      json: req.params.id === 'KAN' ? accessProject : accessKan142,
-+    }),
-+    'GET /api/v1/projects/KAN/workflow-hooks': { json: { items: [], hooks: [] } },
-+    'GET /api/v1/projects/KAN/workflow-transitions': { json: { items: [] } },
-+    'GET /api/v1/agent-definitions': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/agents': { json: { items: [] } },
-+    'GET /api/v1/me/preferences': { json: {} },
-+    'GET /api/v1/issues/:key/read-state': { json: { read: true } },
-+    'POST /api/v1/issues/:key/read-state': { json: { status: 'ok' } },
-+    'GET /api/v1/projects/KAN/stickies': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/attachments': { json: { items: [] } },
-+    'GET /api/v1/issues/:key/attachments': { json: { items: [] } },
-+    'GET /api/v1/issues/:key/worklog': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/public-shares': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/members': { json: { items: [] } },
-+    'GET /api/v1/admin/principals': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/trash-items': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/trash': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/repo-bindings': { json: { items: [] } },
-+    'GET /api/v1/workspaces/current/agent-definitions': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/approved-wasm-modules': { json: { items: [] } },
-+    'GET /api/v1/projects/KAN/default-workflow-hooks': { json: { items: [] } },
-+  });
-+}
-+
-+async function setTheme(page: Page, theme: 'light' | 'dark') {
-+  await page.evaluate((t) => {
-+    document.documentElement.setAttribute('data-theme', t);
-+    try {
-+      localStorage.setItem('kb-theme', t);
-+    } catch { /* ignore */ }
-+  }, theme);
-+  await page.waitForTimeout(150);
-+}
-+
-+test.describe('KAN-984 Veto Breaker UI & Visual Proofs', () => {
-+  test('desktop + mobile light/dark proofs, pill isolation, touch targets, and human-only guard', async ({ page }) => {
-+    fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
-+    const consoleErrors: string[] = [];
-+    const pageErrors: string[] = [];
-+
-+    page.on('console', (msg) => {
-+      if (msg.type() === 'error') {
-+        const txt = msg.text();
-+        consoleErrors.push(txt);
-+        console.log('CONSOLE_ERROR:', txt);
-+      }
-+    });
-+    page.on('pageerror', (err) => pageErrors.push(err.message));
-+    page.on('response', (res) => {
-+      if (res.status() === 599) {
-+        console.log('UNMOCKED_599:', res.request().method(), res.url());
-+      }
-+    });
-+
-+    await page.setViewportSize({ width: 1440, height: 900 });
-+    await setupKan984Mocks(page, { isAgent: false });
-+
-+    // 1. Board view with tripped pill & open popover (Desktop Light)
-+    await page.goto('/projects/KAN/issues?layout=board', { waitUntil: 'networkidle' });
-+    await setTheme(page, 'light');
-+    const trippedPill = page.getByTestId('gate-tripped-KAN-984');
-+    await expect(trippedPill).toBeVisible();
-+    await expect(page.locator('[data-status="tripped"]')).toBeVisible();
-+    await expect(page.locator('[data-status="rejected"]')).toBeVisible();
-+
-+    // Pill isolation: clicking tripped pill must NOT open peek drawer
-+    await trippedPill.click();
-+    await expect(page.getByTestId('gate-tripped-popover')).toBeVisible();
-+    expect(page.url()).not.toContain('peek=KAN-984');
-+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '01-board-tripped-pill-desktop-light.png'), fullPage: false });
-+
-+    // 2. Open ClearVetoLockModal (Desktop Dark)
-+    await setTheme(page, 'dark');
-+    await page.getByTestId('clear-veto-lock-btn-KAN-984').click();
-+    await expect(page.getByTestId('clear-veto-lock-modal')).toBeVisible();
-+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-clear-veto-modal-desktop-dark.png'), fullPage: false });
-+
-+    // 3. Mobile (390x844) Light & touch target check (>= 44px)
-+    await page.setViewportSize({ width: 390, height: 844 });
-+    await setTheme(page, 'light');
-+    const confirmBox = await page.getByTestId('clear-veto-lock-confirm-btn').boundingBox();
-+    const cancelBox = await page.getByTestId('clear-veto-lock-cancel-btn').boundingBox();
-+    expect(confirmBox && confirmBox.height >= 44).toBe(true);
-+    expect(cancelBox && cancelBox.height >= 44).toBe(true);
-+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '05-clear-veto-modal-mobile-light.png'), fullPage: false });
-+
-+    // 4. Close modal and inspect IssueSurface tripped banner (unblurred) Desktop Light & Dark
-+    await page.setViewportSize({ width: 1440, height: 900 });
-+    await page.keyboard.press('Escape');
-+    await expect(page.getByTestId('clear-veto-lock-modal')).toBeHidden();
-+
-+    await page.goto('/projects/KAN/issues?layout=board&peek=KAN-984', { waitUntil: 'networkidle' });
-+    await setTheme(page, 'light');
-+    await expect(page.getByTestId('rework-tripped-banner')).toBeVisible();
-+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '03a-issue-surface-tripped-desktop-light.png'), fullPage: false });
-+
-+    await setTheme(page, 'dark');
-+    await expect(page.getByTestId('rework-tripped-banner')).toBeVisible();
-+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '03b-issue-surface-tripped-desktop-dark.png'), fullPage: false });
-+
-+    // 5. IssueSurface warning banner (Desktop Light)
-+    await page.goto('/projects/KAN/issues?layout=board&peek=KAN-985', { waitUntil: 'networkidle' });
-+    await setTheme(page, 'light');
-+    await expect(page.getByTestId('rework-warning-banner')).toBeVisible();
-+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '03-issue-surface-warning-desktop-light.png'), fullPage: false });
-+
-+    // 6. WorkflowStudioPage bounds control (Desktop Light)
-+    await page.goto('/projects/KAN/settings?tab=workflows', { waitUntil: 'networkidle' });
-+    const wfTab = page.getByTestId('tab-workflows');
-+    if (await wfTab.isVisible().catch(() => false)) {
-+      await wfTab.click();
-+    }
-+    await setTheme(page, 'light');
-+    const breakerPanel = page.getByTestId('project-rework-breaker-panel');
-+    await expect(breakerPanel).toBeVisible();
-+    await breakerPanel.scrollIntoViewIfNeeded();
-+    await page.evaluate(() => window.scrollBy(0, 120));
-+    await page.waitForTimeout(100);
-+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04-workflow-studio-bounds-desktop-light.png'), fullPage: false });
-+
-+    // Check no reconnecting banners
-+    const reconnectingCount = await page.getByText(/reconnecting/i).count();
-+    expect(reconnectingCount).toBe(0);
-+
-+    // 7. Human-only guard check as AGENT principal
-+    await setupKan984Mocks(page, { isAgent: true });
-+    await page.goto('/projects/KAN/issues?layout=board&peek=KAN-984', { waitUntil: 'networkidle' });
-+    await expect(page.getByTestId('rework-tripped-banner')).toBeVisible();
-+    await expect(page.getByTestId('rework-reset-btn')).toHaveCount(0);
-+
-+    // Log summary metrics for unit-test-results.txt
-+    console.log(
-+      `KAN984_PW_METRICS console_errors=${consoleErrors.length} page_errors=${pageErrors.length} reconnecting=${reconnectingCount} confirm_btn_h=${confirmBox?.height ?? 0} cancel_btn_h=${cancelBox?.height ?? 0}`,
+@@ -269,15 +269,26 @@ test.describe('KAN-984 Veto Breaker UI & Visual Proofs', () => {
+     await expect(page.getByTestId('clear-veto-lock-modal')).toBeVisible();
+     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-clear-veto-modal-desktop-dark.png'), fullPage: false });
+ 
+-    // 3. Mobile (390x844) Light & touch target check (>= 44px)
++    // 3. Mobile (390x844) Light & Dark + touch target check (>= 44px) + zero horizontal overflow
+     await page.setViewportSize({ width: 390, height: 844 });
+     await setTheme(page, 'light');
+     const confirmBox = await page.getByTestId('clear-veto-lock-confirm-btn').boundingBox();
+     const cancelBox = await page.getByTestId('clear-veto-lock-cancel-btn').boundingBox();
+     expect(confirmBox && confirmBox.height >= 44).toBe(true);
+     expect(cancelBox && cancelBox.height >= 44).toBe(true);
++    const mobileLightOverflow = await page.evaluate(
++      () => document.documentElement.scrollWidth <= window.innerWidth,
 +    );
-+    expect(pageErrors).toEqual([]);
-+  });
-+});
++    expect(mobileLightOverflow).toBe(true);
+     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '05-clear-veto-modal-mobile-light.png'), fullPage: false });
+ 
++    await setTheme(page, 'dark');
++    const mobileDarkOverflow = await page.evaluate(
++      () => document.documentElement.scrollWidth <= window.innerWidth,
++    );
++    expect(mobileDarkOverflow).toBe(true);
++    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '06-clear-veto-modal-mobile-dark.png'), fullPage: false });
++
+     // 4. Close modal and inspect IssueSurface tripped banner (unblurred) Desktop Light & Dark
+     await page.setViewportSize({ width: 1440, height: 900 });
+     await page.keyboard.press('Escape');
 diff --git a/kanban/web/src/features/board/BoardCard.test.tsx b/kanban/web/src/features/board/BoardCard.test.tsx
-index 6ba79be32..b1023b1ed 100644
+index b1023b1ed..4afd323a5 100644
 --- a/kanban/web/src/features/board/BoardCard.test.tsx
 +++ b/kanban/web/src/features/board/BoardCard.test.tsx
-@@ -1,5 +1,6 @@
--import { act, fireEvent, render, screen } from '@testing-library/react';
-+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
- import { describe, expect, it, vi } from 'vitest';
-+import { apiClient } from '../../api/client.ts';
- import {
-   draggable,
-   dropTargetForElements,
-@@ -1056,6 +1057,52 @@ describe('BoardCard Component', () => {
-       fireEvent.keyDown(screen.getByTestId('clear-veto-lock-modal'), { key: 'Escape' });
-       expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
-     });
-+
-+    it('submits POST reset-rework-breaker and clears lock when confirming Clear Veto Lock modal (KAN-984)', async () => {
-+      const onVetoLockCleared = vi.fn();
-+      const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({ status: 'reset' });
-+      const trippedIssue: BoardIssue = {
-+        ...baseIssue,
-+        key: 'KAN-984',
-+        rework_tripped_at: '2026-12-31T00:00:00Z',
-+        rework_rejection_streak: 3,
-+        rework_max_attempts: 3,
-+        rework_remaining_attempts: 0,
-+        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
-+      };
-+
-+      render(
-+        <BoardCard
-+          issue={trippedIssue}
-+          stateGroup="started"
-+          isHumanUser={true}
-+          onVetoLockCleared={onVetoLockCleared}
-+        />,
-+      );
-+
-+      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
-+      fireEvent.click(screen.getByTestId('clear-veto-lock-btn-KAN-984'));
-+      expect(screen.getByTestId('clear-veto-lock-modal')).toBeDefined();
-+
-+      fireEvent.change(screen.getByTestId('clear-veto-lock-note-input'), {
-+        target: { value: 'Root cause resolved' },
-+      });
-+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
-+
-+      await waitFor(() => {
-+        expect(postSpy).toHaveBeenCalledWith(
-+          '/api/v1/issues/{issue_key}/reset-rework-breaker',
-+          expect.objectContaining({
-+            params: { issue_key: 'KAN-984' },
-+            body: { note: 'Root cause resolved' },
-+          }),
-+        );
-+        expect(onVetoLockCleared).toHaveBeenCalledWith('KAN-984');
-+        expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
-+      });
-+
-+      postSpy.mockRestore();
-+    });
-   });
+@@ -1021,6 +1021,8 @@ describe('BoardCard Component', () => {
  
-   describe('KAN-985 text drag and synthetic post-drag click guard', () => {
+       const pill = screen.getByTestId('gate-tripped-KAN-984');
+       fireEvent.click(pill);
++      fireEvent.pointerDown(pill);
++      fireEvent.keyDown(pill, { key: 'a' });
+       expect(onOpenPeek).not.toHaveBeenCalled();
+ 
+       // Agent user must NOT see Clear Veto Lock button
 diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
-index f352c760a..1aea56db5 100644
+index e35291c4d..f82b9954a 100644
 --- a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
 +++ b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
-@@ -1373,4 +1373,27 @@ describe('PropertiesRail', () => {
-       expect(screen.getByTestId('advanced-active-badge').textContent).toBe('2 custom settings active');
+@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
+ import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+ import { PropertiesRail, runIfAllowed } from './PropertiesRail';
++import { StatePriorityRows } from './StatePriorityRows';
+ import type { IssueDetail } from '../drawer/slots';
+ import type { ProjectMetadata } from './railApi';
+ import * as railApi from './railApi';
+@@ -1486,5 +1487,74 @@ describe('PropertiesRail', () => {
+       expect(trippedPill.closest('[data-status="tripped"]')).not.toBeNull();
+       expect(screen.queryByTestId('drawer-gate-vetoed')).toBeNull();
      });
-   });
 +
-+  describe('PropertiesRail tripped veto pill consistency (KAN-984)', () => {
-+    it('renders tripped pill with data-status="tripped" instead of rejected when rework_tripped_at is set', async () => {
-+      const trippedIssue = {
++    it('renders StatePriorityRows tripped pill instead of pending/rejected/approved when rework_tripped_at is set', () => {
++      const onStateChange = vi.fn().mockResolvedValue(undefined);
++      const onPriorityChange = vi.fn().mockResolvedValue(undefined);
++      const base = {
 +        ...mockIssue,
 +        key: 'KAN-984',
-+        rework_tripped_at: '2026-12-31T12:00:00Z',
-+        rework_rejection_streak: 3,
-+        rework_max_attempts: 3,
-+        latest_gate_verdict: {
-+          decision: 'reject',
-+          hook_name: 'agency-reality-checker-done-gate',
-+          agent_slug: 'reality-checker',
-+        },
-+      } as unknown as IssueDetail;
++      };
 +
-+      render(<PropertiesRail issue={trippedIssue} projectMetadata={mockMetadata} />);
++      const { rerender } = render(
++        <StatePriorityRows
++          issue={{
++            ...base,
++            rework_tripped_at: '2026-12-31T12:00:00Z',
++            pending_gate: { execution_id: 'e1', hook_name: 'gate', agent_slug: 'reality-checker', harness_label: 'cli', started_at: '2026-12-31T11:00:00Z' },
++          }}
++          canEdit={true}
++          canTransition={true}
++          onStateChange={onStateChange}
++          onPriorityChange={onPriorityChange}
++        />,
++      );
++      expect(screen.getByTestId('drawer-gate-tripped').closest('[data-status="tripped"]')).not.toBeNull();
++      expect(screen.queryByTestId('drawer-gate-pending')).toBeNull();
 +
-+      const trippedPill = await screen.findByTestId('drawer-gate-tripped');
-+      expect(trippedPill.closest('[data-status="tripped"]')).not.toBeNull();
-+      expect(screen.queryByTestId('drawer-gate-vetoed')).toBeNull();
++      rerender(
++        <StatePriorityRows
++          issue={{ ...base, gate_status: 'pending' }}
++          canEdit={true}
++          canTransition={true}
++          onStateChange={onStateChange}
++          onPriorityChange={onPriorityChange}
++        />,
++      );
++      expect(screen.getByTestId('drawer-gate-pending')).toBeDefined();
++
++      rerender(
++        <StatePriorityRows
++          issue={{ ...base, latest_gate_verdict: { decision: 'reject', hook_name: 'gate' } }}
++          canEdit={true}
++          canTransition={true}
++          onStateChange={onStateChange}
++          onPriorityChange={onPriorityChange}
++        />,
++      );
++      expect(screen.getByTestId('drawer-gate-vetoed').closest('[data-status="rejected"]')).not.toBeNull();
++
++      rerender(
++        <StatePriorityRows
++          issue={{
++            ...base,
++            state: undefined,
++            priority: undefined,
++            latest_gate_verdict: { decision: 'approve', hook_name: 'gate' },
++          }}
++          projectStates={[{ id: 's-1', name: 'Todo', group: 'unstarted' }]}
++          projectPriorities={[{ slug: 'custom' }]}
++          canEdit={true}
++          canTransition={true}
++          onStateChange={onStateChange}
++          onPriorityChange={onPriorityChange}
++        />,
++      );
++      expect(screen.getByTestId('drawer-gate-approved')).toBeDefined();
++      fireEvent.change(screen.getByLabelText('State'), { target: { value: 's-1' } });
++      expect(onStateChange).toHaveBeenCalledWith('s-1');
++      fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'custom' } });
++      expect(onPriorityChange).toHaveBeenCalledWith('custom');
 +    });
-+  });
+   });
  });
-diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.tsx b/kanban/web/src/features/drawer-rail/PropertiesRail.tsx
-index 454dd5448..3645ce22f 100644
---- a/kanban/web/src/features/drawer-rail/PropertiesRail.tsx
-+++ b/kanban/web/src/features/drawer-rail/PropertiesRail.tsx
-@@ -284,13 +284,17 @@ export function PropertiesRail({
-   );
-   const activePriorityEmojiKind = PRIORITY_EMOJI_KIND[currentPrioritySlug.toLowerCase()];
-   const gateStatusField = (currentIssue as { gate_status?: string | null }).gate_status;
--  const showPendingGate = Boolean(currentIssue.pending_gate) || gateStatusField === 'pending';
-+  const isReworkTripped = Boolean(currentIssue.rework_tripped_at);
-+  const showPendingGate =
-+    !isReworkTripped && (Boolean(currentIssue.pending_gate) || gateStatusField === 'pending');
-   const showRejectedGate =
-+    !isReworkTripped &&
-     !showPendingGate &&
-     (currentIssue.latest_gate_verdict?.decision === 'reject' ||
-       gateStatusField === 'rejected' ||
-       gateStatusField === 'vetoed');
-   const showApprovedGate =
-+    !isReworkTripped &&
-     !showPendingGate &&
-     (currentIssue.latest_gate_verdict?.decision === 'approve' ||
-       gateStatusField === 'approved');
-@@ -490,6 +494,15 @@ export function PropertiesRail({
-               </span>
-             )}
-             <div className="prop-row__value">
-+              {isReworkTripped && (
-+                <GateStatusPill
-+                  status="tripped"
-+                  issueKey={currentIssue.key}
-+                  reworkRejectionStreak={currentIssue.rework_rejection_streak}
-+                  reworkMaxAttempts={currentIssue.rework_max_attempts}
-+                  testId="drawer-gate-tripped"
-+                />
-+              )}
-               {showPendingGate && (
-                 <GateStatusPill
-                   status="pending"
-diff --git a/kanban/web/src/features/drawer-rail/StatePriorityRows.tsx b/kanban/web/src/features/drawer-rail/StatePriorityRows.tsx
-index e3e42e832..1c945c9b3 100644
---- a/kanban/web/src/features/drawer-rail/StatePriorityRows.tsx
-+++ b/kanban/web/src/features/drawer-rail/StatePriorityRows.tsx
-@@ -80,16 +80,27 @@ export function StatePriorityRows({
-           State
-         </label>
-         <div className="prop-row__value">
--          {(Boolean(issue.pending_gate) || (issue as { gate_status?: string | null }).gate_status === 'pending') && (
-+          {Boolean(issue.rework_tripped_at) && (
-             <GateStatusPill
--              status="pending"
--              pendingGate={issue.pending_gate}
-+              status="tripped"
-               issueKey={issue.key}
--              canCancel={canTransition}
--              testId="drawer-gate-pending"
-+              reworkRejectionStreak={issue.rework_rejection_streak}
-+              reworkMaxAttempts={issue.rework_max_attempts}
-+              testId="drawer-gate-tripped"
-             />
-           )}
--          {!issue.pending_gate &&
-+          {!issue.rework_tripped_at &&
-+            (Boolean(issue.pending_gate) || (issue as { gate_status?: string | null }).gate_status === 'pending') && (
-+              <GateStatusPill
-+                status="pending"
-+                pendingGate={issue.pending_gate}
-+                issueKey={issue.key}
-+                canCancel={canTransition}
-+                testId="drawer-gate-pending"
-+              />
-+            )}
-+          {!issue.rework_tripped_at &&
-+            !issue.pending_gate &&
-             (issue as { gate_status?: string | null }).gate_status !== 'pending' &&
-             (issue.latest_gate_verdict?.decision === 'reject' ||
-               (issue as { gate_status?: string | null }).gate_status === 'rejected' ||
-@@ -101,7 +112,8 @@ export function StatePriorityRows({
-                 testId="drawer-gate-vetoed"
-               />
-             )}
--          {!issue.pending_gate &&
-+          {!issue.rework_tripped_at &&
-+            !issue.pending_gate &&
-             (issue as { gate_status?: string | null }).gate_status !== 'pending' &&
-             (issue.latest_gate_verdict?.decision === 'approve' ||
-               (issue as { gate_status?: string | null }).gate_status === 'approved') && (
-diff --git a/kanban/web/src/features/drawer/IssueHeader.tsx b/kanban/web/src/features/drawer/IssueHeader.tsx
-index 17cbbe225..a6570bd7d 100644
---- a/kanban/web/src/features/drawer/IssueHeader.tsx
-+++ b/kanban/web/src/features/drawer/IssueHeader.tsx
-@@ -20,6 +20,8 @@ export interface IssueHeaderProps {
-   projectStates?: StateSummary[] | undefined;
-   onStateChange?: ((stateId: string) => Promise<void>) | undefined;
-   currentUserCapabilities?: string[] | undefined;
-+  canClearVetoLock?: boolean | undefined;
-+  onClearVetoLock?: (() => void) | undefined;
- }
- 
- function getPriorityEmojiKey(slug: string | undefined): EmojiKey | null {
-@@ -47,6 +49,8 @@ export function IssueHeader({
-   projectStates,
-   onStateChange,
-   currentUserCapabilities,
-+  canClearVetoLock = false,
-+  onClearVetoLock,
- }: IssueHeaderProps): JSX.Element {
-   const slots = useIssueSurfaceSlots();
-   const priorityKey = getPriorityEmojiKey(issue.priority?.slug);
-@@ -285,6 +289,8 @@ export function IssueHeader({
-           issueKey={issue.key}
-           reworkRejectionStreak={issue.rework_rejection_streak}
-           reworkMaxAttempts={issue.rework_max_attempts}
-+          canClearVetoLock={canClearVetoLock}
-+          onClearVetoLock={onClearVetoLock}
-           testId={`drawer-gate-tripped-${issue.key}`}
-         />
-       )}
 diff --git a/kanban/web/src/features/drawer/IssueSurface.test.tsx b/kanban/web/src/features/drawer/IssueSurface.test.tsx
-index ee09f36b6..36328efdb 100644
+index 36328efdb..26911a2d1 100644
 --- a/kanban/web/src/features/drawer/IssueSurface.test.tsx
 +++ b/kanban/web/src/features/drawer/IssueSurface.test.tsx
-@@ -2686,6 +2686,86 @@ describe('IssueSurface', () => {
-       drawerRender.unmount();
+@@ -2766,6 +2766,59 @@ describe('IssueSurface', () => {
+       getSpy.mockRestore();
      });
  
-+    it('clears veto lock via IssueHeader tripped pill click in drawer mode (KAN-984)', async () => {
-+      const issueWithBreaker = {
-+        id: '01932e6b-0000-7000-8000-000000000072',
-+        key: 'KAN-71H',
++    it('matches backend ADMIN | EDIT | TRANSITION capability gate for MEMBER without EDIT/ADMIN/TRANSITION vs TRANSITION-only (KAN-984)', async () => {
++      const baseBreaker = {
++        id: '01932e6b-0000-7000-8000-000000000075',
++        key: 'KAN-71M',
 +        project_key: 'KAN',
-+        summary: 'Header Pill Breaker Test',
-+        description_markdown: 'Header pill test description',
-+        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
++        summary: 'Capability Equivalence Test',
++        description_markdown: 'Matches require_capability(ADMIN | EDIT | TRANSITION)',
 +        rework_tripped_at: '2026-11-22T20:00:00Z',
 +        rework_rejection_streak: 3,
 +        rework_max_attempts: 3,
 +        rework_remaining_attempts: 0,
 +      };
-+      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue(issueWithBreaker);
-+      const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({ status: 'reset' });
-+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-+      queryClient.setQueryData(qk.me(), { id: 'human-1', principal_type: 'USER', is_agent: false });
-+
-+      render(
-+        <QueryClientProvider client={queryClient}>
-+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71H']}>
-+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71H" projectKey="KAN" />
-+          </MemoryRouter>
-+        </QueryClientProvider>,
-+      );
-+
-+      const headerPill = await screen.findByTestId('drawer-gate-tripped-KAN-71H');
-+      fireEvent.focus(headerPill);
-+      fireEvent.click(await screen.findByTestId('clear-veto-lock-btn-KAN-71H'));
-+      expect(await screen.findByTestId('clear-veto-lock-modal')).toBeDefined();
-+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
-+
-+      await waitFor(() => {
-+        expect(postSpy).toHaveBeenCalledWith(
-+          '/api/v1/issues/{issue_key}/reset-rework-breaker',
-+          expect.objectContaining({
-+            params: { issue_key: 'KAN-71H' },
-+            body: { note: null },
-+          }),
-+        );
++      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue({
++        ...baseBreaker,
++        capabilities: ['VIEW', 'COMMENT'],
 +      });
-+
-+      getSpy.mockRestore();
-+      postSpy.mockRestore();
-+    });
-+
-+    it('hides rework-reset-btn and header Clear Veto Lock button for AGENT principals (KAN-984)', async () => {
-+      const issueWithBreaker = {
-+        id: '01932e6b-0000-7000-8000-000000000074',
-+        key: 'KAN-71A',
-+        project_key: 'KAN',
-+        summary: 'Agent Guard Test',
-+        description_markdown: 'Agent cannot self-unlock',
-+        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
-+        rework_tripped_at: '2026-11-22T20:00:00Z',
-+        rework_rejection_streak: 3,
-+        rework_max_attempts: 3,
-+        rework_remaining_attempts: 0,
-+      };
-+      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue(issueWithBreaker);
 +      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-+      queryClient.setQueryData(qk.me(), { id: 'agent-1', principal_type: 'AGENT', is_agent: true });
++      queryClient.setQueryData(qk.me(), { id: 'member-1', principal_type: 'USER', is_agent: false });
 +
-+      render(
++      const { unmount } = render(
 +        <QueryClientProvider client={queryClient}>
-+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71A']}>
-+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71A" projectKey="KAN" />
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71M']}>
++            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71M" projectKey="KAN" />
 +          </MemoryRouter>
 +        </QueryClientProvider>,
 +      );
 +
 +      expect(await screen.findByTestId('rework-tripped-banner')).toBeDefined();
 +      expect(screen.queryByTestId('rework-reset-btn')).toBeNull();
-+      const headerPill = screen.getByTestId('drawer-gate-tripped-KAN-71A');
-+      fireEvent.focus(headerPill);
-+      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-71A')).toBeNull();
++      fireEvent.focus(screen.getByTestId('drawer-gate-tripped-KAN-71M'));
++      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-71M')).toBeNull();
++      unmount();
++
++      getSpy.mockResolvedValue({
++        ...baseBreaker,
++        key: 'KAN-71T',
++        capabilities: ['VIEW', 'TRANSITION'],
++      });
++      render(
++        <QueryClientProvider client={queryClient}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71T']}>
++            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71T" projectKey="KAN" />
++          </MemoryRouter>
++        </QueryClientProvider>,
++      );
++
++      expect(await screen.findByTestId('rework-reset-btn')).toBeDefined();
++      fireEvent.focus(screen.getByTestId('drawer-gate-tripped-KAN-71T'));
++      expect(await screen.findByTestId('clear-veto-lock-btn-KAN-71T')).toBeDefined();
 +
 +      getSpy.mockRestore();
 +    });
@@ -641,297 +194,78 @@ index ee09f36b6..36328efdb 100644
      it('renders amber rework warning banner when rework_remaining_attempts >= 1', async () => {
        const warningIssue = {
          id: '01932e6b-0000-7000-8000-000000000073',
-@@ -3371,6 +3451,8 @@ describe('IssueSurface', () => {
-       expect(screen.getByTestId('header-state-badge')).toBeDefined();
-       expect(screen.getByTestId('activity-readonly-banner')).toBeDefined();
-       expect(screen.queryByTestId('rework-reset-btn')).toBeNull();
-+      fireEvent.focus(screen.getByTestId('drawer-gate-tripped-KAN-924'));
-+      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-924')).toBeNull();
-       expect(screen.queryByTestId('comment-composer')).toBeNull();
-       expect(screen.queryByPlaceholderText(/add a comment/i)).toBeNull();
-       expect(screen.queryByTestId('header-state-select')).toBeNull();
-diff --git a/kanban/web/src/features/drawer/IssueSurface.tsx b/kanban/web/src/features/drawer/IssueSurface.tsx
-index 4dfe3edfd..d561d7656 100644
---- a/kanban/web/src/features/drawer/IssueSurface.tsx
-+++ b/kanban/web/src/features/drawer/IssueSurface.tsx
-@@ -367,7 +367,6 @@ function IssueSurfaceContent({
-   const [csvExportFormat, setCsvExportFormat] = useState<'csv' | 'zip_csv'>('csv');
-   const [isReportExportOpen, setIsReportExportOpen] = useState(false);
-   const [isClearVetoModalOpen, setIsClearVetoModalOpen] = useState(false);
--  const [reworkResetError, setReworkResetError] = useState<string | null>(null);
-   const shareMenuRef = useRef<HTMLDivElement | null>(null);
-   const shareButtonRef = useRef<HTMLButtonElement | null>(null);
- 
-@@ -1407,22 +1406,12 @@ function IssueSurfaceContent({
-             Rework loop limit exceeded. {gates.REWORK_LOCKED_MESSAGE}.
-           </span>
-         </div>
--        {reworkResetError && (
--          <div
--            className="rework-tripped-banner__error"
--            role="alert"
--            data-testid="rework-reset-error"
--          >
--            {reworkResetError}
--          </div>
--        )}
-         {isHumanUser && canTransition && (
-           <button
-             type="button"
-             className="rework-tripped-banner__reset-btn"
-             data-testid="rework-reset-btn"
-             onClick={() => {
--              setReworkResetError(null);
-               setIsClearVetoModalOpen(true);
-             }}
-           >
-@@ -2029,6 +2018,10 @@ function IssueSurfaceContent({
-             toggleFullScreen={handleToggleFullScreen}
-             projectStates={projectStates}
-             onStateChange={handleHeaderStateChange}
-+            canClearVetoLock={isHumanUser && canTransition}
-+            onClearVetoLock={() => {
-+              setIsClearVetoModalOpen(true);
-+            }}
-           />
-         )}
-         {mode === 'split' ? (
-@@ -2672,7 +2665,6 @@ function IssueSurfaceContent({
-           issueKey={currentIssue.key}
-           onClose={() => { setIsClearVetoModalOpen(false); }}
-           onCleared={() => {
--            setReworkResetError(null);
-             void refetch();
-             window.dispatchEvent(new CustomEvent('kb:issue-updated'));
-           }}
-diff --git a/kanban/web/src/features/gates/GateStatusPill.tsx b/kanban/web/src/features/gates/GateStatusPill.tsx
-index 1fa5c6b10..bd77a1317 100644
---- a/kanban/web/src/features/gates/GateStatusPill.tsx
-+++ b/kanban/web/src/features/gates/GateStatusPill.tsx
-@@ -177,6 +177,7 @@ export function GateStatusPill({
-     return (
-       <span
-         className="gate-tripped-pill-wrap"
-+        data-status="tripped"
-         onClick={stopBubble}
-         onPointerDown={stopBubble}
-         onKeyDown={stopBubble}
-@@ -310,13 +311,15 @@ export function GateStatusPill({
-     );
- 
-     return (
--      <EmojiHint
--        kind="gateVetoed"
--        variant="interactive"
--        label={`Gate Vetoed: ${hookName}`}
--        content={popoverContent}
--        testId={testId ?? (issueKey ? `gate-vetoed-${issueKey}` : 'gate-vetoed-pill')}
--      />
-+      <span className="gate-rejected-pill-wrap" data-status="rejected">
-+        <EmojiHint
-+          kind="gateVetoed"
-+          variant="interactive"
-+          label={`Gate Vetoed: ${hookName}`}
-+          content={popoverContent}
-+          testId={testId ?? (issueKey ? `gate-vetoed-${issueKey}` : 'gate-vetoed-pill')}
-+        />
-+      </span>
-     );
-   }
- 
 diff --git a/kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx b/kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx
-index 13b1ccd94..3dd9e3800 100644
+index 3dd9e3800..deaf2e026 100644
 --- a/kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx
 +++ b/kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx
-@@ -396,8 +396,10 @@ describe('GateStatusPill & useElapsedGateTimer (KB-P5-25)', () => {
-         />,
-       );
- 
-+      const trigger = screen.getByTestId('gate-vetoed-KAN-984');
-+      expect(trigger.closest('[data-status="rejected"]')).not.toBeNull();
-       act(() => {
--        screen.getByTestId('gate-vetoed-KAN-984').focus();
-+        trigger.focus();
-       });
- 
-       expect(screen.getByTestId('gate-rework-countdown-warning').textContent).toBe(
-@@ -419,8 +421,10 @@ describe('GateStatusPill & useElapsedGateTimer (KB-P5-25)', () => {
-         />,
-       );
- 
-+      const trigger = screen.getByTestId('gate-vetoed-KAN-984');
-+      expect(trigger.closest('[data-status="rejected"]')).not.toBeNull();
-       act(() => {
--        screen.getByTestId('gate-vetoed-KAN-984').focus();
-+        trigger.focus();
-       });
- 
-       expect(screen.getByTestId('gate-rework-countdown-warning').textContent).toBe(
-@@ -442,6 +446,7 @@ describe('GateStatusPill & useElapsedGateTimer (KB-P5-25)', () => {
-       );
- 
-       const trigger = screen.getByTestId('gate-tripped-KAN-984');
-+      expect(trigger.closest('[data-status="tripped"]')).not.toBeNull();
-       act(() => {
-         trigger.focus();
-       });
-diff --git a/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx b/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
-index dd4b2b999..3c2dfd90b 100644
---- a/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
-+++ b/kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx
-@@ -1241,4 +1241,55 @@ describe('useGateRealtimeSync & handleGateEvent (KB-P5-25)', () => {
-       expect(screen.getByLabelText('Done lane, 0 issues')).toBeDefined();
+@@ -476,5 +476,70 @@ describe('GateStatusPill & useElapsedGateTimer (KB-P5-25)', () => {
+       fireEvent.click(screen.getByTestId('clear-veto-lock-btn-KAN-984'));
+       expect(onClear).toHaveBeenCalledTimes(1);
      });
-   });
 +
-+  describe('KAN-984 rework breaker realtime sync', () => {
-+    it('syncs rework_* fields on workflow.gate.rejected to board list and issue detail caches', () => {
-+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-+      const initialIssue: BoardIssue = {
-+        id: 'issue-984',
-+        key: 'KAN-984',
-+        summary: 'Breaker sync test',
-+        state_id: 'state-in-review',
-+        board_rank: '0|hzzzzz:',
-+        gate_status: 'pending',
-+      };
-+      qc.setQueryData(qk.issues('KAN', {}), [initialIssue]);
-+      qc.setQueryData<IssueDetail>(qk.issue('KAN-984'), {
-+        key: 'KAN-984',
-+        project_key: 'KAN',
-+        summary: 'Breaker sync test',
-+        state: { id: 'state-in-review', name: 'In Review', group: 'started' },
++    it('invokes onOpenTranscript or dispatches kb:open-gate-transcript on rejected and approved pills', () => {
++      const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
++      const onOpenTranscript = vi.fn();
++
++      const { rerender } = render(
++        <GateStatusPill
++          status="rejected"
++          issueKey="KAN-984"
++          latestVerdict={{ decision: 'reject', hook_name: 'gate', execution_id: 'exec-r1' }}
++          onOpenTranscript={onOpenTranscript}
++        />,
++      );
++      act(() => {
++        screen.getByTestId('gate-vetoed-KAN-984').focus();
 +      });
++      fireEvent.click(screen.getByTestId('pill-view-transcript-link'));
++      expect(onOpenTranscript).toHaveBeenCalledWith('exec-r1');
 +
-+      const payload = {
-+        issue_key: 'KAN-984',
-+        execution_id: 'exec-984',
-+        hook_name: 'reality-checker',
-+        agent_slug: 'reality-checker',
-+        from_state: 'In Progress',
-+        from_state_id: 'state-in-progress',
-+        to_state: 'In Review',
-+        to_state_id: 'state-in-review',
-+        reason_preview: 'Third rejection trips breaker.',
-+        rework_rejection_streak: 3,
-+        rework_tripped_at: '2026-12-31T12:00:00Z',
-+        rework_max_attempts: 3,
-+        rework_remaining_attempts: 0,
-+      } as WorkflowGateEventPayload;
-+
-+      handleGateEvent('workflow.gate.rejected', payload, qc, { projectKey: 'KAN' });
-+
-+      const boardItems = qc.getQueryData<BoardIssue[]>(qk.issues('KAN', {}));
-+      expect(boardItems?.[0]?.rework_rejection_streak).toBe(3);
-+      expect(boardItems?.[0]?.rework_tripped_at).toBe('2026-12-31T12:00:00Z');
-+      expect(boardItems?.[0]?.rework_max_attempts).toBe(3);
-+      expect(boardItems?.[0]?.rework_remaining_attempts).toBe(0);
-+
-+      const detail = qc.getQueryData<IssueDetail>(qk.issue('KAN-984'));
-+      expect(detail?.rework_rejection_streak).toBe(3);
-+      expect(detail?.rework_tripped_at).toBe('2026-12-31T12:00:00Z');
-+      expect(detail?.rework_max_attempts).toBe(3);
-+      expect(detail?.rework_remaining_attempts).toBe(0);
-+    });
-+  });
- });
-diff --git a/kanban/web/src/features/gates/gates.css b/kanban/web/src/features/gates/gates.css
-index 54366e076..9f6a19dcb 100644
---- a/kanban/web/src/features/gates/gates.css
-+++ b/kanban/web/src/features/gates/gates.css
-@@ -960,6 +960,35 @@
-   outline-color: #fb7185;
- }
- 
-+/* Distinct visual state for tripped veto lock vs non-locked rejected warning pill */
-+.gate-tripped-pill-wrap,
-+.gate-rejected-pill-wrap {
-+  display: inline-flex;
-+  align-items: center;
-+}
-+
-+.gate-tripped-pill-wrap .emoji-hint {
-+  background: #ffe4e6;
-+  border: 1px solid #be123c;
-+  border-radius: var(--radius-sm, 6px);
-+}
-+
-+[data-theme='dark'] .gate-tripped-pill-wrap .emoji-hint {
-+  background: rgba(190, 18, 60, 0.35);
-+  border-color: #fb7185;
-+}
-+
-+.gate-rejected-pill-wrap .emoji-hint {
-+  background: #fef3c7;
-+  border: 1px dashed #b45309;
-+  border-radius: var(--radius-sm, 6px);
-+}
-+
-+[data-theme='dark'] .gate-rejected-pill-wrap .emoji-hint {
-+  background: rgba(245, 158, 11, 0.2);
-+  border-color: #fbbf24;
-+}
-+
- @media (max-width: 767px), (pointer: coarse) {
-   .gate-popover__clear-lock-btn,
-   .clear-veto-modal__close,
-diff --git a/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx b/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
-index f9fd11460..8d7cb2bca 100644
---- a/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
-+++ b/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
-@@ -857,5 +857,55 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
-         );
-       });
-     });
-+
-+    it('KAN-984: validates project default_max_rework_attempts bounds 0..20 and blocks out-of-range PATCH', async () => {
-+      vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
-+      const patchCalls: unknown[] = [];
-+      vi.spyOn(client, 'apiFetch').mockImplementation(
-+        (method: string, path: string, opts?: { body?: unknown }) => {
-+          if (method === 'PATCH' && path === '/api/v1/projects/KAN') {
-+            patchCalls.push(typeof opts?.body === 'string' ? JSON.parse(opts.body) : null);
-+            return Promise.resolve({ default_max_rework_attempts: 0 });
-+          }
-+          if (method === 'GET' && path === '/api/v1/projects/{project_ref}/issues') {
-+            return Promise.resolve({ items: [], next_cursor: null });
-+          }
-+          return Promise.resolve({ is_project_admin: true, default_max_rework_attempts: 3 });
-+        },
++      rerender(
++        <GateStatusPill
++          status="rejected"
++          issueKey="KAN-984"
++          latestVerdict={{ decision: 'reject', hook_name: 'gate', execution_id: 'exec-r2' }}
++        />,
++      );
++      act(() => {
++        screen.getByTestId('gate-vetoed-KAN-984').focus();
++      });
++      fireEvent.click(screen.getByTestId('pill-view-transcript-link'));
++      expect(dispatchSpy).toHaveBeenCalledWith(
++        expect.objectContaining({ type: 'kb:open-gate-transcript' }),
 +      );
 +
-+      renderPage({ isAdmin: true });
-+
-+      const input = await screen.findByTestId('project-max-rework-input');
-+      const saveBtn = screen.getByTestId('save-project-max-rework-btn');
-+
-+      // Out-of-range low (-1) must fail client-side without PATCH
-+      fireEvent.change(input, { target: { value: '-1' } });
-+      expect((await screen.findByTestId('project-rework-error')).textContent).toContain('between 0 (Disabled) and 20');
-+      fireEvent.click(saveBtn);
-+      expect(patchCalls.length).toBe(0);
-+
-+      // Out-of-range high (21) must fail client-side without PATCH
-+      fireEvent.change(input, { target: { value: '21' } });
-+      expect((await screen.findByTestId('project-rework-error')).textContent).toContain('between 0 (Disabled) and 20');
-+      fireEvent.click(saveBtn);
-+      expect(patchCalls.length).toBe(0);
-+
-+      // Valid lower bound (0) saves successfully
-+      fireEvent.change(input, { target: { value: '0' } });
-+      fireEvent.click(saveBtn);
-+      await waitFor(() => {
-+        expect(patchCalls).toContainEqual({ default_max_rework_attempts: 0 });
++      rerender(
++        <GateStatusPill
++          status="approved"
++          issueKey="KAN-984"
++          latestVerdict={{ decision: 'approve', hook_name: 'gate', execution_id: 'exec-a1' }}
++          onOpenTranscript={onOpenTranscript}
++        />,
++      );
++      act(() => {
++        screen.getByTestId('gate-approved-KAN-984').focus();
 +      });
-+      expect((await screen.findByTestId('project-rework-success')).textContent).toContain('disabled');
++      fireEvent.click(screen.getByTestId('pill-view-transcript-link'));
++      expect(onOpenTranscript).toHaveBeenCalledWith('exec-a1');
 +
-+      // Valid upper bound (20) saves successfully
-+      fireEvent.change(input, { target: { value: '20' } });
-+      fireEvent.click(saveBtn);
-+      await waitFor(() => {
-+        expect(patchCalls).toContainEqual({ default_max_rework_attempts: 20 });
++      rerender(
++        <GateStatusPill
++          status="approved"
++          issueKey="KAN-984"
++          latestVerdict={{ decision: 'approve', hook_name: 'gate', execution_id: 'exec-a2' }}
++        />,
++      );
++      act(() => {
++        screen.getByTestId('gate-approved-KAN-984').focus();
 +      });
-+      expect((await screen.findByTestId('project-rework-success')).textContent).toContain('20 consecutive rejections');
++      fireEvent.click(screen.getByTestId('pill-view-transcript-link'));
++      expect(dispatchSpy).toHaveBeenCalledWith(
++        expect.objectContaining({ type: 'kb:open-gate-transcript' }),
++      );
++
++      dispatchSpy.mockRestore();
 +    });
    });
  });

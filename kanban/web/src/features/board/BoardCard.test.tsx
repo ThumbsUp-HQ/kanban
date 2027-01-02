@@ -1021,6 +1021,8 @@ describe('BoardCard Component', () => {
 
       const pill = screen.getByTestId('gate-tripped-KAN-984');
       fireEvent.click(pill);
+      fireEvent.pointerDown(pill);
+      fireEvent.keyDown(pill, { key: 'a' });
       expect(onOpenPeek).not.toHaveBeenCalled();
 
       // Agent user must NOT see Clear Veto Lock button

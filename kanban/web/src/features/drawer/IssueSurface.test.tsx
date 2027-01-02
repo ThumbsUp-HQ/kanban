@@ -2766,6 +2766,59 @@ describe('IssueSurface', () => {
       getSpy.mockRestore();
     });
 
+    it('matches backend ADMIN | EDIT | TRANSITION capability gate for MEMBER without EDIT/ADMIN/TRANSITION vs TRANSITION-only (KAN-984)', async () => {
+      const baseBreaker = {
+        id: '01932e6b-0000-7000-8000-000000000075',
+        key: 'KAN-71M',
+        project_key: 'KAN',
+        summary: 'Capability Equivalence Test',
+        description_markdown: 'Matches require_capability(ADMIN | EDIT | TRANSITION)',
+        rework_tripped_at: '2026-11-22T20:00:00Z',
+        rework_rejection_streak: 3,
+        rework_max_attempts: 3,
+        rework_remaining_attempts: 0,
+      };
+      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue({
+        ...baseBreaker,
+        capabilities: ['VIEW', 'COMMENT'],
+      });
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      queryClient.setQueryData(qk.me(), { id: 'member-1', principal_type: 'USER', is_agent: false });
+
+      const { unmount } = render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71M']}>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71M" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByTestId('rework-tripped-banner')).toBeDefined();
+      expect(screen.queryByTestId('rework-reset-btn')).toBeNull();
+      fireEvent.focus(screen.getByTestId('drawer-gate-tripped-KAN-71M'));
+      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-71M')).toBeNull();
+      unmount();
+
+      getSpy.mockResolvedValue({
+        ...baseBreaker,
+        key: 'KAN-71T',
+        capabilities: ['VIEW', 'TRANSITION'],
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71T']}>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71T" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByTestId('rework-reset-btn')).toBeDefined();
+      fireEvent.focus(screen.getByTestId('drawer-gate-tripped-KAN-71T'));
+      expect(await screen.findByTestId('clear-veto-lock-btn-KAN-71T')).toBeDefined();
+
+      getSpy.mockRestore();
+    });
+
     it('renders amber rework warning banner when rework_remaining_attempts >= 1', async () => {
       const warningIssue = {
         id: '01932e6b-0000-7000-8000-000000000073',
