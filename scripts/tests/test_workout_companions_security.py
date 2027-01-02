@@ -586,6 +586,54 @@ async def test_kan413_run_workouts_finally_cleans_owned_temp_dir_on_exception(
     assert not created_dirs[0].exists()
 
 
+@pytest.mark.asyncio
+async def test_kan413_run_workouts_finally_closes_client_log_and_engine(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify run_workouts() finally closes client, server_log, and db engine on failure."""
+    from unittest.mock import AsyncMock, patch
+
+    from scripts import kan413_workout_runner as runner
+
+    monkeypatch.delenv("KB_TEST_PGHOST", raising=False)
+    mock_engine = MagicMock()
+    mock_engine.dispose = AsyncMock()
+    mock_client = MagicMock()
+    mock_client.get.return_value = MagicMock(status_code=200)
+    mock_client.post.side_effect = RuntimeError("post boom")
+    created_log_dirs: list[Path] = []
+    real_create_dir = runner.create_private_temp_dir
+
+    def _track_dir(prefix: str) -> Path:
+        p = real_create_dir(prefix)
+        if prefix == "kan413-logs-":
+            created_log_dirs.append(p)
+        return p
+
+    fake_db = {
+        "engine": mock_engine,
+        "workspace_id": "ws-1",
+        "admin_cookie": "c",
+        "admin_csrf": "t",
+        "proj_cookie": "pc",
+        "proj_csrf": "pt",
+    }
+    with (
+        patch.object(runner, "setup_database", new=AsyncMock(return_value=fake_db)),
+        patch.object(runner, "create_private_temp_dir", side_effect=_track_dir),
+        patch.object(runner.subprocess, "Popen", return_value=MagicMock()),
+        patch.object(runner.time, "sleep", return_value=None),
+        patch.object(runner.httpx, "Client", return_value=mock_client),
+        pytest.raises(RuntimeError, match="post boom"),
+    ):
+        await runner.run_workouts()
+
+    mock_client.close.assert_called_once()
+    mock_engine.dispose.assert_awaited_once()
+    assert len(created_log_dirs) == 1
+    assert not created_log_dirs[0].exists()
+
+
 # ---------------------------------------------------------------------------
 # 5. oidc_jwks_companion.py
 # ---------------------------------------------------------------------------
@@ -612,6 +660,12 @@ def test_oidc_companion_cert_perms_and_symlink_protection(tmp_path: Path) -> Non
     not_dir.write_text("x", encoding="utf-8")
     with pytest.raises(ValueError, match="not a directory"):
         oidc_comp._ensure_private_dir(not_dir)
+
+    # Pre-write symlink rejected.
+    sym_file = tmp_path / "server.key"
+    sym_file.symlink_to(tmp_path / "target.key")
+    with pytest.raises(ValueError, match="refusing to overwrite symlink"):
+        oidc_comp._write_file_atomic(sym_file, b"secret", mode=0o600)
 
     # Atomic writer cleans up temp file when replace fails or symlink appears mid-write.
     fail_target = tmp_path / "fail.key"
@@ -917,6 +971,14 @@ def test_slice1_helpers_certs_redirect_and_auth(tmp_path: Path) -> None:
     # Atomic writer handles mid-write symlink race and cleans temp file on failure.
     from unittest.mock import patch
 
+    race_p = tmp_path / "race.key"
+    with (
+        patch.object(s1_comp.os.path, "islink", side_effect=[False, True]),
+        pytest.raises(ValueError, match="refusing to replace symlink"),
+    ):
+        s1_comp._write_private_text_atomic(str(race_p), "secret")
+    assert list(tmp_path.glob(".race.key.*")) == []
+
     fail_p = tmp_path / "fail.key"
     with (
         patch.object(s1_comp.os, "replace", side_effect=OSError("io fail")),
@@ -997,11 +1059,18 @@ async def test_slice1_oidc_companion_oauth_and_set_verified_security() -> None:
         # Valid authorize URL-encodes state properly.
         code1 = await _get_code("st&evil=1#frag")
 
-        # Oversized body / bad Content-Length rejected.
+        # Oversized body / spoofed Content-Length / bad Content-Length rejected.
         assert (
             await client.post(
                 "/oauth/token",
                 content=b"a" * (s1_comp.MAX_TOKEN_BODY_BYTES + 1),
+            )
+        ).status_code == 413
+        assert (
+            await client.post(
+                "/oauth/token",
+                content=b"a" * (s1_comp.MAX_TOKEN_BODY_BYTES + 1),
+                headers={"Content-Length": "10"},
             )
         ).status_code == 413
         assert (

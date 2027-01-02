@@ -3,22 +3,28 @@ Base commit: b66b6162bee01e99b5f022894e784aa23fd963d6 (branch fix/kan982-r6)
 Scoped files (9): agent/cli_commands/validate_sparkle.py docker-compose.test.yml examples/sparkle/seed_rls_demo.sql scripts/capture_kan413_screenshots.mjs scripts/kan413_workout_runner.py scripts/oidc_jwks_companion.py scripts/slice1_live_companions.py scripts/testdb_down.sh scripts/testdb_up.sh
 
 --- Probe 1: Zero 0777 mode in non-comment code lines (expected: 0 matches) ---
-$ grep -n '0777' <scoped files> | grep -v comment lines
+$ grep -nH '0777' agent/cli_commands/validate_sparkle.py docker-compose.test.yml examples/sparkle/seed_rls_demo.sql scripts/capture_kan413_screenshots.mjs scripts/kan413_workout_runner.py scripts/oidc_jwks_companion.py scripts/slice1_live_companions.py scripts/testdb_down.sh scripts/testdb_up.sh | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|--|//)'
 MATCH_COUNT=0
+Excluded comment-only hit(s):
+scripts/testdb_up.sh:8:#   999:0 when invoked as UID 0 in CI containers, never 0777).
 EXIT_CODE=0
 
---- Probe 2: Zero POSTGRES_HOST_AUTH_METHOD=trust / trust in non-comment code lines (expected: 0 matches) ---
-$ grep -nE 'POSTGRES_HOST_AUTH_METHOD[=:][[:space:]]*trust|\bauth-(local|host)=trust\b' <scoped files> | grep -v comment lines
+--- Probe 2: Zero POSTGRES_HOST_AUTH_METHOD=trust / trust auth in non-comment code lines (expected: 0 matches) ---
+$ grep -nHE 'POSTGRES_HOST_AUTH_METHOD[=:][[:space:]]*trust|\bauth-(local|host)=trust\b' agent/cli_commands/validate_sparkle.py docker-compose.test.yml examples/sparkle/seed_rls_demo.sql scripts/capture_kan413_screenshots.mjs scripts/kan413_workout_runner.py scripts/oidc_jwks_companion.py scripts/slice1_live_companions.py scripts/testdb_down.sh scripts/testdb_up.sh | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|--|//)'
 MATCH_COUNT=0
+Excluded comment-only hit(s):
+scripts/testdb_up.sh:11:# - Replaces POSTGRES_HOST_AUTH_METHOD=trust with scram-sha-256 + ephemeral
 EXIT_CODE=0
 
 --- Probe 3: Zero --volumes-from in non-comment code lines (expected: 0 matches) ---
-$ grep -n '--volumes-from' <scoped files> | grep -v comment lines
+$ grep -nH -- '--volumes-from' agent/cli_commands/validate_sparkle.py docker-compose.test.yml examples/sparkle/seed_rls_demo.sql scripts/capture_kan413_screenshots.mjs scripts/kan413_workout_runner.py scripts/oidc_jwks_companion.py scripts/slice1_live_companions.py scripts/testdb_down.sh scripts/testdb_up.sh | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|--|//)'
 MATCH_COUNT=0
+Excluded comment-only hit(s):
+scripts/testdb_up.sh:14:# - Mounts only the dedicated socket/config directories (never --volumes-from).
 EXIT_CODE=0
 
 --- Probe 4: Zero argv secrets passed in build_screenshot_command or capture_kan413_screenshots.mjs ---
-$ grep -nE 'process\.argv\[([4-9]|[1-9][0-9])\]|admin_cookie=|admin_csrf=' scripts/capture_kan413_screenshots.mjs scripts/kan413_workout_runner.py
+$ grep -nHE 'process\.argv\[([4-9]|[1-9][0-9])\]|admin_cookie=|admin_csrf=' scripts/capture_kan413_screenshots.mjs scripts/kan413_workout_runner.py
 MATCH_COUNT=0
 EXIT_CODE=0
 
