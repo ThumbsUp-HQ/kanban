@@ -30,14 +30,32 @@ set -uo pipefail
 _DASH_BODY_FILE=""
 _DASH_GET_FILE=""
 _DASH_CURL_CFG=""
+_DASH_HTTP_CODE_FILE=""
 _DASH_TMP_FIFO=""
+_DASH_CURL_PID=""
+_DASH_LOCK_PID=""
 _DASH_LOCK_FD_OPEN=0
+_DASH_LOCK_FD9_OPEN=0
 _DASH_MAX_EXISTING_BYTES=16777216
 
 _cleanup_dash_temp() {
+  if [[ -n "${_DASH_CURL_PID}" ]]; then
+    kill -TERM "${_DASH_CURL_PID}" 2>/dev/null || true
+    wait "${_DASH_CURL_PID}" 2>/dev/null || true
+    _DASH_CURL_PID=""
+  fi
+  if [[ -n "${_DASH_LOCK_PID}" ]]; then
+    kill -TERM "${_DASH_LOCK_PID}" 2>/dev/null || true
+    wait "${_DASH_LOCK_PID}" 2>/dev/null || true
+    _DASH_LOCK_PID=""
+  fi
   if [[ "${_DASH_LOCK_FD_OPEN}" -eq 1 ]]; then
     exec 8>&- 2>/dev/null || true
     _DASH_LOCK_FD_OPEN=0
+  fi
+  if [[ "${_DASH_LOCK_FD9_OPEN}" -eq 1 ]]; then
+    exec 9>&- 2>/dev/null || true
+    _DASH_LOCK_FD9_OPEN=0
   fi
   if [[ -n "${_DASH_BODY_FILE}" ]]; then
     rm -f -- "${_DASH_BODY_FILE}"
@@ -50,6 +68,10 @@ _cleanup_dash_temp() {
   if [[ -n "${_DASH_CURL_CFG}" ]]; then
     rm -f -- "${_DASH_CURL_CFG}"
     _DASH_CURL_CFG=""
+  fi
+  if [[ -n "${_DASH_HTTP_CODE_FILE}" ]]; then
+    rm -f -- "${_DASH_HTTP_CODE_FILE}"
+    _DASH_HTTP_CODE_FILE=""
   fi
   if [[ -n "${_DASH_TMP_FIFO}" ]]; then
     rm -rf -- "${_DASH_TMP_FIFO}"
@@ -119,7 +141,7 @@ fi
 DASH_ENDPOINT="${DASH_ENDPOINT:-${DASH_URL:-https://dash.hackedyour.info}}"
 
 if [[ -z "${DASH_TOKEN:-}" ]] || [[ -z "${DASH_ENDPOINT:-}" ]]; then
-  echo "Notice: DASH_TOKEN missing - Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload"
+  echo "Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload"
   exit 0
 fi
 
@@ -339,18 +361,24 @@ _read_append_post() {
   _DASH_BODY_FILE="$(umask 077 && mktemp)"
   _DASH_GET_FILE="$(umask 077 && mktemp)"
   _DASH_CURL_CFG="$(umask 077 && mktemp)"
-  chmod 0600 -- "${_DASH_BODY_FILE}" "${_DASH_GET_FILE}" "${_DASH_CURL_CFG}"
+  _DASH_HTTP_CODE_FILE="$(umask 077 && mktemp)"
+  chmod 0600 -- "${_DASH_BODY_FILE}" "${_DASH_GET_FILE}" "${_DASH_CURL_CFG}" "${_DASH_HTTP_CODE_FILE}"
   local escaped_token="${DASH_TOKEN//\\/\\\\}"
   escaped_token="${escaped_token//\"/\\\"}"
   printf 'header = "Authorization: Bearer %s"\n' "$escaped_token" > "${_DASH_CURL_CFG}"
 
   local http_code="" curl_rc=0
-  http_code="$(curl -sS --max-time 20 --max-redirs 0 \
+  curl -sS --max-time 20 --max-redirs 0 \
     --max-filesize "${_DASH_MAX_EXISTING_BYTES}" \
     -K "${_DASH_CURL_CFG}" \
     -o "${_DASH_GET_FILE}" \
     -w '%{http_code}' \
-    "${dash_url}/api/logs?${query}" 2>/dev/null)" || curl_rc=$?
+    "${dash_url}/api/logs?${query}" \
+    > "${_DASH_HTTP_CODE_FILE}" 2>/dev/null &
+  _DASH_CURL_PID=$!
+  wait "${_DASH_CURL_PID}" || curl_rc=$?
+  _DASH_CURL_PID=""
+  http_code="$(cat "${_DASH_HTTP_CODE_FILE}" 2>/dev/null || true)"
 
   if [[ "$curl_rc" -ne 0 ]]; then
     echo "Notice: failed to fetch existing Dash log (curl exit ${curl_rc}); aborting upload to avoid overwriting" >&2
@@ -410,10 +438,17 @@ with open(body_path, "wb") as out:
   } >> "${_DASH_BODY_FILE}"
 
   echo "Uploading $job logs to Dash..."
+  local post_rc=0
   curl -s --max-time 60 --max-redirs 0 -X POST "${dash_url}/api/logs?${query}" \
     -K "${_DASH_CURL_CFG}" \
     -H "Content-Type: text/plain" \
-    --data-binary @"${_DASH_BODY_FILE}" >/dev/null || echo "Notice: Dash upload failed"
+    --data-binary @"${_DASH_BODY_FILE}" >/dev/null &
+  _DASH_CURL_PID=$!
+  wait "${_DASH_CURL_PID}" || post_rc=$?
+  _DASH_CURL_PID=""
+  if [[ "$post_rc" -ne 0 ]]; then
+    echo "Notice: Dash upload failed"
+  fi
   _cleanup_dash_temp
 }
 
@@ -494,18 +529,18 @@ _run_with_local_flock() {
     echo "Notice: refusing symlink or non-regular lock file: $lock_file" >&2
     return 0
   fi
-  (
-    trap '_cleanup_dash_temp' EXIT
-    trap '_cleanup_dash_temp; exit 130' INT
-    trap '_cleanup_dash_temp; exit 143' TERM
-    umask 077
-    exec 9>"$lock_file"
-    if ! flock -w "$lock_timeout" 9; then
-      echo "Notice: Dash upload lock timed out; aborting upload to avoid overwriting" >&2
-      exit 0
-    fi
-    _read_append_post
-  )
+  umask 077
+  exec 9>"$lock_file"
+  _DASH_LOCK_FD9_OPEN=1
+  if ! flock -w "$lock_timeout" 9; then
+    echo "Notice: Dash upload lock timed out; aborting upload to avoid overwriting" >&2
+    exec 9>&- 2>/dev/null || true
+    _DASH_LOCK_FD9_OPEN=0
+    return 0
+  fi
+  _read_append_post
+  exec 9>&- 2>/dev/null || true
+  _DASH_LOCK_FD9_OPEN=0
 }
 
 _run_with_docker_flock() {
@@ -520,7 +555,7 @@ _run_with_docker_flock() {
     bash -c '[[ ! -L "/locks/$1" ]] && exec 9>"/locks/$1" && flock -w "$2" 9 && printf "READY\n" && read -r _' \
     _ "${lock_name}" "${lock_timeout}" \
     < "${_DASH_TMP_FIFO}/in" > "${_DASH_TMP_FIFO}/out" 2>/dev/null &
-  local lock_pid=$!
+  _DASH_LOCK_PID=$!
   exec 8>"${_DASH_TMP_FIFO}/in"
   _DASH_LOCK_FD_OPEN=1
   local ready_line=""
@@ -528,7 +563,8 @@ _run_with_docker_flock() {
   if [[ "$ready_line" != "READY" ]]; then
     exec 8>&- 2>/dev/null || true
     _DASH_LOCK_FD_OPEN=0
-    wait "$lock_pid" 2>/dev/null || true
+    wait "${_DASH_LOCK_PID}" 2>/dev/null || true
+    _DASH_LOCK_PID=""
     _cleanup_dash_temp
     echo "Notice: docker volume lock unavailable or timed out; aborting upload to avoid overwriting" >&2
     return 0
@@ -537,7 +573,8 @@ _run_with_docker_flock() {
   printf '\n' >&8 || true
   exec 8>&- 2>/dev/null || true
   _DASH_LOCK_FD_OPEN=0
-  wait "$lock_pid" 2>/dev/null || true
+  wait "${_DASH_LOCK_PID}" 2>/dev/null || true
+  _DASH_LOCK_PID=""
   _cleanup_dash_temp
 }
 
