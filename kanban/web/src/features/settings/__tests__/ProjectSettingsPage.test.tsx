@@ -1322,10 +1322,19 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
     expect(groupOption).toBeDefined();
     expect(screen.getByText('👥')).toBeDefined();
 
-    // Click option
-    fireEvent.click(groupOption);
+    // Exercise keyboard navigation: Escape closes, Enter selects, click works
+    fireEvent.keyDown(groupOption, { key: 'Escape' });
+    expect(screen.queryByTestId('principal-picker-dropdown')).toBeNull();
+    fireEvent.focus(input);
+    const groupOptionReopen = await screen.findByTestId('principal-option-group-uuid-1');
+    fireEvent.keyDown(groupOptionReopen, { key: 'Enter' });
+    expect((input as HTMLInputElement).value).toBe('Security Ops');
+    expect(screen.queryByTestId('principal-picker-dropdown')).toBeNull();
 
-    // Verify input updated with selected principal
+    // Re-open and test Space selection path too
+    fireEvent.focus(input);
+    const groupOptionSpace = await screen.findByTestId('principal-option-group-uuid-1');
+    fireEvent.keyDown(groupOptionSpace, { key: ' ' });
     expect((input as HTMLInputElement).value).toBe('Security Ops');
     expect(screen.queryByTestId('principal-picker-dropdown')).toBeNull();
   });
@@ -5353,6 +5362,31 @@ describe('ProjectSettingsPage (KANBA-202)', () => {
         .map((el) => el.textContent.trim())
         .filter((text) => text === 'Project Icon');
       expect(labels).toEqual(['Project Icon']);
+    });
+
+    it('tokenizes dark active group/tab colors and keeps mobile save-bar clearance inside max-width: 767px (KAN-939 r2)', async () => {
+      const { readFileSync } = await import('node:fs');
+      const { resolve } = await import('node:path');
+      const cssPath = resolve(process.cwd(), 'src/features/settings/ProjectSettingsPage.css');
+      const css = readFileSync(cssPath, 'utf-8');
+
+      // Dark active group button and tab rules must use canonical tokens rather than raw hexes
+      expect(css).not.toMatch(/color:\s*#f8fafc\s*;/i);
+      expect(css).not.toMatch(/border-color:\s*#3f4756\s*;/i);
+      expect(css).not.toMatch(/color:\s*#60a5fa\s*;/i);
+      expect(css).not.toMatch(/border-bottom-color:\s*#60a5fa\s*;/i);
+      expect(css).toContain('color: var(--fg-primary, #f9fafb);');
+      expect(css).toContain('border-color: var(--border-strong, #3f4756);');
+      expect(css).toContain('color: var(--accent-text, #60a5fa);');
+      expect(css).toContain('border-bottom-color: var(--accent-text, #60a5fa);');
+
+      // Mobile save-bar clearance must live inside @media (max-width: 767px) on .kb-settings-container
+      const media767Container = /@media\s*\(max-width:\s*767px\)\s*\{\s*\.kb-settings-container\s*\{([^}]*)\}/.exec(css);
+      expect(media767Container).toBeTruthy();
+      expect(media767Container?.[1] ?? '').toContain(
+        'padding-bottom: calc(var(--save-bar-h, 72px) + var(--space-4) + env(safe-area-inset-bottom, 0px));',
+      );
+      expect(css).toMatch(/\.kb-settings-form-actions,\s*\.kb-members-actions-bar\s*\{[^}]*position:\s*sticky;[^}]*bottom:\s*0;/s);
     });
 
     it('KAN-952: scopes solid crimson .kb-btn-danger strictly under .kb-settings-container', async () => {

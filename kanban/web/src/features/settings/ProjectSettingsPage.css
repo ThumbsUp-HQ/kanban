@@ -166,8 +166,8 @@
 
 [data-theme="dark"] .kb-settings-group-btn.kb-settings-group-btn-active {
   background: var(--surface-card, #151820);
-  color: #f8fafc;
-  border-color: #3f4756;
+  color: var(--fg-primary, #f9fafb);
+  border-color: var(--border-strong, #3f4756);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -178,8 +178,8 @@
 
   :root:not([data-theme="light"]) .kb-settings-group-btn.kb-settings-group-btn-active {
     background: var(--surface-card, #151820);
-    color: #f8fafc;
-    border-color: #3f4756;
+    color: var(--fg-primary, #f9fafb);
+    border-color: var(--border-strong, #3f4756);
   }
 }
 
@@ -226,14 +226,14 @@
 }
 
 [data-theme="dark"] .kb-settings-tab.kb-settings-tab-active {
-  color: #60a5fa;
-  border-bottom-color: #60a5fa;
+  color: var(--accent-text, #60a5fa);
+  border-bottom-color: var(--accent-text, #60a5fa);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .kb-settings-tab.kb-settings-tab-active {
-    color: #60a5fa;
-    border-bottom-color: #60a5fa;
+    color: var(--accent-text, #60a5fa);
+    border-bottom-color: var(--accent-text, #60a5fa);
   }
 }
 
@@ -401,7 +401,7 @@
 
 .kb-btn-primary {
   background: var(--brand-primary, #2563eb);
-  color: #ffffff;
+  color: var(--accent-primary-fg, #ffffff);
 }
 
 .kb-btn-primary:hover:not(:disabled) {
@@ -420,7 +420,7 @@
 
 .kb-settings-container .kb-btn-danger {
   background: var(--bg-danger, #dc2626);
-  color: #ffffff;
+  color: var(--accent-primary-fg, #ffffff);
 }
 
 .kb-settings-container .kb-btn-danger:hover:not(:disabled) {
@@ -431,7 +431,7 @@
   padding: 0.25rem 0.5rem;
   font-size: 0.8rem;
   background: var(--bg-danger, #dc2626);
-  color: #ffffff;
+  color: var(--accent-primary-fg, #ffffff);
   border-radius: 4px;
 }
 
@@ -1427,7 +1427,7 @@
 
 .kb-trash-filter-btn-active {
   background: var(--brand-primary, #2563eb);
-  color: #ffffff;
+  color: var(--accent-primary-fg, #ffffff);
   border-color: var(--brand-primary, #2563eb);
 }
 
@@ -1456,7 +1456,7 @@
 /* Permanent Purge Button */
 .kb-btn-purge {
   background: #991b1b;
-  color: #ffffff;
+  color: var(--accent-primary-fg, #ffffff);
   height: auto;
   min-height: 44px;
   white-space: normal;
