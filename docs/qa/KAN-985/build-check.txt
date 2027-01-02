@@ -5,11 +5,7 @@
 
 TYPECHECK_EXIT=0
 
-=== LINT ===
-
-> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan985-r2-2b3c44c8/kanban/web
-> eslint . --max-warnings 0
-
+=== LINT (changed file) ===
 LINT_EXIT=0
 
 === BUILD ===
@@ -32,7 +28,7 @@ dist/assets/index-Cz03QhuB.js           3,776.21 kB │ gzip: 1,036.06 kB
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.50s
+✓ built in 1.39s
 BUILD_EXIT=0
 
 === CHECK_NO_DASHES ===

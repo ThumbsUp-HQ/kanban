@@ -16,27 +16,15 @@ TYPO_GREP_CHECK=PASS
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan985-r2-2b3c44c8/kanban/web
 
- ✓ src/features/drawer/useIssueSurfaceRoute.test.ts (18 tests) 87ms
- ✓ src/features/drawer/__tests__/useIssueSurfaceRoute.test.ts (18 tests) 73ms
- ✓ src/features/board/__tests__/BoardCardColorCodes.test.tsx (10 tests) 326ms
+ ✓ src/features/drawer/useIssueSurfaceRoute.test.ts (18 tests) 69ms
+ ✓ src/features/drawer/__tests__/useIssueSurfaceRoute.test.ts (18 tests) 98ms
+ ✓ src/features/board/__tests__/BoardCardColorCodes.test.tsx (10 tests) 334ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/features/board/__tests__/BoardCardQuickMove.test.tsx (14 tests) 385ms
+ ✓ src/features/board/__tests__/BoardCardQuickMove.test.tsx (14 tests) 358ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
@@ -61,7 +49,19 @@ Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/features/board/BoardCard.test.tsx (27 tests) 658ms
+ ✓ src/features/board/BoardCard.test.tsx (27 tests) 706ms
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > renders action toolbar row with edit, add comment, assign, state dropdown, favorite toggle, and share
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
@@ -118,12 +118,6 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Tes
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split-git-branch-copy and split-share-btn handle navigator.clipboard.writeText rejecting with NotAllowedError gracefully
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split-git-branch-copy and split-share-btn handle navigator.clipboard.writeText rejecting with NotAllowedError gracefully
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split-git-branch-copy and split-share-btn handle navigator.clipboard.writeText rejecting with NotAllowedError gracefully
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -131,7 +125,10 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split-git-branch-copy and split-share-btn handle navigator.clipboard.writeText rejecting with NotAllowedError gracefully
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > separate copy timeouts allow both git branch and share export feedback to clear independently without timer collision
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split-git-branch-copy and split-share-btn handle navigator.clipboard.writeText rejecting with NotAllowedError gracefully
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split-git-branch-copy and split-share-btn handle navigator.clipboard.writeText rejecting with NotAllowedError gracefully
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > separate copy timeouts allow both git branch and share export feedback to clear independently without timer collision
@@ -148,16 +145,19 @@ stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurfa
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > separate copy timeouts allow both git branch and share export feedback to clear independently without timer collision
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > separate copy timeouts allow both git branch and share export feedback to clear independently without timer collision
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split mode description editor formatting tools and quick-props state select work cleanly
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > catches 412/428 precondition conflict, preserves draft text, and renders actionable conflict banner
@@ -165,16 +165,16 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > catches 412/428 precondition conflict, preserves draft text, and renders actionable conflict banner
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split mode description editor formatting tools and quick-props state select work cleanly
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > catches 412/428 precondition conflict, preserves draft text, and renders actionable conflict banner
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split mode description editor formatting tools and quick-props state select work cleanly
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
@@ -192,27 +192,27 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > loads project workflow states and forwards onIssueUpdate when RailSlot is mounted
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split mode description editor formatting tools and quick-props state select work cleanly
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > renders IssueSurfaceRoot in split mode with new tab link and key
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > covers split mode slots, null priority label, empty description preview, fence newlines, and string error rollback
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > covers split mode slots, null priority label, empty description preview, fence newlines, and string error rollback
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > covers split mode slots, null priority label, empty description preview, fence newlines, and string error rollback
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split mode description editor formatting tools and quick-props state select work cleanly
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > covers split mode slots, null priority label, empty description preview, fence newlines, and string error rollback
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > covers split mode slots, null priority label, empty description preview, fence newlines, and string error rollback
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > covers split mode slots, null priority label, empty description preview, fence newlines, and string error rollback
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > KAN-379: replaces duplicate issue key with Edit button in header, moves Add Comment to activity section, and relocates action toolbar to right column
@@ -232,13 +232,6 @@ stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurfa
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens CsvImportExportModal in standard CSV or AES-256 ZIP mode when share export menu actions are clicked (KAN-372)
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens ReportExportModal when export via report template is clicked (KAN-372)
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens ReportExportModal when export via report template is clicked (KAN-372)
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
@@ -247,6 +240,22 @@ An empty string ("") was passed to the src attribute. This may cause the browser
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens ReportExportModal when export via report template is clicked (KAN-372)
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens ReportExportModal when export via report template is clicked (KAN-372)
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > handles keyboard navigation and outside clicks on share export popover menu (KAN-372)
@@ -258,18 +267,9 @@ stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurfa
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx (15 tests) 1524ms
+ ✓ src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx (15 tests) 1549ms
    ✓ IssueSurface split mode (KAN-52 Problem 3) (15)
-     ✓ split mode description editor formatting tools and quick-props state select work cleanly 401ms
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
+     ✓ split mode description editor formatting tools and quick-props state select work cleanly 421ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
@@ -645,15 +645,19 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer 
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer/IssueSurface.test.tsx (76 tests) 4418ms
-   ✓ IssueSurface (76)
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > resets hasOutsideDismissedRef when reopening peek for the same issueKey after whitespace dismiss
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/drawer/IssueSurface.test.tsx (77 tests) 4270ms
+   ✓ IssueSurface (77)
      ✓ getIssueAttachments helper and split-section-attachments (12)
-       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 499ms
+       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 553ms
 
  Test Files  7 passed (7)
-      Tests  178 passed (178)
-   Start at  02:22:38
-   Duration  6.35s (tests 44%, environment 35%, import 15%, transform 5%)
+      Tests  179 passed (179)
+   Start at  02:38:40
+   Duration  6.20s (tests 44%, environment 36%, import 14%, transform 5%)
 
 VITEST_UNIT_EXIT=0
 
@@ -662,16 +666,13 @@ VITEST_UNIT_EXIT=0
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan985-r2-2b3c44c8/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/drawer/useIssueSurfaceRoute.test.ts (18 tests) 78ms
  ✓ src/features/drawer/__tests__/useIssueSurfaceRoute.test.ts (18 tests) 89ms
- ✓ src/features/board/__tests__/BoardCardColorCodes.test.tsx (10 tests) 371ms
+ ✓ src/features/drawer/useIssueSurfaceRoute.test.ts (18 tests) 87ms
+ ✓ src/features/board/__tests__/BoardCardColorCodes.test.tsx (10 tests) 379ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/features/board/__tests__/BoardCardQuickMove.test.tsx (14 tests) 505ms
-   ✓ BoardCardQuickMove (KAN-384) (14)
-     ✓ 2. BoardView State Transition Wiring (1)
-       ✓ clicking board-card-state-btn opens QuickFieldPopover with workflow states and transitions card 316ms
+ ✓ src/features/board/__tests__/BoardCardQuickMove.test.tsx (14 tests) 452ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -704,9 +705,6 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Tes
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > renders action toolbar row with edit, add comment, assign, state dropdown, favorite toggle, and share
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 3: Negative / Security (XSS injection in summary & description) > renders malicious payloads as literal text nodes; no script or img elements exist
@@ -715,10 +713,6 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Tes
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > renders action toolbar row with edit, add comment, assign, state dropdown, favorite toggle, and share
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > renders action toolbar row with edit, add comment, assign, state dropdown, favorite toggle, and share
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 7: Keyboard shortcuts and focus return > Ctrl+Shift+F toggles mode
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -726,15 +720,17 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Tes
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > renders action toolbar row with edit, add comment, assign, state dropdown, favorite toggle, and share
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 7: Keyboard shortcuts and focus return > Ctrl+Shift+F toggles mode
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-Not implemented: navigation to another Document
-Not implemented: navigation to another Document
-Not implemented: navigation to another Document
-Not implemented: navigation to another Document
- ✓ src/features/board/BoardCard.test.tsx (27 tests) 854ms
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > renders action toolbar row with edit, add comment, assign, state dropdown, favorite toggle, and share
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > renders action toolbar row with edit, add comment, assign, state dropdown, favorite toggle, and share
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 7: Keyboard shortcuts and focus return > Escape from full returns to drawer, second Escape closes and focus returns to opener
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -751,6 +747,11 @@ stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurfa
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split-assign-to-me-btn hits POST /api/v1/issues/{issue_ref}/assignees with exact schema and updates UI, and surfaces 422 error cleanly
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/board/BoardCard.test.tsx (27 tests) 853ms
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split-assign-to-me-btn hits POST /api/v1/issues/{issue_ref}/assignees with exact schema and updates UI, and surfaces 422 error cleanly
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
@@ -776,14 +777,14 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Tes
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > separate copy timeouts allow both git branch and share export feedback to clear independently without timer collision
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > separate copy timeouts allow both git branch and share export feedback to clear independently without timer collision
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > separate copy timeouts allow both git branch and share export feedback to clear independently without timer collision
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > separate copy timeouts allow both git branch and share export feedback to clear independently without timer collision
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > separate copy timeouts allow both git branch and share export feedback to clear independently without timer collision
@@ -823,15 +824,15 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > catches 412/428 precondition conflict, preserves draft text, and renders actionable conflict banner
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > split mode description editor formatting tools and quick-props state select work cleanly
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > covers split mode slots, null priority label, empty description preview, fence newlines, and string error rollback
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -841,9 +842,6 @@ stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurfa
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > covers split mode slots, null priority label, empty description preview, fence newlines, and string error rollback
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > KAN-379: replaces duplicate issue key with Edit button in header, moves Add Comment to activity section, and relocates action toolbar to right column
@@ -856,21 +854,28 @@ stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurfa
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens CsvImportExportModal in standard CSV or AES-256 ZIP mode when share export menu actions are clicked (KAN-372)
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens CsvImportExportModal in standard CSV or AES-256 ZIP mode when share export menu actions are clicked (KAN-372)
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > loads project workflow states and forwards onIssueUpdate when RailSlot is mounted
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens CsvImportExportModal in standard CSV or AES-256 ZIP mode when share export menu actions are clicked (KAN-372)
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > loads project workflow states and forwards onIssueUpdate when RailSlot is mounted
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens CsvImportExportModal in standard CSV or AES-256 ZIP mode when share export menu actions are clicked (KAN-372)
+stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens ReportExportModal when export via report template is clicked (KAN-372)
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens CsvImportExportModal in standard CSV or AES-256 ZIP mode when share export menu actions are clicked (KAN-372)
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > renders IssueSurfaceRoot in split mode with new tab link and key
@@ -878,14 +883,6 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens ReportExportModal when export via report template is clicked (KAN-372)
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > opens ReportExportModal when export via report template is clicked (KAN-372)
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
-
-stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
-[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurface split mode (KAN-52 Problem 3) > handles keyboard navigation and outside clicks on share export popover menu (KAN-372)
@@ -897,9 +894,13 @@ stderr | src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx > IssueSurfa
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx (15 tests) 1587ms
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx (15 tests) 1561ms
    ✓ IssueSurface split mode (KAN-52 Problem 3) (15)
-     ✓ split mode description editor formatting tools and quick-props state select work cleanly 423ms
+     ✓ split mode description editor formatting tools and quick-props state select work cleanly 443ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
@@ -1294,18 +1295,22 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer 
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer/IssueSurface.test.tsx (76 tests) 5500ms
-   ✓ IssueSurface (76)
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > resets hasOutsideDismissedRef when reopening peek for the same issueKey after whitespace dismiss
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/drawer/IssueSurface.test.tsx (77 tests) 5537ms
+   ✓ IssueSurface (77)
      ✓ Live Persistence & Backend Normalization (KANBA-165) (20)
-       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 405ms
-       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 328ms
+       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 420ms
+       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 336ms
      ✓ getIssueAttachments helper and split-section-attachments (12)
-       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 616ms
+       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 590ms
 
  Test Files  7 passed (7)
-      Tests  178 passed (178)
-   Start at  02:22:46
-   Duration  7.62s (tests 49%, environment 33%, import 14%, transform 2%, worker 2%)
+      Tests  179 passed (179)
+   Start at  02:38:48
+   Duration  7.64s (tests 49%, environment 34%, import 13%, transform 2%, worker 2%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|---------------------
