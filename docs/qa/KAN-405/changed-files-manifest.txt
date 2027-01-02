@@ -1,6 +1,6 @@
 8d68884757a7d8f86ed8e6ec83b06c3e4f0116bb327e0dcdc020abe8a050e4ee  ./api-specialist-review.md
 cdbfd6136c2620f85c8872a780811780001b3bce34425406406cabd28e13a251  ./build-check.txt
-3b49957cb81f3b772ea42d21b6d1bf3e73ae56d0ce370d863616425624b7eaaf  ./git-diff.patch
+12adf6da14caf473344b1876ae3c814addd8abc6eab0cf28e3c743bfb8620afd  ./git-diff.patch
 266617200222627eab949ba8d462450779cc7e540e7706bda128b6ec0020bfac  ./message-to-reality-checker.md
 16dc7a1815d87a658864f9bd046bf8cb6f4afad838c0a7049febf72aeaa79daa  ./reality-checker-report.md
 417895436d188b44042900d7466a833fd4c37b18e3bf0dea0f287d2a7a738891  ./screenshots/01-desktop-1440x900-light.png

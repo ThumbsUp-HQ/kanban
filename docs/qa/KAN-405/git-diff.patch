@@ -13397,7 +13397,7 @@ index 00000000..40f86829
 +        const baseDnInput = page.locator('#card-base-dn');
 +        if (await baseDnInput.count()) await baseDnInput.fill('dc=planetexpress,dc=com');
 +        const passInput = page.locator('#card-secret');
-+        if (await passInput.count()) await passInput.fill('GoodNewsEveryone');
++        if (await passInput.count()) await passInput.fill('<REDACTED_SYNTHETIC_LDAP_PASSWORD>');
 +
 +        // Expand advanced section and populate pinned CA PEM
 +        const advBtn = page.locator('[data-testid="auth-advanced-section"] button, .auth-advanced-toggle').first();
@@ -21877,7 +21877,7 @@ index 00000000..df4bb7be
 +    def _seed_directory(self) -> None:
 +        # Bind user
 +        admin_dn = "cn=admin,dc=planetexpress,dc=com"
-+        self.passwords[admin_dn] = "GoodNewsEveryone"
++        self.passwords[admin_dn] = "<REDACTED_SYNTHETIC_LDAP_PASSWORD>"
 +        self.directory[admin_dn] = {
 +            "objectclass": [b"top", b"person", b"organizationalPerson"],
 +            "cn": [b"admin"],

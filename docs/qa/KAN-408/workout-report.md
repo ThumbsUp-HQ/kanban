@@ -16,7 +16,7 @@ Key results:
 1. **Local Admin + WebAuthn + TOTP + Break-Glass Lockout Guard:** Proved Passkey registration and assertion with rp.name = "👍kanban" and ASCII FQDN rp.id = "127.0.0.1". Enrolled TOTP and stepped up to AAL2. Redeemed single-use recovery code and regenerated 10 fresh codes. Proved HTTP 409 LOCKOUT_PREVENTED when attempting to disable the last active administrator card.
 2. **LDAPS / StartTLS Handshake + Organic 2-Hop AD Group Sync + Dirty-Drawer WebSudo Replay:** Proved test-draft handshake rejects untrusted root CA and invalid bind credentials, while pinned CA PEM succeeds on StartTLS (10389) and LDAPS (10636). Hermes Conrad logged in via LDAPS, and organic directory search synchronized 2-hop group nesting (Delivery Subteam -> Bureaucrats Parent -> WORKSPACE_MEMBER) into PostgreSQL with closure depth >= 2 (zero manual SQL insertion). Expired WebSudo session mid-edit triggered HTTP 403 AAL2_STALE, and in-modal recovery code verification completed replay on first attempt (HTTP 200 OK) preserving typed inputs.
 3. **OIDC PKCE Login + Account Linking + Unverified Email Block (403):** Executed OIDC PKCE S256 login with verified email auto-provisioning and identity linking. Proved unverified email assertion (email_verified: false) is rejected with HTTP 403 EMAIL_NOT_VERIFIED.
-4. **Custom RBAC Policy Builder & Capability Enforcement:** Created custom role "Quality Auditor Lead" (#10b981) granting issue:view and issue:comment. Philip J. Fry logged in: reading issue KAN-1 (HTTP 200 OK) and posting comment (HTTP 201 Created) succeeded; delete-preview (HTTP 403 INSUFFICIENT_CAPABILITY), deletion (HTTP 403 INSUFFICIENT_CAPABILITY), and administrative role creation (HTTP 403 FORBIDDEN) were strictly blocked.
+4. **Custom RBAC Policy Builder & Capability Enforcement:** Created custom role "Quality Auditor Lead" (#10b981) granting `issue:view` and `issue:comment`. Philip J. Fry logged in: reading issue KAN-1 (HTTP 200 OK) and posting comment (HTTP 201 Created) succeeded; delete-preview (HTTP 403 INSUFFICIENT_CAPABILITY), deletion (HTTP 403 INSUFFICIENT_CAPABILITY), and administrative role creation (HTTP 403 FORBIDDEN) were strictly blocked. Note: Fry also held the built-in `WORKSPACE_MEMBER` role binding, so his effective unioned `KAN-1` permissions still included `EDIT`, `TRANSITION`, `LINK`, and `issue:create` (see Security Audit Reconciliation below).
 5. **Zero-Mock Screenshots:** Captured all 11 multi-viewport screenshots across 5 standard viewports (1440x900 light/dark, 1024x768, 768x1024, 390x844) with 0 console errors, 0 page errors, and 0 server 5xx errors.
 
 ---
@@ -39,7 +39,7 @@ Key results:
 
 ### Verbatim HTTP Wire Exchanges
 
-The following wire exchanges were recorded via httpx event hooks during live execution and scrubbed via `kanban.security.scrubber.scrub_text`. Full transcript is preserved in `docs/qa/KAN-408/workout-transcript.txt`.
+The following wire exchanges were recorded via httpx event hooks during live execution. An earlier revision of this report inaccurately stated that `kanban.security.scrubber.scrub_text` had automatically redacted the full transcript. In reality, while `KAN-963` hardened `kanban/security/scrubber.py` (evasion stripping, terminated OSC scanning, RFC 7617 Basic Auth checks, cookie header/KV guards, signed-URL parameter guards including `otpauth://` `?secret=`, env assignments, and push protection), `scrub_text` does not automatically redact structured JSON/header fields such as `password`, escaped `bind_dn_password`, `secret_base32`, JSON `secret` / `client_secret`, 6-digit TOTP `code`, MFA recovery codes, `X-Csrf-Token`, JSON `csrf_token`, `kb_del_*` confirmation tokens, or OAuth `code`/`state` query parameters. All of those values (plus internal host identifiers) were manually scrubbed under `KAN-978`, and runtime scrubber coverage for the remaining structured fields requires dedicated follow-up hardening. Full scrubbed transcript is preserved in `docs/qa/KAN-408/workout-transcript.txt`.
 
 #### Workout 1: Local Admin + Passkey + TOTP + Recovery Codes + Break-Glass Lockout Guard
 
@@ -602,6 +602,19 @@ d3b4f4421e8e   pgvector/pgvector:pg16@sha256:0dd3149a06e4579a0d70d8fef9945636cd5
 ```
 
 Zero temporary companion containers or orphaned processes remain running. Ports 18408, 10389, 10636, and 18081 are completely free.
+
+---
+
+### Security Audit Reconciliation & Follow-Ups (`SEC-SECDOCS-005` / `KAN-978`)
+
+1. **Transcript Redaction Accuracy & `KAN-963` Cross-Reference:**
+   - The original `KAN-408` report committed unredacted synthetic workout credentials (`password`, escaped `bind_dn_password`, `__Host-kb_session`/`kb_session`, `__Host-kb_csrf`/`kb_csrf`/`X-Csrf-Token`/JSON `csrf_token`, `otpauth://` URI + Base32 TOTP seed + 6-digit code, all 32 MFA recovery codes and prefix sample, OIDC `secret`, and OAuth `code`/`state`). Those values are now replaced with `<REDACTED>` under `KAN-978` (and the synthetic Futurama LDAP bind password literals in `docs/qa/KAN-408/git-diff.patch:2793,4710` with `<REDACTED_SYNTHETIC_LDAP_PASSWORD>`).
+   - `KAN-963` hardened `kanban/security/scrubber.py` and `kanban/security/push_protection.py` for cookie headers/KV pairs, evasion stripping, signed URLs (including `otpauth://` `?secret=`), RFC 7617 Basic Auth, and uppercase env assignments. Structured JSON/header credentials listed above remain outside `scrub_text`'s automatic rules and should be tracked in a dedicated runtime scrubber ticket if automatic transcript scrubbing of structured HTTP bodies is required.
+2. **Fry `WORKSPACE_MEMBER` RBAC Reconciliation:**
+   - Workout 4 claimed `Quality Auditor Lead` (`issue:view`, `issue:comment`) proved read-only/comment-only restriction, but the captured `GET /api/v1/issues/KAN-1` response shows Fry holding `capabilities: ["VIEW","COMMENT","EDIT","TRANSITION","LINK"]` and `issue_permissions` including `issue:create`, `issue:link`, `issue:move_rank`, `issue:transition`, and `issue:copy`.
+   - Root cause in code: Fry already held the built-in `WORKSPACE_MEMBER` binding. `_RBAC_ROLE_CAPABILITY_MAP["WORKSPACE_MEMBER"]` (`kanban/security/access_manifest.py:323-330`) grants `VIEW | COMMENT | EDIT | TRANSITION | LINK`, and `DEFAULT_BUILTIN_ROLE_PERMISSIONS["WORKSPACE_MEMBER"]` (`kanban/security/granular_permissions.py:149-160,292-294`) unions `issue:create`, `issue:view`, `issue:comment`, `issue:transition`, `issue:move_rank`, `issue:link`, `issue:copy`, and `FIELD_PERMISSIONS` with any custom role `ALLOW` grants. Only `DELETE`, `SHARE`, and `ADMIN` were absent, explaining the HTTP `403` responses on delete-preview, delete, and admin role creation.
+3. **Git History Purge (`git filter-repo`) - Deferred Operator Decision:**
+   - Scrubbing working-tree files does not remove old workout fixture credentials or internal host literals from historical commits (or from historical QA patches). Executing `git filter-repo` to rewrite Git history and coordinate force-pushes across remotes/mirrors is explicitly deferred and **decision-gated for the operator** (never force-push `main` without explicit operator approval).
 
 ---
 
