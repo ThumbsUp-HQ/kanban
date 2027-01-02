@@ -38,7 +38,16 @@ from agent.providers.base import (
     ChatTurnRequest,
     ChatTurnResponse,
 )
-from agent.providers.errors import ProviderTimeout
+from agent.providers.errors import (
+    EgressDenied,
+    ProviderHTTPError,
+    ProviderPolicyError,
+    ProviderProtocolError,
+    ProviderSafetyBlock,
+    ProviderSchemaError,
+    ProviderTimeout,
+    ProviderUnavailable,
+)
 from agent.tools.mcp_read_tools import EphemeralMcpReadToolkit
 from agent.tools.repo_tools import BareGitRepoToolkit
 from agent.tools.schemas import REPO_TOOL_DEFINITIONS
@@ -857,6 +866,7 @@ async def test_final_verdict_turn_uses_full_watermark_and_scaled_digest_bytes(
         # Final verdict turn must NOT halve effective_watermark_tokens.
         assert final_call["watermark_tokens"] == mid_call["watermark_tokens"]
         assert final_call["keep_recent_turns"] == 3
+        assert mid_call["max_digest_bytes"] == expected_digest_bytes
         assert final_call["max_digest_bytes"] == expected_digest_bytes
         if num_ctx is not None:
             budget = compute_context_budgets(num_ctx)
@@ -864,3 +874,547 @@ async def test_final_verdict_turn_uses_full_watermark_and_scaled_digest_bytes(
             assert final_call["watermark_tokens"] + 250 < budget.prompt_budget_tokens
         assert provider.final_request is not None
         assert provider.final_request.tools == ()
+
+
+def _valid_approve_payload() -> str:
+    return json.dumps(
+        {
+            "schema": "kb-transition-verdict/v1",
+            "decision": "approve",
+            "grade": "A",
+            "reason_markdown": (
+                "Forensically inspected src/app.py directly via repo_read_file alongside "
+                "committed verification proof artifacts; all DoD clauses verified cleanly."
+            ),
+            "cited_files": ["src/app.py"],
+            "dod_checks": [
+                "DoD 1: Verified primary implementation in src/app.py via repo_read_file -> PASS"
+            ],
+            "adversarial_checks": [
+                "Cross-checked committed proof manifest against live HEAD src/app.py (zero drift)"
+            ],
+        }
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ProviderHTTPError("Gateway Timeout", status=504, code="UPSTREAM_5XX"),
+        ProviderUnavailable("Provider offline"),
+        ProviderPolicyError("Policy violation"),
+        EgressDenied("Egress blocked"),
+        ProviderSafetyBlock("Safety filter triggered"),
+        RuntimeError("unexpected runtime fault"),
+        ProviderProtocolError("stream exceeded cap", code="STREAM_TOO_LARGE"),
+        ProviderProtocolError("line exceeded cap", code="LINE_TOO_LARGE"),
+        ProviderProtocolError("redirect refused", code="REDIRECT_REFUSED"),
+    ],
+    ids=[
+        "http-504",
+        "unavailable",
+        "policy-error",
+        "egress-denied",
+        "safety-block",
+        "runtime-error",
+        "stream-too-large",
+        "line-too-large",
+        "redirect-refused",
+    ],
+)
+async def test_final_verdict_turn_propagates_non_schema_faults(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    exc: Exception,
+) -> None:
+    """Non-schema provider/runtime and hard protocol faults propagate without repair or Grade F."""
+    fail_closed_called = False
+    real_fail_closed = in_app_sdk._build_fail_closed_verdict
+
+    def _spy_fail_closed(*args: Any, **kwargs: Any) -> Any:
+        nonlocal fail_closed_called
+        fail_closed_called = True
+        return real_fail_closed(*args, **kwargs)
+
+    monkeypatch.setattr(in_app_sdk, "_build_fail_closed_verdict", _spy_fail_closed)
+
+    bare_path, head_sha = _create_bare_repo(tmp_path, {"src/app.py": "ok = True\n"})
+    ctx = build_transition_context(
+        {
+            "id": "exec-final-fault",
+            "project_key": "KAN",
+            "from_state": "In Review",
+            "to_state": "Done",
+        },
+        {
+            "key": "KAN-963",
+            "summary": "Final verdict fault propagation",
+            "description_markdown": "Desc",
+        },
+        {"slug": "reality-checker", "repo_access_mode": "read-only"},
+        RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+
+    class _FaultOnFinalProvider:
+        def __init__(self) -> None:
+            self.verdict_calls = 0
+
+        async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+            if req.response_model is not None:
+                self.verdict_calls += 1
+                raise exc
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content="done"),
+                raw_content="done",
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=1.0,
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+
+    provider = _FaultOnFinalProvider()
+    harness = InAppSdkHarness(max_turns=1)
+    with pytest.raises(type(exc)):
+        await harness._run_tool_loop(
+            provider,
+            ctx,
+            model_name="test-model",
+            system_prompt="Check",
+            user_message=ctx.yaml_bytes.decode("utf-8"),
+            agent_slug="reality-checker",
+            cutoff_ms=300_000,
+            tools=REPO_TOOL_DEFINITIONS,
+            repo_toolkit=None,
+            mcp_toolkit=EphemeralMcpReadToolkit(None, None),
+        )
+
+    assert provider.verdict_calls == 1
+    assert fail_closed_called is False
+    assert ctx.transcript_collector is not None
+    assert ctx.transcript_collector.harness_metadata["llm_turn_count"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "repair_exc",
+    [
+        ProviderHTTPError("Gateway Timeout", status=504, code="UPSTREAM_5XX"),
+        ProviderUnavailable("Provider offline"),
+        RuntimeError("unexpected repair fault"),
+        ProviderProtocolError("redirect refused", code="REDIRECT_REFUSED"),
+    ],
+    ids=["http-504", "unavailable", "runtime-error", "redirect-refused"],
+)
+async def test_repair_turn_propagates_non_schema_faults(
+    tmp_path: Path,
+    repair_exc: Exception,
+) -> None:
+    """KAN-963 repro: invalid JSON on final turn + provider fault on repair raises, not Grade F."""
+    bare_path, head_sha = _create_bare_repo(tmp_path, {"src/app.py": "ok = True\n"})
+    ctx = build_transition_context(
+        {
+            "id": "exec-repair-fault",
+            "project_key": "KAN",
+            "from_state": "In Review",
+            "to_state": "Done",
+        },
+        {
+            "key": "KAN-963",
+            "summary": "Repair turn fault propagation",
+            "description_markdown": "Desc",
+        },
+        {"slug": "reality-checker", "repo_access_mode": "read-only"},
+        RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+
+    class _InvalidThenFaultProvider:
+        def __init__(self) -> None:
+            self.verdict_calls = 0
+
+        async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+            if req.response_model is not None:
+                self.verdict_calls += 1
+                if self.verdict_calls == 1:
+                    return ChatTurnResponse(
+                        message=ChatMessage(role="assistant", content="not valid json"),
+                        raw_content="not valid json",
+                        done_reason="stop",
+                        ttft_ms=1.0,
+                        total_latency_ms=1.0,
+                        prompt_tokens=10,
+                        completion_tokens=5,
+                    )
+                raise repair_exc
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content="done"),
+                raw_content="done",
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=1.0,
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+
+    provider = _InvalidThenFaultProvider()
+    harness = InAppSdkHarness(max_turns=1)
+    with pytest.raises(type(repair_exc)):
+        await harness._run_tool_loop(
+            provider,
+            ctx,
+            model_name="test-model",
+            system_prompt="Check",
+            user_message=ctx.yaml_bytes.decode("utf-8"),
+            agent_slug="reality-checker",
+            cutoff_ms=300_000,
+            tools=REPO_TOOL_DEFINITIONS,
+            repo_toolkit=None,
+            mcp_toolkit=EphemeralMcpReadToolkit(None, None),
+        )
+
+    assert provider.verdict_calls == 2
+    assert ctx.transcript_collector is not None
+    assert ctx.transcript_collector.harness_metadata["llm_turn_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_run_records_error_and_releases_budget_on_repair_http_504(tmp_path: Path) -> None:
+    """InAppSdkHarness.run() records outcome=error, UPSTREAM_5XX, and releases budget."""
+    bare_path, head_sha = _create_bare_repo(tmp_path, {"src/app.py": "ok = True\n"})
+    budget = _SpyBudgetEnforcer()
+
+    class _Kan963ReproProvider:
+        def __init__(self) -> None:
+            self.verdict_calls = 0
+
+        async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+            if req.response_model is not None:
+                self.verdict_calls += 1
+                if self.verdict_calls == 1:
+                    return ChatTurnResponse(
+                        message=ChatMessage(role="assistant", content="{broken"),
+                        raw_content="{broken",
+                        done_reason="stop",
+                        ttft_ms=1.0,
+                        total_latency_ms=1.0,
+                        prompt_tokens=10,
+                        completion_tokens=5,
+                    )
+                msg = "Gateway Timeout"
+                raise ProviderHTTPError(msg, status=504, code="UPSTREAM_5XX")
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content="done"),
+                raw_content="done",
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=1.0,
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+
+    provider = _Kan963ReproProvider()
+    harness = InAppSdkHarness(
+        provider=provider,
+        budget_enforcer=budget,  # type: ignore[arg-type]
+        max_turns=1,
+    )
+    agent_def = {
+        "slug": "reality-checker",
+        "workspace_id": uuid.uuid4(),
+        "provider_config_id": uuid.uuid4(),
+        "repo_access_mode": "read-only",
+        "timeout_ms": 300_000,
+    }
+    ctx = build_transition_context(
+        {
+            "id": str(uuid.uuid4()),
+            "project_key": "KAN",
+            "from_state": "In Review",
+            "to_state": "Done",
+        },
+        {"key": "KAN-963", "summary": "KAN-963 repro", "description_markdown": "Desc"},
+        agent_def,
+        RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+
+    with pytest.raises(ProviderHTTPError) as exc_info:
+        await harness.run(ctx, agent_def)
+
+    assert exc_info.value.status == 504
+    assert exc_info.value.code == "UPSTREAM_5XX"
+    assert provider.verdict_calls == 2
+    assert len(budget.reserved) == 1
+    assert budget.released == [budget.reserved[0]]
+    assert budget.settled == []
+    assert ctx.transcript_collector is not None
+    assert ctx.transcript_collector.outcome_status == "error"
+    assert ctx.transcript_collector.error_code == "UPSTREAM_5XX"
+    assert ctx.transcript_collector.harness_metadata["llm_turn_count"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "first_fault",
+    [
+        "not json at all",
+        "[]",
+        ProviderSchemaError("schema mismatch"),
+        ProviderProtocolError("malformed chunk", code="MALFORMED_CHUNK"),
+    ],
+    ids=["invalid-json", "non-dict-json", "schema-error", "recoverable-protocol-error"],
+)
+async def test_genuine_output_errors_repair_once_and_succeed(
+    tmp_path: Path,
+    first_fault: str | Exception,
+) -> None:
+    """Genuine model output/schema errors trigger 1 repair turn and succeed when repaired."""
+    bare_path, head_sha = _create_bare_repo(tmp_path, {"src/app.py": "ok = True\n"})
+    ctx = build_transition_context(
+        {
+            "id": "exec-repair-ok",
+            "project_key": "KAN",
+            "from_state": "In Review",
+            "to_state": "Done",
+        },
+        {"key": "KAN-963", "summary": "Repair succeeds", "description_markdown": "Desc"},
+        {"slug": "reality-checker", "repo_access_mode": "read-only"},
+        RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+
+    class _RepairSucceedsProvider:
+        def __init__(self) -> None:
+            self.verdict_calls = 0
+
+        async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+            if req.response_model is not None:
+                self.verdict_calls += 1
+                if self.verdict_calls == 1:
+                    if isinstance(first_fault, Exception):
+                        raise first_fault
+                    return ChatTurnResponse(
+                        message=ChatMessage(role="assistant", content=first_fault),
+                        raw_content=first_fault,
+                        done_reason="stop",
+                        ttft_ms=1.0,
+                        total_latency_ms=1.0,
+                        prompt_tokens=10,
+                        completion_tokens=5,
+                    )
+                good = _valid_approve_payload()
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content=good),
+                    raw_content=good,
+                    done_reason="stop",
+                    ttft_ms=1.0,
+                    total_latency_ms=1.0,
+                    prompt_tokens=12,
+                    completion_tokens=8,
+                )
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content="done"),
+                raw_content="done",
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=1.0,
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+
+    provider = _RepairSucceedsProvider()
+    harness = InAppSdkHarness(max_turns=1)
+    parsed, _raw, _p, _c = await harness._run_tool_loop(
+        provider,
+        ctx,
+        model_name="test-model",
+        system_prompt="Check",
+        user_message=ctx.yaml_bytes.decode("utf-8"),
+        agent_slug="reality-checker",
+        cutoff_ms=300_000,
+        tools=REPO_TOOL_DEFINITIONS,
+        repo_toolkit=None,
+        mcp_toolkit=EphemeralMcpReadToolkit(None, None),
+    )
+
+    assert provider.verdict_calls == 2
+    assert parsed.decision == "approve"
+    assert ctx.transcript_collector is not None
+    assert ctx.transcript_collector.harness_metadata["final_verdict"]["repaired"] is True
+    assert ctx.transcript_collector.harness_metadata["final_verdict"]["fail_closed"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "not json at all",
+        "[]",
+        ProviderSchemaError("schema mismatch"),
+        ProviderProtocolError("malformed chunk", code="MALFORMED_CHUNK"),
+    ],
+    ids=["invalid-json", "non-dict-json", "schema-error", "recoverable-protocol-error"],
+)
+async def test_double_output_errors_fail_closed_grade_f(
+    tmp_path: Path,
+    fault: str | Exception,
+) -> None:
+    """Two consecutive genuine output/schema errors fail closed with reject / Grade F."""
+    bare_path, head_sha = _create_bare_repo(tmp_path, {"src/app.py": "ok = True\n"})
+    ctx = build_transition_context(
+        {
+            "id": "exec-double-bad",
+            "project_key": "KAN",
+            "from_state": "In Review",
+            "to_state": "Done",
+        },
+        {"key": "KAN-963", "summary": "Double bad output", "description_markdown": "Desc"},
+        {"slug": "reality-checker", "repo_access_mode": "read-only"},
+        RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+
+    class _AlwaysBadOutputProvider:
+        def __init__(self) -> None:
+            self.verdict_calls = 0
+
+        async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+            if req.response_model is not None:
+                self.verdict_calls += 1
+                if isinstance(fault, Exception):
+                    raise fault
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content=fault),
+                    raw_content=fault,
+                    done_reason="stop",
+                    ttft_ms=1.0,
+                    total_latency_ms=1.0,
+                    prompt_tokens=10,
+                    completion_tokens=5,
+                )
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content="done"),
+                raw_content="done",
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=1.0,
+                prompt_tokens=10,
+                completion_tokens=5,
+            )
+
+    provider = _AlwaysBadOutputProvider()
+    harness = InAppSdkHarness(max_turns=1)
+    parsed, _raw, _p, _c = await harness._run_tool_loop(
+        provider,
+        ctx,
+        model_name="test-model",
+        system_prompt="Check",
+        user_message=ctx.yaml_bytes.decode("utf-8"),
+        agent_slug="reality-checker",
+        cutoff_ms=300_000,
+        tools=REPO_TOOL_DEFINITIONS,
+        repo_toolkit=None,
+        mcp_toolkit=EphemeralMcpReadToolkit(None, None),
+    )
+
+    assert provider.verdict_calls == 2
+    assert parsed.decision == "reject"
+    assert parsed.grade == "F"
+    assert ctx.transcript_collector is not None
+    assert ctx.transcript_collector.harness_metadata["final_verdict"]["fail_closed"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ProviderProtocolError("redirect refused", code="REDIRECT_REFUSED"),
+        ProviderProtocolError("stream too large", code="STREAM_TOO_LARGE"),
+        ProviderProtocolError("line too large", code="LINE_TOO_LARGE"),
+        ProviderHTTPError("Gateway Timeout", status=504, code="UPSTREAM_5XX"),
+    ],
+    ids=["redirect-refused", "stream-too-large", "line-too-large", "http-504"],
+)
+async def test_non_tool_structured_verdict_reraises_hard_errors(exc: Exception) -> None:
+    """Non-tool structured verdict path re-raises hard protocol errors and ProviderHTTPError."""
+    budget = _SpyBudgetEnforcer()
+
+    class _StructuredOnlyProvider:
+        async def generate_structured(self, req: Any) -> Any:
+            raise exc
+
+    harness = InAppSdkHarness(
+        provider=_StructuredOnlyProvider(),  # type: ignore[arg-type]
+        budget_enforcer=budget,  # type: ignore[arg-type]
+    )
+    agent_def = {
+        "slug": "reality-checker",
+        "workspace_id": uuid.uuid4(),
+        "provider_config_id": uuid.uuid4(),
+        "repo_access_mode": "none",
+        "timeout_ms": 60_000,
+    }
+    ctx = build_transition_context(
+        {
+            "id": str(uuid.uuid4()),
+            "project_key": "KAN",
+            "from_state": "In Review",
+            "to_state": "Done",
+        },
+        {"key": "KAN-963", "summary": "Structured hard error", "description_markdown": "Desc"},
+        agent_def,
+    )
+
+    with pytest.raises(type(exc)):
+        await harness.run(ctx, agent_def)
+
+    assert len(budget.reserved) == 1
+    assert budget.released == [budget.reserved[0]]
+    assert ctx.transcript_collector is not None
+    assert ctx.transcript_collector.outcome_status == "error"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "exc",
+    [
+        ValueError("invalid json"),
+        TypeError("expected dict"),
+        ProviderSchemaError("schema mismatch"),
+    ],
+    ids=["value-error", "type-error", "schema-error"],
+)
+async def test_non_tool_structured_verdict_still_fails_closed_on_schema_errors(
+    exc: Exception,
+) -> None:
+    """Non-tool structured verdict path still fails closed on ValueError/TypeError/SchemaError."""
+
+    class _StructuredSchemaFailProvider:
+        async def generate_structured(self, req: Any) -> Any:
+            raise exc
+
+    harness = InAppSdkHarness(
+        provider=_StructuredSchemaFailProvider(),  # type: ignore[arg-type]
+    )
+    agent_def = {
+        "slug": "reality-checker",
+        "workspace_id": uuid.uuid4(),
+        "provider_config_id": uuid.uuid4(),
+        "repo_access_mode": "none",
+        "timeout_ms": 60_000,
+    }
+    ctx = build_transition_context(
+        {
+            "id": str(uuid.uuid4()),
+            "project_key": "KAN",
+            "from_state": "In Review",
+            "to_state": "Done",
+        },
+        {"key": "KAN-963", "summary": "Structured schema error", "description_markdown": "Desc"},
+        agent_def,
+    )
+
+    raw_output = await harness.run(ctx, agent_def)
+    result = parse_verdict_output(raw_output, ctx)
+    assert result.decision.decision == "reject"
+    assert result.decision.grade == "F"
+    assert ctx.transcript_collector is not None
+    assert ctx.transcript_collector.harness_metadata["final_verdict"]["fail_closed"] is True

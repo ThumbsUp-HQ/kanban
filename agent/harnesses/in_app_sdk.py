@@ -140,6 +140,21 @@ CODE_TOOL_NOT_PERMITTED: Final[str] = "TOOL_NOT_PERMITTED"
 FATAL_POLICY_CODES: Final[frozenset[str]] = frozenset(
     {"TOOL_NOT_PERMITTED", "MCP_CALL_CAP_EXCEEDED", "TOOL_LOOP_LIMIT_EXCEEDED"}
 )
+_HARD_PROTOCOL_ERROR_CODES: Final[frozenset[str]] = frozenset(
+    {"STREAM_TOO_LARGE", "LINE_TOO_LARGE", "REDIRECT_REFUSED"}
+)
+_HIGH_DIGEST_WATERMARK_TOKENS: Final[int] = 16_384
+_MID_DIGEST_WATERMARK_TOKENS: Final[int] = 8_192
+
+
+def _scaled_max_digest_bytes(watermark_tokens: int | None) -> int:
+    """Scale compressed tool digest byte cap with the effective context watermark."""
+    if watermark_tokens is not None and watermark_tokens >= _HIGH_DIGEST_WATERMARK_TOKENS:
+        return 2_048
+    if watermark_tokens is not None and watermark_tokens >= _MID_DIGEST_WATERMARK_TOKENS:
+        return 1_024
+    return 512
+
 
 HARDENED_GATE_PREAMBLE: Final[str] = (
     "You are an autonomous transition gate evaluator for the Kanban platform.\n"
@@ -1688,13 +1703,11 @@ class InAppSdkHarness:
                 deadline_reserve_hit = True
                 break
             turn_ttft_ms = max(1, min(_MAX_TTFT_DEADLINE_MS, int(tool_loop_cutoff_ms - elapsed_ms)))
-            # Mid-loop keeps max_digest_bytes=512 for token efficiency; expanded
-            # _STRUCTURAL_RE and tail preservation retain repo_tree/summaries/EXIT= automatically.
             compressed_msgs, comp_stats = compress_older_tool_messages(
                 messages,
                 keep_recent_turns=1,
                 active_tool_byte_budget=effective_turn_byte_budget,
-                max_digest_bytes=512,
+                max_digest_bytes=_scaled_max_digest_bytes(effective_watermark_tokens),
                 delimiter=ctx.delimiter,
                 watermark_tokens=effective_watermark_tokens,
                 measured_prompt_tokens=last_measured_prompt_tokens,
@@ -1719,7 +1732,7 @@ class InAppSdkHarness:
                     )
                 )
             except ProviderProtocolError as exc:
-                if exc.code not in {"STREAM_TOO_LARGE", "LINE_TOO_LARGE", "REDIRECT_REFUSED"}:
+                if exc.code not in _HARD_PROTOCOL_ERROR_CODES:
                     elapsed_after_ms = (time.perf_counter() - t_loop_start) * 1000.0
                     if (
                         not retried_malformed
@@ -2240,13 +2253,7 @@ class InAppSdkHarness:
         # Final verdict turn has tools=(), so full effective_watermark_tokens is safe
         # (already bounded by ctx - max_output and effective_tool_byte_budget // 3).
         verdict_watermark = effective_watermark_tokens
-        _high_wm, _mid_wm = 16_384, 8_192
-        if verdict_watermark is not None and verdict_watermark >= _high_wm:
-            verdict_max_digest_bytes = 2_048
-        elif verdict_watermark is not None and verdict_watermark >= _mid_wm:
-            verdict_max_digest_bytes = 1_024
-        else:
-            verdict_max_digest_bytes = 512
+        verdict_max_digest_bytes = _scaled_max_digest_bytes(verdict_watermark)
         compressed_final, final_comp_stats = compress_older_tool_messages(
             messages,
             keep_recent_turns=3,
@@ -2267,124 +2274,145 @@ class InAppSdkHarness:
         repaired_flag = False
         fail_closed_flag = False
         try:
-            final = await provider.chat_turn(
-                ChatTurnRequest(
-                    model=model_name,
-                    messages=tuple(messages),
-                    tools=(),
-                    response_model=verdict_schema,
-                    max_output_tokens=max_output_tokens,
-                    num_ctx=num_ctx,
-                    think=think,
-                    ttft_deadline_ms=final_ttft_ms,
-                    metadata=metadata,
+            try:
+                final = await provider.chat_turn(
+                    ChatTurnRequest(
+                        model=model_name,
+                        messages=tuple(messages),
+                        tools=(),
+                        response_model=verdict_schema,
+                        max_output_tokens=max_output_tokens,
+                        num_ctx=num_ctx,
+                        think=think,
+                        ttft_deadline_ms=final_ttft_ms,
+                        metadata=metadata,
+                    )
                 )
-            )
-            llm_turn_count += 1
-            p_tok += final.prompt_tokens
-            c_tok += final.completion_tokens
-            _record_provider_malformed_retries(collector, final)
-            raw = final.raw_content or final.message.content
-            if collector is not None:
-                collector.add_tokens(final.prompt_tokens, final.completion_tokens)
-                final_meta = (
-                    {"thinking": _scrub_thinking_text(ctx, final.message.thinking)}
-                    if final.message.thinking and final.message.thinking.strip()
-                    else None
-                )
-                collector.record_message(
-                    "assistant", raw, turn_index=final_turn_idx, metadata=final_meta
-                )
-            parsed, norm_raw = _normalize_and_validate_verdict(
-                raw,
-                ctx,
-                require_passing_grade=effective_is_rc,
-                fallback_cited_files=pre_final_cited_files,
-            )
-        except ProviderTimeout:
-            if collector is not None:
-                collector.harness_metadata["llm_turn_count"] = llm_turn_count
-            raise
-        except (ProviderProtocolError, ProviderSchemaError, ValueError, Exception) as first_exc:  # noqa: BLE001
-            rem_ms = cutoff_ms - ((time.perf_counter() - t_loop_start) * 1000.0)
-            if rem_ms >= _VERDICT_REPAIR_MIN_REMAINING_MS:
-                repair_turn_idx = final_turn_idx + 1
-                repair_prompt = (
-                    "Your final verdict failed schema validation "
-                    f"({type(first_exc).__name__}). Output ONLY a single valid JSON "
-                    "object matching kb-transition-verdict/v1 with decision ('approve' or "
-                    "'reject'), grade, and reason_markdown."
-                )
-                repair_messages = [
-                    *messages,
-                    ChatMessage(role="user", content=repair_prompt),
-                ]
+                llm_turn_count += 1
+                p_tok += final.prompt_tokens
+                c_tok += final.completion_tokens
+                _record_provider_malformed_retries(collector, final)
+                raw = final.raw_content or final.message.content
                 if collector is not None:
+                    collector.add_tokens(final.prompt_tokens, final.completion_tokens)
+                    final_meta = (
+                        {"thinking": _scrub_thinking_text(ctx, final.message.thinking)}
+                        if final.message.thinking and final.message.thinking.strip()
+                        else None
+                    )
                     collector.record_message(
-                        "user",
-                        repair_prompt,
-                        turn_index=repair_turn_idx,
-                        metadata={"synthetic": "verdict_repair_notice"},
+                        "assistant", raw, turn_index=final_turn_idx, metadata=final_meta
                     )
-                try:
-                    repair_resp = await provider.chat_turn(
-                        ChatTurnRequest(
-                            model=model_name,
-                            messages=tuple(repair_messages),
-                            tools=(),
-                            response_model=verdict_schema,
-                            max_output_tokens=max_output_tokens,
-                            num_ctx=num_ctx,
-                            think=think,
-                            ttft_deadline_ms=max(1, min(_MAX_TTFT_DEADLINE_MS, int(rem_ms))),
-                            metadata=metadata,
-                        )
-                    )
-                    llm_turn_count += 1
-                    p_tok += repair_resp.prompt_tokens
-                    c_tok += repair_resp.completion_tokens
-                    _record_provider_malformed_retries(collector, repair_resp)
-                    repair_raw = repair_resp.raw_content or repair_resp.message.content
-                    if collector is not None:
-                        collector.add_tokens(
-                            repair_resp.prompt_tokens, repair_resp.completion_tokens
-                        )
-                        repair_meta = (
-                            {"thinking": _scrub_thinking_text(ctx, repair_resp.message.thinking)}
-                            if repair_resp.message.thinking and repair_resp.message.thinking.strip()
-                            else None
-                        )
-                        collector.record_message(
-                            "assistant",
-                            repair_raw,
-                            turn_index=repair_turn_idx,
-                            metadata=repair_meta,
-                        )
-                    parsed, norm_raw = _normalize_and_validate_verdict(
-                        repair_raw,
-                        ctx,
-                        require_passing_grade=effective_is_rc,
-                        fallback_cited_files=pre_final_cited_files,
-                    )
-                    repaired_flag = True
-                except ProviderTimeout:
-                    if collector is not None:
-                        collector.harness_metadata["llm_turn_count"] = llm_turn_count
+                parsed, norm_raw = _normalize_and_validate_verdict(
+                    raw,
+                    ctx,
+                    require_passing_grade=effective_is_rc,
+                    fallback_cited_files=pre_final_cited_files,
+                )
+            except (
+                ProviderProtocolError,
+                ProviderSchemaError,
+                ValueError,
+                TypeError,
+            ) as first_exc:
+                if (
+                    isinstance(first_exc, ProviderProtocolError)
+                    and first_exc.code in _HARD_PROTOCOL_ERROR_CODES
+                ):
                     raise
-                except Exception as repair_exc:  # noqa: BLE001
+                rem_ms = cutoff_ms - ((time.perf_counter() - t_loop_start) * 1000.0)
+                if rem_ms >= _VERDICT_REPAIR_MIN_REMAINING_MS:
+                    repair_turn_idx = final_turn_idx + 1
+                    repair_prompt = (
+                        "Your final verdict failed schema validation "
+                        f"({type(first_exc).__name__}). Output ONLY a single valid JSON "
+                        "object matching kb-transition-verdict/v1 with decision ('approve' or "
+                        "'reject'), grade, and reason_markdown."
+                    )
+                    repair_messages = [
+                        *messages,
+                        ChatMessage(role="user", content=repair_prompt),
+                    ]
+                    if collector is not None:
+                        collector.record_message(
+                            "user",
+                            repair_prompt,
+                            turn_index=repair_turn_idx,
+                            metadata={"synthetic": "verdict_repair_notice"},
+                        )
+                    try:
+                        repair_resp = await provider.chat_turn(
+                            ChatTurnRequest(
+                                model=model_name,
+                                messages=tuple(repair_messages),
+                                tools=(),
+                                response_model=verdict_schema,
+                                max_output_tokens=max_output_tokens,
+                                num_ctx=num_ctx,
+                                think=think,
+                                ttft_deadline_ms=max(1, min(_MAX_TTFT_DEADLINE_MS, int(rem_ms))),
+                                metadata=metadata,
+                            )
+                        )
+                        llm_turn_count += 1
+                        p_tok += repair_resp.prompt_tokens
+                        c_tok += repair_resp.completion_tokens
+                        _record_provider_malformed_retries(collector, repair_resp)
+                        repair_raw = repair_resp.raw_content or repair_resp.message.content
+                        if collector is not None:
+                            collector.add_tokens(
+                                repair_resp.prompt_tokens, repair_resp.completion_tokens
+                            )
+                            repair_meta = (
+                                {
+                                    "thinking": _scrub_thinking_text(
+                                        ctx, repair_resp.message.thinking
+                                    )
+                                }
+                                if repair_resp.message.thinking
+                                and repair_resp.message.thinking.strip()
+                                else None
+                            )
+                            collector.record_message(
+                                "assistant",
+                                repair_raw,
+                                turn_index=repair_turn_idx,
+                                metadata=repair_meta,
+                            )
+                        parsed, norm_raw = _normalize_and_validate_verdict(
+                            repair_raw,
+                            ctx,
+                            require_passing_grade=effective_is_rc,
+                            fallback_cited_files=pre_final_cited_files,
+                        )
+                        repaired_flag = True
+                    except (
+                        ProviderProtocolError,
+                        ProviderSchemaError,
+                        ValueError,
+                        TypeError,
+                    ) as repair_exc:
+                        if (
+                            isinstance(repair_exc, ProviderProtocolError)
+                            and repair_exc.code in _HARD_PROTOCOL_ERROR_CODES
+                        ):
+                            raise
+                        fail_closed_flag = True
+                        parsed, norm_raw = _build_fail_closed_verdict(
+                            ctx,
+                            f"Fail-closed gate rejection: final verdict repair failed "
+                            f"({type(repair_exc).__name__}: {repair_exc}).",
+                        )
+                else:
                     fail_closed_flag = True
                     parsed, norm_raw = _build_fail_closed_verdict(
                         ctx,
-                        f"Fail-closed gate rejection: final verdict repair failed "
-                        f"({type(repair_exc).__name__}: {repair_exc}).",
+                        f"Fail-closed gate rejection: final verdict failed validation with "
+                        f"insufficient time for repair ({type(first_exc).__name__}: {first_exc}).",
                     )
-            else:
-                fail_closed_flag = True
-                parsed, norm_raw = _build_fail_closed_verdict(
-                    ctx,
-                    f"Fail-closed gate rejection: final verdict failed validation with "
-                    f"insufficient time for repair ({type(first_exc).__name__}: {first_exc}).",
-                )
+        finally:
+            if collector is not None:
+                collector.harness_metadata["llm_turn_count"] = llm_turn_count
         rc_gate_violations: list[str] = []
         if (
             not fail_closed_flag
@@ -2904,6 +2932,11 @@ class InAppSdkHarness:
                     ValueError,
                     TypeError,
                 ) as struct_exc:
+                    if (
+                        isinstance(struct_exc, ProviderProtocolError)
+                        and struct_exc.code in _HARD_PROTOCOL_ERROR_CODES
+                    ):
+                        raise
                     p_tok = c_tok = 0
                     parsed_obj, raw_json_s = _build_fail_closed_verdict(
                         ctx,
