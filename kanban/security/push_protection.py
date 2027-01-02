@@ -46,6 +46,7 @@ from kanban.security.scrubber import (
     _scan_pem_private_keys,
     _split_signed_url_trailing,
     _strip_evasion_chars_and_osc_bodies,
+    mask_fingerprint,
 )
 
 if TYPE_CHECKING:
@@ -227,62 +228,6 @@ def calculate_shannon_entropy(s: str) -> float:
         p = count / length
         entropy -= p * math.log2(p)
     return entropy
-
-
-def mask_fingerprint(secret: str) -> str:
-    """Mask secret value retaining short prefix and suffix without revealing plaintext."""
-    if not secret:
-        return ""
-    if len(secret) <= _MIN_SECRET_LENGTH:
-        return "*" * len(secret)
-
-    known_prefixes = (
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
-        "ghr_",
-        "github_pat_",
-        "glpat-",
-        "xoxb-",
-        "xoxp-",
-        "xoxa-",
-        "xoxr-",
-        "xoxs-",
-        "AIza",
-        "sk-proj-",
-        "sk-ant-api",
-        "sk-live-",
-        "sk-test-",
-        "sk-",
-        "rk_live_",
-        "rk_test_",
-        "kb_pat_",
-        "kb_eat_",
-        "kb_agt_eph_",
-        "kb_agt_val_",
-        "kb_agt_",
-        "kb_adm_",
-        "kb_doc_",
-        "kb_setup_",
-        "kb_rnr_enroll_",
-        "kb_runner_",
-        "kb_",
-        "shr_",
-        "AKIA",
-        "ASIA",
-    )
-    prefix_len = 4
-    for p in known_prefixes:
-        if secret.startswith(p):
-            prefix_len = len(p)
-            break
-
-    suffix_len = 4
-    if len(secret) <= prefix_len + suffix_len:
-        safe_p = min(prefix_len, 4)
-        return f"{secret[:safe_p]}...{secret[-2:]}"
-    return f"{secret[:prefix_len]}...{secret[-suffix_len:]}"
 
 
 _SAFE_EXTENSIONS: Final[tuple[str, ...]] = (

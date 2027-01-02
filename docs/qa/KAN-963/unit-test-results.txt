@@ -1,21 +1,23 @@
 === KAN-963 Test Suite (Un-traced, -W error, real PostgreSQL FORCE RLS) ===
-CMD: PYTHONPATH=. KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock KB_TEST_DB_PREFIX=kanban_test_kan963 /home/adamoutler/kanban/.venv/bin/pytest -q -W error -p no:cov kanban/tests/security/test_push_protection.py kanban/tests/security/test_push_protection_hardening.py kanban/tests/security/test_secret_push_protection.py kanban/tests/security/test_scrubber.py kanban/tests/security/test_scrubber_hardening.py kanban/tests/security/test_scrubber_entropy.py kanban/tests/security/test_sec_perim_006.py kanban/tests/security/test_importer_push_protection.py kanban/tests/security/test_public_shares_rls_and_scrubbing.py kanban/tests/security/test_codeql_remediation_parsers_and_ops.py kanban/tests/api/test_sec_cntweb_014.py kanban/tests/issues/test_workpad_push_protection.py kanban/tests/issues/test_issue_workpad.py kanban/tests/api/test_issue_trees.py kanban/tests/workflows/test_gate_transcripts.py
-........................................................................ [ 40%]
-........................................................................ [ 80%]
-....................................                                     [100%]
-180 passed in 16.48s
+CMD: PYTHONPATH=. KB_TEST_PGHOST=/tmp/kb-pgsock-kan963r2 KB_TEST_DB_PREFIX=kanban_test_kan963r2 /home/adamoutler/kanban/.venv/bin/pytest -q -W error -p no:cov kanban/tests/security/test_push_protection.py kanban/tests/security/test_push_protection_hardening.py kanban/tests/security/test_secret_push_protection.py kanban/tests/security/test_scrubber.py kanban/tests/security/test_scrubber_hardening.py kanban/tests/security/test_scrubber_entropy.py kanban/tests/security/test_sec_perim_006.py kanban/tests/security/test_importer_push_protection.py kanban/tests/security/test_public_shares_rls_and_scrubbing.py kanban/tests/security/test_codeql_remediation_parsers_and_ops.py kanban/tests/api/test_sec_cntweb_014.py kanban/tests/issues/test_workpad_push_protection.py kanban/tests/issues/test_issue_workpad.py kanban/tests/api/test_issue_trees.py kanban/tests/workflows/test_gate_transcripts.py
+........................................................................ [ 32%]
+........................................................................ [ 64%]
+........................................................................ [ 96%]
+.........                                                                [100%]
+225 passed in 14.02s
 PYTEST_UNTRACED_EXIT=0
 
-=== KAN-963 Branch Coverage Report (4 modified modules) ===
-........................................................................ [ 50%]
-........................................................................ [100%]
-144 passed, 4 deselected in 22.82s
+=== KAN-963 Branch Coverage Report (4 touched modules) ===
+........................................................................ [ 39%]
+........................................................................ [ 79%]
+.....................................                                    [100%]
+181 passed, 11 deselected in 25.78s
 Name                                 Stmts   Miss Branch BrPart  Cover   Missing
 --------------------------------------------------------------------------------
 kanban/issues/tree_service.py          372     10    152      8    97%   170->exit, 495, 518, 570, 632, 669, 830, 990-992, 995
 kanban/issues/workpad_service.py        70      0     16      0   100%
-kanban/security/push_protection.py     358      6    206      8    98%   319, 322, 331, 415, 424, 493, 738->736, 914->911
-kanban/security/scrubber.py            687     14    312     20    97%   120->122, 130, 163, 170, 182, 283, 439, 566, 573->564, 596->593, 713, 868, 978, 987, 1034->1036, 1058, 1064, 1091->1097, 1264, 1381->1392
+kanban/security/push_protection.py     347      6    194      8    97%   269, 272, 281, 367, 376, 455, 700->698, 879->876
+kanban/security/scrubber.py            649     12    272     15    97%   120->122, 130, 163, 178, 219-220, 364, 520, 647, 654->645, 677->674, 794, 796, 971, 1299, 1416->1427
 --------------------------------------------------------------------------------
-TOTAL                                 1487     30    686     36    97%
+TOTAL                                 1438     28    634     31    97%
 COVERAGE_EXIT=0

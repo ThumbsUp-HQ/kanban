@@ -519,3 +519,31 @@ def test_split_signed_url_trailing_peels_runs_linearly(raw: str, kept: str, trai
     start = time.perf_counter()
     assert _split_signed_url_trailing(huge) == ("a", huge[1:])
     assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "shr_",
+        "kb_agt_eph_",
+        "kb_agt_val_",
+        "kb_adm_",
+        "kb_doc_",
+        "kb_setup_",
+        "kb_rnr_enroll_",
+    ],
+)
+def test_mask_fingerprint_shared_between_scrubber_and_push_protection(prefix: str) -> None:
+    """scrubber.mask_fingerprint and push_protection.mask_fingerprint stay in sync."""
+    from kanban.security.push_protection import (  # noqa: PLC0415
+        mask_fingerprint as pp_mask_fingerprint,
+    )
+    from kanban.security.scrubber import (  # noqa: PLC0415
+        mask_fingerprint as scrubber_mask_fingerprint,
+    )
+
+    assert pp_mask_fingerprint is scrubber_mask_fingerprint
+    sample = f"{prefix}{'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6'}"
+    masked = scrubber_mask_fingerprint(sample)
+    assert masked == f"{prefix}...O5p6"
+    assert "A1b2C3d4" not in masked
