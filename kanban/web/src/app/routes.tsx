@@ -2207,16 +2207,11 @@ export function FullScreenIssueRoute(): JSX.Element {
     enabled: Boolean(issueKey),
   });
 
-  useEffect(() => {
-    if (issueKey) {
-      const prevTitle = document.title;
-      const cleanSummary = issue?.summary ? stripLeadingThumb(issue.summary) : '';
-      document.title = formatDocumentTitle(cleanSummary ? [issueKey, cleanSummary] : [issueKey]);
-      return () => {
-        document.title = prevTitle;
-      };
-    }
-  }, [issueKey, issue?.summary]);
+  const cleanSummary = issue?.summary ? stripLeadingThumb(issue.summary) : '';
+  const issueDocumentTitle = issueKey
+    ? formatDocumentTitle(cleanSummary ? [issueKey, cleanSummary] : [issueKey])
+    : null;
+  useDocumentTitle(issueDocumentTitle, { priority: 'page', enabled: Boolean(issueKey) });
 
   return <div data-testid="full-screen-route-anchor" />;
 }

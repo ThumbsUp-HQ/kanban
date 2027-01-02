@@ -1,16 +1,51 @@
+=== MAKE CHECK (7/7): make check ===
+uv run ruff check .
+All checks passed!
+uv run ruff format --check .
+5109 files already formatted
+uv run mypy
+Success: no issues found in 1973 source files
+uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1741 files, 8058 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (110 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan942-6d70f83c/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan942-6d70f83c/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+uv run python -m database.migrations.cli check-migrations --static-only
+OK: All 139 migrations valid. Single head: p6_72_customizable_rework_breaker_bounds
+MAKE_CHECK EXIT=0
+
 === TYPECHECK: pnpm --dir kanban/web typecheck ===
 
 > @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan942-6d70f83c/kanban/web
 > tsc -b --noEmit
 
-EXIT=0
+TYPECHECK EXIT=0
 
-=== LINT: pnpm --dir kanban/web lint ===
-
-> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan942-6d70f83c/kanban/web
-> eslint . --max-warnings 0
-
-EXIT=0
+=== SCOPED LINT: pnpm --dir kanban/web exec eslint --max-warnings 0 <touched files> ===
+LINT EXIT=0
 
 === BUILD: pnpm --dir kanban/web build ===
 
@@ -24,8 +59,8 @@ rendering chunks...
 computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-CftePwna.css            991.55 kB │ gzip:   138.50 kB
-dist/assets/index-Cz03QhuB.js           3,776.21 kB │ gzip: 1,036.06 kB
+dist/assets/index-seGmh4OC.css            992.07 kB │ gzip:   138.57 kB
+dist/assets/index-Bq7g-aPq.js           3,777.27 kB │ gzip: 1,036.46 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
@@ -33,12 +68,5 @@ dist/assets/index-Cz03QhuB.js           3,776.21 kB │ gzip: 1,036.06 kB
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
 ✓ built in 1.44s
-EXIT=0
-
-=== DASH CHECK: uv run python -m scripts.check_no_dashes --all ===
-Using CPython 3.12.7
-Creating virtual environment at: .venv
-Installed 124 packages in 29ms
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan942-6d70f83c/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-EXIT=0
+BUILD EXIT=0
 OVERALL EXIT=0

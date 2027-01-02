@@ -261,7 +261,7 @@ export function AppShell({
             ? [computedSection, projectName]
             : [computedSection],
         );
-  useDocumentTitle(shellTitle);
+  useDocumentTitle(shellTitle, { priority: 'shell' });
 
   const meQuery = useQuery<TopbarUser | null>({
     queryKey: qk.me(),
