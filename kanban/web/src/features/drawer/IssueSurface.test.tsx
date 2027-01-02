@@ -3885,5 +3885,66 @@ describe('IssueSurface', () => {
       fireEvent.click(screen.getByTestId('ws-split'));
       expect(onCloseSplit).not.toHaveBeenCalled();
     });
+
+    it('resets hasOutsideDismissedRef when reopening peek for the same issueKey after whitespace dismiss', async () => {
+      vi.spyOn(apiClient, 'get').mockResolvedValue(validIssue);
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const dismissSpy = vi.fn();
+
+      function ReopenHarness() {
+        const [open, setOpen] = React.useState(true);
+        return (
+          <div>
+            <div data-testid="reopen-whitespace">Whitespace</div>
+            <button type="button" data-testid="reopen-card-btn" onClick={() => { setOpen(true); }}>
+              Reopen KAN-142
+            </button>
+            {open ? (
+              <IssueSurfaceRoot
+                mode="drawer"
+                issueKey="KAN-142"
+                projectKey="KAN"
+                onClose={() => {
+                  dismissSpy();
+                  setOpen(false);
+                }}
+              />
+            ) : null}
+          </div>
+        );
+      }
+
+      const { container } = render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?layout=board&peek=KAN-142']}>
+            <ReopenHarness />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      // 1. Initial open -> dismiss via whitespace click
+      await waitFor(() => {
+        expect(container.querySelector('section.surface--drawer')).not.toBeNull();
+      });
+      const whitespace = screen.getByTestId('reopen-whitespace');
+      fireEvent.pointerDown(whitespace, { clientX: 100, clientY: 100, button: 0, isPrimary: true, pointerId: 1 });
+      fireEvent.click(whitespace, { clientX: 100, clientY: 100, button: 0, pointerId: 1 });
+      await waitFor(() => {
+        expect(container.querySelector('section.surface--drawer')).toBeNull();
+      });
+      expect(dismissSpy).toHaveBeenCalledTimes(1);
+
+      // 2. Re-open same issueKey (KAN-142) -> dismiss via whitespace click again
+      fireEvent.click(screen.getByTestId('reopen-card-btn'));
+      await waitFor(() => {
+        expect(container.querySelector('section.surface--drawer')).not.toBeNull();
+      });
+      fireEvent.pointerDown(whitespace, { clientX: 110, clientY: 110, button: 0, isPrimary: true, pointerId: 2 });
+      fireEvent.click(whitespace, { clientX: 110, clientY: 110, button: 0, pointerId: 2 });
+      await waitFor(() => {
+        expect(container.querySelector('section.surface--drawer')).toBeNull();
+      });
+      expect(dismissSpy).toHaveBeenCalledTimes(2);
+    });
   });
 });
