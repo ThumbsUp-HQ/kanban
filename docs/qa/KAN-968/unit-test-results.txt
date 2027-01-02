@@ -1,45 +1,72 @@
-$ KB_TEST_PGHOST=/tmp/kb-pgsock-kan968-r2 KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock-kan968-r2 uv run pytest -W error database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py database/tests/test_p1_14_rls_catalog.py database/tests/test_p1_17_models.py database/tests/test_p1_17_rls_session.py database/tests/test_rls_session_rebegin.py database/tests/test_sessions_boundary.py database/tests/test_sec_dbrls_001.py database/tests/test_sec_dbrls_003.py database/tests/test_sec_dbrls_004.py database/tests/test_sec_dbrls_008.py database/tests/test_sec_dbrls_011.py database/tests/test_rls_credential_boundary.py kanban/tests/auth/test_admin_auth_cards_access.py kanban/tests/contracts/test_storage_and_url_contracts.py kanban/tests/security/lemmas/test_rls_equivalence_prover.py kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py kanban/tests/security/lemmas/test_witness_and_guards.py kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py --cov=database.session --cov=kanban.security.lemmas.rls_prover --cov-report=term-missing
+=== PYTEST -W error (KAN-968-r2 PG16) ===
+$ KB_TEST_PGHOST=/tmp/kb-pgsock-kan968-r2b uv run pytest -W error -v database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py database/tests/test_p1_14_rls_catalog.py database/tests/test_p1_17_models.py
+Using CPython 3.12.7
+Creating virtual environment at: .venv
+Installed 124 packages in 41ms
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan968-0a351436
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan968-a5342c24/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan968-a5342c24
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 159 items
+collecting ... collected 14 items
 
-database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py . [  0%]
-.                                                                        [  1%]
-database/tests/migrations/test_p6_69_harden_system_settings_and_rls_gucs_migration.py . [  1%]
-                                                                         [  1%]
-database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py . [  2%]
-.                                                                        [  3%]
-database/tests/test_p1_14_rls_catalog.py .                               [  3%]
-database/tests/test_p1_17_models.py .........                            [  9%]
-database/tests/test_p1_17_rls_session.py ....                            [ 11%]
-database/tests/test_rls_session_rebegin.py .                             [ 12%]
-database/tests/test_sessions_boundary.py ....                            [ 15%]
-database/tests/test_sec_dbrls_001.py ......                              [ 18%]
-database/tests/test_sec_dbrls_003.py ......                              [ 22%]
-database/tests/test_sec_dbrls_004.py ......                              [ 26%]
-database/tests/test_sec_dbrls_008.py .....                               [ 29%]
-database/tests/test_sec_dbrls_011.py ....                                [ 32%]
-database/tests/test_rls_credential_boundary.py .....                     [ 35%]
-kanban/tests/auth/test_admin_auth_cards_access.py .....                  [ 38%]
-kanban/tests/contracts/test_storage_and_url_contracts.py ...........     [ 45%]
-kanban/tests/security/lemmas/test_rls_equivalence_prover.py ........     [ 50%]
-kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py ............ [ 57%]
-...................................................                      [ 89%]
-kanban/tests/security/lemmas/test_witness_and_guards.py .......          [ 94%]
-kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py . [ 94%]
-........                                                                 [100%]
+database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py::test_p6_71_harden_rls_gucs_switch_and_era_migration_lifecycle PASSED [  7%]
+database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py::test_rls_session_forbids_agent_runtime_inheritance_and_guards_snapshots PASSED [ 14%]
+database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate PASSED [ 21%]
+database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 28%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED [ 35%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED [ 42%]
+database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 50%]
+database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 57%]
+database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED [ 64%]
+database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED [ 71%]
+database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED [ 78%]
+database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED [ 85%]
+database/tests/test_p1_17_models.py::test_rework_breaker_bounds_model_constraints PASSED [ 92%]
+database/tests/test_p1_17_models.py::test_rework_breaker_bounds_roundtrip_and_constraints PASSED [100%]
 
-================================ tests coverage ================================
-_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+============================= 14 passed in 14.67s ==============================
 
-Name                                   Stmts   Miss Branch BrPart  Cover   Missing
-----------------------------------------------------------------------------------
-database/session.py                      145      2     46      3    97%   168, 262, 288->290, 292->295
-kanban/security/lemmas/rls_prover.py    1097     29    430     24    97%   534, 568-569, 645-646, 651-652, 798, 842, 844, 847, 857, 889, 910, 977, 1010, 1047-1048, 1127, 1227, 1304, 1370, 1373-1374, 1407, 1434, 1785->1795, 1847, 2480, 2526, 2796->2832
-----------------------------------------------------------------------------------
-TOTAL                                   1242     31    476     27    97%
-============================= 159 passed in 41.38s =============================
+=== PG16 ALEMBIC VERSION ===
+               version_num                
+------------------------------------------
+ p6_72_customizable_rework_breaker_bounds
+(1 row)
+
+=== PG16 app_try_parse_uuid VOLATILITY CHECK ===
+      proname       | provolatile | proparallel 
+--------------------+-------------+-------------
+ app_try_parse_uuid | i           | s
+(1 row)
+
+=== PG16 FORCE RLS SUMMARY (public & kb_auth) ===
+ nspname | total_tables | force_rls_tables | non_force_rls_tables 
+---------+--------------+------------------+----------------------
+ public  |          109 |              107 |                    2
+(1 row)
+
+=== PG16 NON-FORCE-RLS TABLES (exact requested query) ===
+     relname      | relrowsecurity | relforcerowsecurity 
+------------------+----------------+---------------------
+ alembic_version  | f              | f
+ link_type_matrix | f              | f
+(2 rows)
+
+=== PG16 TOTAL TABLE COUNT (public & kb_auth) ===
+ total_tables 
+--------------
+          109
+(1 row)
+
+EXIT=0
+
+=== KANBAN-CTL LEMMAS VERIFY ===
+$ uv run kanban-ctl lemmas verify --include-rls --require-equivalence-probes --db-url postgresql+asyncpg://kanban_test@/kb_lemmas_r2?host=/tmp/kb-pgsock-kan968-r2b
+Kanban Security Lemma Verification (PASS)
+spec_tree_sha256: d817f5e9f00795079dfc9330e78593f039e096022ab07f79c94efc3d86b1a4fa
+Lemmas: 39/39 PROVEN | Canaries killed: 50/50 | DRT samples: 2048 (mismatches: 0)
+RLS (catalog_and_equivalence_probes): PROVEN (all_proven=True)
+Overall: PASS (exit_code=0)
+EXIT=0
