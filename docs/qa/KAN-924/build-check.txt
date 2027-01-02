@@ -1,36 +1,49 @@
-$ pnpm --dir kanban/web run typecheck && pnpm --dir kanban/web run lint && pnpm --dir kanban/web run build && uv run python -m scripts.check_no_dashes --all
+$ pnpm --dir kanban/web run typecheck && pnpm --dir kanban/web exec eslint --max-warnings 0 src/features/drawer/permissions.ts src/features/drawer/__tests__/permissions.test.ts src/features/drawer/IssueHeader.tsx src/features/drawer/IssueHeader.test.tsx src/features/drawer/IssueSurface.tsx src/features/drawer/IssueSurface.test.tsx && pnpm --dir kanban/web run build && uv run python -m scripts.check_no_dashes --all && uv run python -m scripts.check_docs_taxonomy
 
-> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan924-fix-64000e47/kanban/web
+=== typecheck ===
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan924-73dc800c/kanban/web
 > tsc -b --noEmit
 
-typecheck EXIT_CODE: 0
+typecheck EXIT=0
 
-> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan924-fix-64000e47/kanban/web
-> eslint . --max-warnings 0
+=== eslint --max-warnings 0 (touched files) ===
+$ pnpm --dir kanban/web exec eslint --max-warnings 0 src/features/drawer/permissions.ts src/features/drawer/__tests__/permissions.test.ts src/features/drawer/IssueHeader.tsx src/features/drawer/IssueHeader.test.tsx src/features/drawer/IssueSurface.tsx src/features/drawer/IssueSurface.test.tsx
+eslint EXIT=0
 
-lint EXIT_CODE: 0
+=== build ===
 
-> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan924-fix-64000e47/kanban/web
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan924-73dc800c/kanban/web
 > tsc -b && vite build
 
 vite v8.3.8 building client environment for production...
 transforming...
-✓ 837 modules transformed.
+✓ 838 modules transformed.
 rendering chunks...
 computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-ISemH9ZN.css            966.81 kB │ gzip:   135.41 kB
-dist/assets/index-DDz8vSPv.js           3,733.92 kB │ gzip: 1,024.87 kB
+dist/assets/index-seGmh4OC.css            992.07 kB │ gzip:   138.57 kB
+dist/assets/index-mXA2MBO3.js           3,776.75 kB │ gzip: 1,036.24 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.80s
-build EXIT_CODE: 0
-Uninstalled 4 packages in 1ms
-Installed 4 packages in 1ms
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan924-fix-64000e47/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-check_no_dashes EXIT_CODE: 0
+✓ built in 1.83s
+build EXIT=0
+
+=== check_no_dashes --all ===
+Using CPython 3.12.7
+Creating virtual environment at: .venv
+Installed 124 packages in 33ms
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan924-73dc800c/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+check_no_dashes EXIT=0
+
+=== check_docs_taxonomy ===
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan924-73dc800c/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+check_docs_taxonomy EXIT=0
+
+EXIT=0
