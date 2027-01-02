@@ -1,18 +1,13 @@
-$ UV_PROJECT_ENVIRONMENT=/home/adamoutler/kanban/.venv uv run --no-sync mypy
-docs/tickets/publish_to_board.py:255: error: Missing type arguments for generic type "dict"  [type-arg]
-docs/tickets/publish_to_board.py:257: error: Missing type arguments for generic type "dict"  [type-arg]
-docs/tickets/publish_to_board.py:258: error: Missing type arguments for generic type "dict"  [type-arg]
-docs/tickets/publish_to_board.py:299: error: Missing type arguments for generic type "dict"  [type-arg]
-docs/tickets/publish_to_board.py:320: error: Unused "type: ignore" comment  [unused-ignore]
-Found 5 errors in 1 file (checked 1963 source files)
-MYPY_EXIT=1
-$ UV_PROJECT_ENVIRONMENT=/home/adamoutler/kanban/.venv uv run --no-sync ruff check .
+=== ruff check . ===
 All checks passed!
-RUFF_CHECK_EXIT=0
-$ UV_PROJECT_ENVIRONMENT=/home/adamoutler/kanban/.venv uv run --no-sync ruff format --check .
-5097 files already formatted
-RUFF_FORMAT_EXIT=0
-$ UV_PROJECT_ENVIRONMENT=/home/adamoutler/kanban/.venv uv run --no-sync lint-imports
+STEP_EXIT=0
+=== ruff format --check . ===
+5100 files already formatted
+STEP_EXIT=0
+=== mypy ===
+Success: no issues found in 1963 source files
+STEP_EXIT=0
+=== lint-imports ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -28,21 +23,22 @@ $ UV_PROJECT_ENVIRONMENT=/home/adamoutler/kanban/.venv uv run --no-sync lint-imp
 Contracts
 ---------
 
-Analyzed 1741 files, 8055 dependencies.
+Analyzed 1741 files, 8058 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
 mcp forbidden from importing database KEPT (110 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-LINT_IMPORTS_EXIT=0
-$ python3 scripts/check_no_dashes.py --all
+STEP_EXIT=0
+=== check_no_dashes --all ===
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan966-r3-52c15eda/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-CHECK_NO_DASHES_EXIT=0
-$ python3 -I -B scripts/ci/secret_scan_gate.py --staged
-SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
-SECRET_SCAN_EXIT=0
-
-=== main (post-merge) uv run mypy (matching Makefile:6) ===
-Success: no issues found in 1977 source files
-MYPY_EXIT=0
+STEP_EXIT=0
+=== check_docs_taxonomy ===
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan966-r3-52c15eda/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+STEP_EXIT=0
+=== check-migrations --static-only ===
+OK: All 139 migrations valid. Single head: p6_72_customizable_rework_breaker_bounds
+STEP_EXIT=0
+EXIT=0
