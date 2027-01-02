@@ -54,7 +54,7 @@ Generated programmatically from disk (1-indexed; `EXCERPT_MISMATCHES=0`).
 589: 
 ```
 
-## `.forgejo/workflows/ci.yml` (L590-L657 of 843)
+## `.forgejo/workflows/ci.yml` (L590-L659 of 843)
 ```text
 590:   clear-stale-ci-approval:
 591:     runs-on: ["ephemeral-pr-sandbox"]
@@ -124,6 +124,8 @@ Generated programmatically from disk (1-indexed; `EXCERPT_MISMATCHES=0`).
 655:             [[ -z "${lid}" ]] && continue
 656:             [[ "${lid}" =~ ^[0-9]+$ ]] || continue
 657:             curl -sf --max-time 20 --max-redirs 0 -X DELETE -K "${curl_cfg}" "${api_base}/${lid}" >/dev/null 2>&1 || \
+658:               echo "Notice: unable to delete stale label id ${lid} (token may be read-only)"
+659:           done <<< "${stale_ids}"
 ```
 
 ## `.forgejo/workflows/ci.yml` (L751-L755 of 843)

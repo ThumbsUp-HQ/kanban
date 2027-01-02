@@ -10,12 +10,14 @@ Specialist review note: `docs/qa/KAN-972/api-specialist-review.md` is a substant
 
 Read these exact disk-verified files first (line counts measured directly via `wc -l`):
 
-- `docs/qa/KAN-972/primary-source-excerpts.md` (249 lines; 214 checked source lines, `EXCERPT_MISMATCHES=0`)
+- `docs/qa/KAN-972/primary-source-excerpts.md` (251 lines; 216 checked source lines, `EXCERPT_MISMATCHES=0`)
 - `docs/qa/KAN-972/build-check.txt` (60 lines; `bash -n`, `shellcheck:v0.9.0`, SHA-pinned `actionlint` zero warnings on `ci.yml` and `release.yml`, and `make check` 7/7 all `STEP_EXIT=0`, `EXIT=0`)
-- `docs/qa/KAN-972/unit-test-results.txt` (71 lines; 3 mandated suites via `pytest --noconftest -v -W error`, `58 passed in 5.33s`, `EXIT=0`)
-- `docs/qa/KAN-972/api-specialist-review.md` (51 lines; complete secret & `DASH_TOKEN` scoping table + Round-2 verification, `<MERGED_SHA>` placeholder)
+- `docs/qa/KAN-972/unit-test-results.txt` (87 lines; all 5 modified test files via `pytest --noconftest -v -W error`, `74 passed in 4.87s`, `EXIT=0`)
+- `docs/qa/KAN-972/api-specialist-review.md` (51 lines; complete secret & `DASH_TOKEN` scoping table + Round-2/Round-3 verification, `<MERGED_SHA>` placeholder)
 - `docs/qa/KAN-972/ui-specialist-review.md` (1 line; `N/A - Non-UI CI/CD Infrastructure Security Ticket`)
+- `docs/qa/KAN-972/git-diff.patch` (2775 lines; diff against `d017d4688` including `445fdafc2` and `docs/CI.md` updates, blob headers `776a94aa9` / `f1a7828a7`, `STALE_MKDIR=0`)
 - `docs/qa/KAN-972/manifest-verify.txt` (created last; `FAILED_COUNT=0`, `SHA256SUM_EXIT=0`)
+- `docs/CI.md` (187 lines; updated `11` release jobs, `docker-push` digest-verify-promote flow, and run-scoped `/ci-cov` path)
 - `.github/actionlint.yaml` (5 lines; full file)
 - `scripts/ci/with_ci_base.sh` (227 lines; full file)
 - `.forgejo/workflows/ci.yml` (843 lines; key sections excerpted in `primary-source-excerpts.md`)
@@ -28,12 +30,12 @@ Read these exact disk-verified files first (line counts measured directly via `w
    - SHA-pinned `rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9` exits `0` with zero warnings on both `.forgejo/workflows/ci.yml` and `.forgejo/workflows/release.yml`.
 2. **`DASH_TOKEN` & Secret Scoping Audit Across All 15 `ci.yml` Jobs:**
    - All 12 PR-routable jobs (`lint-type`, `license-gate`, `py-unit-fast`, `web-check-build`, `web-unit`, `py-db-tests`, `py-kanban-api`, `py-kanban-core`, `stride-security-gate`, `perf-budgets`, `secret-history-gate`, and `docker-build` at L583-L588) step-scope `DASH_TOKEN` strictly inside `Upload logs to Dash` with `if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'`. Untrusted PR runs cannot execute that step or receive `DASH_TOKEN`.
-   - `clear-stale-ci-approval` (L590-L657) runs on `["ephemeral-pr-sandbox"]` with zero `actions/checkout` and zero `DASH_TOKEN`.
+   - `clear-stale-ci-approval` (L590-L659) runs on `["ephemeral-pr-sandbox"]` on all `pull_request` `synchronize` events with zero `actions/checkout`, zero `DASH_TOKEN`, and `GH_TOKEN: ${{ github.token }}` (L604).
    - `coverage-gate` (L663) and `docker-push` (L724) are job-level gated to `github.event_name == 'push' && github.ref == 'refs/heads/main'` on `["inferrence1"]`.
    - Full per-job table is in `docs/qa/KAN-972/api-specialist-review.md`.
-3. **All 3 Mandated Test Suites Executed (`docs/qa/KAN-972/unit-test-results.txt`):**
-   - Command: `uv run pytest --noconftest -v -W error kanban/tests/ci/test_github_workflows.py scripts/tests/test_with_ci_base.py scripts/tests/test_ci_workflow.py`
-   - Result: `58 passed in 5.33s`, literal `EXIT=0`.
+3. **All 5 Modified Test Files Executed (`docs/qa/KAN-972/unit-test-results.txt`):**
+   - Command: `uv run pytest --noconftest -v -W error kanban/tests/ci/test_github_workflows.py scripts/tests/test_with_ci_base.py scripts/tests/test_ci_workflow.py tests/deploy/test_sec_infra_007.py scripts/tests/test_trivy_gate.py`
+   - Result: `74 passed in 4.87s`, literal `EXIT=0`.
    - Disclosure: `--noconftest` is passed to bypass the repo root Postgres readiness hook for pure CI/workflow unit tests that require zero database connection.
 
 ## AST-Verified Case-Level Test Mapping
@@ -60,7 +62,7 @@ Read these exact disk-verified files first (line counts measured directly via `w
 
 ## Verification Proof Summary
 
-- **`docs/qa/KAN-972/unit-test-results.txt`:** `58 passed in 5.33s` across all 3 mandated test suites (`pytest --noconftest -v -W error`), literal `EXIT=0`.
+- **`docs/qa/KAN-972/unit-test-results.txt`:** `74 passed in 4.87s` across all 5 modified test files (`pytest --noconftest -v -W error`), literal `EXIT=0`.
 - **`docs/qa/KAN-972/build-check.txt`:** `bash -n scripts/ci/with_ci_base.sh`, `shellcheck:v0.9.0`, SHA-pinned `actionlint` (zero warnings on both `.forgejo/workflows/ci.yml` and `.forgejo/workflows/release.yml`), and full `make check` 7/7 (`ruff check .`, `ruff format --check .` on `5117` files, `mypy` on `1963` source files, `lint-imports` `2 kept, 0 broken`, `scripts.check_no_dashes --all`, `scripts.check_docs_taxonomy`, `database.migrations.cli check-migrations --static-only` on `139` migrations with single head `p6_72_customizable_rework_breaker_bounds`), all `STEP_EXIT=0` and literal `EXIT=0`.
-- **`docs/qa/KAN-972/git-diff.patch`:** Scoped diff across all 10 KAN-972/SC2174 files (`2759` lines).
+- **`docs/qa/KAN-972/git-diff.patch`:** Scoped diff against `d017d4688` across all 10 KAN-972/SC2174 files (`2775` lines, blob headers `776a94aa9` for `ci.yml` and `f1a7828a7` for `release.yml`, `STALE_MKDIR=0`).
 - **`docs/qa/KAN-972/changed-files-manifest.txt`:** SHA-256 manifest of all 10 source/test/doc files plus all 7 QA packet files (`17` entries), verified via `docs/qa/KAN-972/manifest-verify.txt` (`FAILED_COUNT=0`, `SHA256SUM_EXIT=0`).
