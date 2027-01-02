@@ -230,4 +230,49 @@ describe('GateActivityRow (KB-P5-25)', () => {
     expect(screen.queryByText('Internal Secret Gate')).toBeNull();
     expect(screen.queryByText('(cli: internal-runner)')).toBeNull();
   });
+
+  it('renders approved receipt grade badge, plain-text preview, and jump link without hash/transcript', () => {
+    const onJumpMock = vi.fn();
+    const item = {
+      id: 'gate-row-app-receipt',
+      category: 'AGENT_GATE',
+      event_type: 'GATE_APPROVED',
+      actor: { display_name: 'rc-done-gate' },
+      created_at: '2026-11-14T00:00:00Z',
+      payload: {
+        hook_name: 'rc-done-gate',
+        grade: 'A-',
+        reason_preview: 'All checks pass <script>alert(1)</script>',
+        audit_comment_id: 'comm-app-99',
+        has_transcript: false,
+      },
+    } as unknown as GateActivityItem;
+
+    const { container } = render(<GateActivityRow item={item} onJumpToComment={onJumpMock} />);
+    expect(screen.getByTestId('gate-activity-grade-gate-row-app-receipt').textContent).toBe('Grade A-');
+    expect(screen.getByTestId('gate-activity-reason').textContent).toBe('All checks pass <script>alert(1)</script>');
+    expect(container.querySelector('script')).toBeNull();
+    fireEvent.click(screen.getByTestId('jump-comment-btn-gate-row-app-receipt'));
+    expect(onJumpMock).toHaveBeenCalledWith('comm-app-99');
+  });
+
+  it('renders timeout row with optional receipt jump link', () => {
+    const onJumpMock = vi.fn();
+    const item = {
+      id: 'gate-row-timeout-receipt',
+      category: 'AGENT_GATE',
+      event_type: 'GATE_TIMED_OUT',
+      actor: { display_name: 'rc-done-gate' },
+      created_at: '2026-11-14T00:00:00Z',
+      payload: {
+        hook_name: 'rc-done-gate',
+        error: 'GATE_TIMEOUT',
+        audit_comment_id: 'comm-timeout-77',
+      },
+    } as unknown as GateActivityItem;
+
+    render(<GateActivityRow item={item} onJumpToComment={onJumpMock} />);
+    fireEvent.click(screen.getByTestId('jump-comment-btn-gate-row-timeout-receipt'));
+    expect(onJumpMock).toHaveBeenCalledWith('comm-timeout-77');
+  });
 });

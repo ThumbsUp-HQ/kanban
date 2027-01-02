@@ -8,6 +8,8 @@ import base64
 import contextlib
 import hashlib
 import hmac
+import json
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
@@ -33,7 +35,7 @@ from kanban.api.v1.schemas.activity import (
 )
 from kanban.api.v1.schemas.comments import ReactionSummary
 from kanban.security.permissions import Capability, evaluate_capabilities, require_capability
-from kanban.security.scrubber import scrub_text
+from kanban.security.scrubber import scrub_text, scrub_transcript_text
 from kanban.services.activity import (
     EVENT_CATEGORY,
     ActivityCategory,
@@ -59,6 +61,116 @@ _COMMENT_DELETED_STR: Final[str] = ActivityEventType.COMMENT_DELETED.value
 _CURSOR_VERSION: Final[str] = "v2"
 _CURSOR_SEGMENTS: Final[int] = 6
 _EPOCH_UTC: Final[datetime] = datetime(1970, 1, 1, tzinfo=UTC)
+_VALID_VERDICT_GRADES: Final[frozenset[str]] = frozenset(
+    {"A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D+", "D", "D-", "F"}
+)
+_GATE_EVENT_TYPES: Final[frozenset[str]] = frozenset(
+    ev.value for ev, cat in EVENT_CATEGORY.items() if cat == ActivityCategory.AGENT_GATE
+)
+_GATE_PAYLOAD_ALLOWLIST: Final[frozenset[str]] = frozenset(
+    {
+        "hook_name",
+        "harness_label",
+        "agent_slug",
+        "verdict_sha256",
+        "latency_ms",
+        "reason_preview",
+        "execution_id",
+        "transition_execution_id",
+        "actor_channel",
+        "gate_evaluated",
+        "fail_open_warn",
+        "gate_bypassed",
+        "error",
+        "error_code",
+        "detail",
+        "reason",
+        "tool_call_count",
+        "has_transcript",
+        "transcript_url",
+        "rework_rejection_streak",
+        "rework_max_attempts",
+        "rework_remaining_attempts",
+        "rework_tripped_at",
+        "rework_warning",
+        "hook_kind",
+        "harness",
+        "system_error",
+        "outcome_kind",
+        "audit_comment_id",
+        "grade",
+    }
+)
+_MAX_GATE_PREVIEW_CHARS: Final[int] = 280
+_MAX_GATE_PREVIEW_JSON_BYTES: Final[int] = 512
+_DELETED_GATE_COMMENT_TOMBSTONE: Final[str] = "[Deleted gate review comment]"
+_RE_EMAIL_PII: Final[re.Pattern[str]] = re.compile(
+    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+)
+_RE_SCRIPT_STYLE_BLOCK: Final[re.Pattern[str]] = re.compile(
+    r"<(script|style)\b[^>]*>.*?</\1>",
+    re.IGNORECASE | re.DOTALL,
+)
+_RE_HTML_TAG: Final[re.Pattern[str]] = re.compile(r"<[^>]+>")
+_RE_MD_IMAGE: Final[re.Pattern[str]] = re.compile(r"!\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*\)")
+_RE_MD_LINK: Final[re.Pattern[str]] = re.compile(r"\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*\)")
+_RE_SURROGATE: Final[re.Pattern[str]] = re.compile(r"[\ud800-\udfff]")
+_RE_REDACTION_TAG: Final[re.Pattern[str]] = re.compile(r"\[REDACTED:[^\]\s]*\]")
+
+
+def _sanitize_gate_preview(raw: str) -> str:
+    """Re-sanitize and bound gate reason_preview on read (covers historical/encrypted rows)."""
+    cleaned = _RE_SURROGATE.sub("", raw)
+    cleaned = scrub_transcript_text(cleaned)
+    cleaned = _RE_SCRIPT_STYLE_BLOCK.sub(" ", cleaned)
+    cleaned = _RE_MD_IMAGE.sub(r"\1", cleaned)
+    cleaned = _RE_MD_LINK.sub(r"\1", cleaned)
+    cleaned = _RE_HTML_TAG.sub("", cleaned)
+    cleaned = _RE_EMAIL_PII.sub("[REDACTED:EMAIL]", cleaned)
+    lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
+    collapsed = _RE_SURROGATE.sub("", " ".join(lines[:2]))
+    if (
+        len(collapsed) <= _MAX_GATE_PREVIEW_CHARS
+        and (len(json.dumps(collapsed, ensure_ascii=True)) - 2) <= _MAX_GATE_PREVIEW_JSON_BYTES
+    ):
+        return collapsed
+    candidate = collapsed[:_MAX_GATE_PREVIEW_CHARS]
+    while (
+        candidate
+        and (len(json.dumps(candidate, ensure_ascii=True)) - 2) > _MAX_GATE_PREVIEW_JSON_BYTES
+    ):
+        candidate = candidate[:-1]
+    cut = len(candidate)
+    for match in _RE_REDACTION_TAG.finditer(collapsed):
+        if match.start() < cut < match.end():
+            candidate = collapsed[: match.start()].rstrip()
+            break
+    return candidate
+
+
+def _sanitize_gate_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Enforce allowlist, UUID/grade validation, and reason_preview scrubbing on gate events."""
+    filtered: dict[str, Any] = {k: v for k, v in payload.items() if k in _GATE_PAYLOAD_ALLOWLIST}
+    if "audit_comment_id" in filtered:
+        raw_cid = filtered["audit_comment_id"]
+        if isinstance(raw_cid, str):
+            try:
+                filtered["audit_comment_id"] = str(uuid.UUID(raw_cid))
+            except (ValueError, TypeError):
+                filtered.pop("audit_comment_id", None)
+        else:
+            filtered.pop("audit_comment_id", None)
+    if "grade" in filtered:
+        raw_grade = filtered["grade"]
+        if not (isinstance(raw_grade, str) and raw_grade in _VALID_VERDICT_GRADES):
+            filtered.pop("grade", None)
+    if "reason_preview" in filtered:
+        raw_prev = filtered["reason_preview"]
+        if isinstance(raw_prev, str):
+            filtered["reason_preview"] = _sanitize_gate_preview(raw_prev)
+        else:
+            filtered.pop("reason_preview", None)
+    return filtered
 
 
 def _get_cursor_secret() -> bytes:
@@ -404,6 +516,9 @@ async def _sanitize_payload(  # noqa: C901, PLR0913, PLR0917
     else:
         payload = dict(record.payload)
 
+    if record.event_type in _GATE_EVENT_TYPES:
+        return _sanitize_gate_payload(payload)
+
     # 1. Redact out-of-boundary referenced principals
     principal_ref_keys = [
         "from_user_id",
@@ -558,8 +673,9 @@ async def get_issue_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
         k_rows = list((await session.execute(k_stmt)).scalars().all())
         keys_map = {k.activity_id: k for k in k_rows}
 
-    # Batch resolve comments
+    # Batch resolve comments (including gate audit_comment_id for soft-delete tombstoning)
     comment_ids: set[uuid.UUID] = set()
+    gate_audit_comment_ids: set[uuid.UUID] = set()
     for r in page_records:
         if r.event_type in (
             ActivityEventType.COMMENT_CREATED.value,
@@ -576,14 +692,28 @@ async def get_issue_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
             if cid_val is not None:
                 with contextlib.suppress(ValueError, TypeError):
                     comment_ids.add(uuid.UUID(str(cid_val)))
+        elif r.event_type in _GATE_EVENT_TYPES:
+            if getattr(r, "encryption_ver", 0) == 1:
+                from kanban.services.crypto_shred import unwrap_activity_payload  # noqa: PLC0415
+
+                eff_p = unwrap_activity_payload(r, keys_map.get(r.id))
+                acid_val = eff_p.get("audit_comment_id")
+            else:
+                acid_val = r.payload.get("audit_comment_id")
+            if isinstance(acid_val, str):
+                with contextlib.suppress(ValueError, TypeError):
+                    gate_audit_comment_ids.add(uuid.UUID(acid_val))
 
     comments_map: dict[uuid.UUID, IssueComment] = {}
-    if comment_ids:
-        c_stmt = select(IssueComment).where(IssueComment.id.in_(comment_ids))
+    all_lookup_comment_ids = comment_ids | gate_audit_comment_ids
+    if all_lookup_comment_ids:
+        c_stmt = select(IssueComment).where(IssueComment.id.in_(all_lookup_comment_ids))
         c_rows = list((await session.execute(c_stmt)).scalars().all())
         comments_map = {c.id: c for c in c_rows}
 
-    active_comment_ids = {c.id for c in comments_map.values() if c.deleted_at is None}
+    active_comment_ids = {
+        c.id for c in comments_map.values() if c.deleted_at is None and c.id in comment_ids
+    }
     reactions_map = await _batch_reactions(session, active_comment_ids, caller.principal_id)
 
     items: list[ActivityItemResponse] = []
@@ -593,6 +723,14 @@ async def get_issue_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
         sanitized_payload = await _sanitize_payload(
             session, caller, r, actors_map, issue.project_id, key_record=key_rec
         )
+        if r.event_type in _GATE_EVENT_TYPES:
+            acid_val = sanitized_payload.get("audit_comment_id")
+            if isinstance(acid_val, str):
+                with contextlib.suppress(ValueError, TypeError):
+                    audit_c = comments_map.get(uuid.UUID(acid_val))
+                    if audit_c is not None and audit_c.deleted_at is not None:
+                        sanitized_payload["reason_preview"] = _DELETED_GATE_COMMENT_TOMBSTONE
+                        sanitized_payload.pop("reason", None)
 
         comment_obj: ActiveCommentSummary | SoftDeletedCommentSummary | None = None
         cid_val = sanitized_payload.get("comment_id")
@@ -775,8 +913,9 @@ async def get_project_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
         k_rows = list((await session.execute(k_stmt)).scalars().all())
         keys_map = {k.activity_id: k for k in k_rows}
 
-    # Batch resolve comments
+    # Batch resolve comments (including gate audit_comment_id for soft-delete tombstoning)
     comment_ids: set[uuid.UUID] = set()
+    gate_audit_comment_ids: set[uuid.UUID] = set()
     for r in page_records:
         if r.event_type in (
             ActivityEventType.COMMENT_CREATED.value,
@@ -793,20 +932,34 @@ async def get_project_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
             if cid_val is not None:
                 with contextlib.suppress(ValueError, TypeError):
                     comment_ids.add(uuid.UUID(str(cid_val)))
+        elif r.event_type in _GATE_EVENT_TYPES:
+            if getattr(r, "encryption_ver", 0) == 1:
+                from kanban.services.crypto_shred import unwrap_activity_payload  # noqa: PLC0415
+
+                eff_p = unwrap_activity_payload(r, keys_map.get(r.id))
+                acid_val = eff_p.get("audit_comment_id")
+            else:
+                acid_val = r.payload.get("audit_comment_id")
+            if isinstance(acid_val, str):
+                with contextlib.suppress(ValueError, TypeError):
+                    gate_audit_comment_ids.add(uuid.UUID(acid_val))
 
     comments_map: dict[uuid.UUID, IssueComment] = {}
     issue_seq_map: dict[uuid.UUID, int] = {}
-    if comment_ids:
-        c_stmt = select(IssueComment).where(IssueComment.id.in_(comment_ids))
+    all_lookup_comment_ids = comment_ids | gate_audit_comment_ids
+    if all_lookup_comment_ids:
+        c_stmt = select(IssueComment).where(IssueComment.id.in_(all_lookup_comment_ids))
         c_rows = list((await session.execute(c_stmt)).scalars().all())
         comments_map = {c.id: c for c in c_rows}
-        issue_ids = {c.issue_id for c in c_rows}
+        issue_ids = {c.issue_id for c in c_rows if c.id in comment_ids}
         if issue_ids:
             iss_stmt = select(Issue.id, Issue.sequence_id).where(Issue.id.in_(issue_ids))
             iss_rows = list((await session.execute(iss_stmt)).all())
             issue_seq_map = {row[0]: row[1] for row in iss_rows}
 
-    active_comment_ids = {c.id for c in comments_map.values() if c.deleted_at is None}
+    active_comment_ids = {
+        c.id for c in comments_map.values() if c.deleted_at is None and c.id in comment_ids
+    }
     reactions_map = await _batch_reactions(session, active_comment_ids, caller.principal_id)
 
     items: list[ActivityItemResponse] = []
@@ -816,6 +969,14 @@ async def get_project_activity(  # noqa: C901, PLR0912, PLR0913, PLR0915
         sanitized_payload = await _sanitize_payload(
             session, caller, r, actors_map, project.id, key_record=key_rec
         )
+        if r.event_type in _GATE_EVENT_TYPES:
+            acid_val = sanitized_payload.get("audit_comment_id")
+            if isinstance(acid_val, str):
+                with contextlib.suppress(ValueError, TypeError):
+                    audit_c = comments_map.get(uuid.UUID(acid_val))
+                    if audit_c is not None and audit_c.deleted_at is not None:
+                        sanitized_payload["reason_preview"] = _DELETED_GATE_COMMENT_TOMBSTONE
+                        sanitized_payload.pop("reason", None)
 
         comment_obj: ActiveCommentSummary | SoftDeletedCommentSummary | None = None
         cid_val = sanitized_payload.get("comment_id")

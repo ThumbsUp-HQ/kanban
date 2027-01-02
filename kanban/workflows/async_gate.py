@@ -8,7 +8,9 @@ import asyncio
 import contextlib
 import datetime as dt
 import hmac
+import json
 import logging
+import re
 import uuid
 from typing import TYPE_CHECKING, Any, Final
 
@@ -32,7 +34,7 @@ from kanban.api.problems import ProblemException, not_found
 from kanban.content.normalize import normalize_to_markdown
 from kanban.security.ephemeral_mcp_tokens import revoke_ephemeral_tokens_by_execution
 from kanban.security.permissions import Capability, evaluate_capabilities
-from kanban.security.scrubber import scrub_text
+from kanban.security.scrubber import scrub_text, scrub_transcript_text
 from kanban.services.activity import ActivityEventType, record_activity
 from kanban.services.realtime_outbox import (
     bound_json_ascii_str,
@@ -99,6 +101,20 @@ async def _resolve_transcript_activity_stats(
 MAX_VETO_COMMENT_BYTES: Final[int] = 16384
 MAX_APPROVE_COMMENT_BYTES: Final[int] = 65536
 MAX_REASON_PREVIEW_CHARS: Final[int] = 280
+MAX_REASON_PREVIEW_JSON_ASCII_BYTES: Final[int] = 512
+_EMPTY_GATE_RATIONALE_FALLBACK: Final[str] = "No rationale text provided by gate."
+_RE_EMAIL_PII: Final[re.Pattern[str]] = re.compile(
+    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+)
+_RE_SCRIPT_STYLE_BLOCK: Final[re.Pattern[str]] = re.compile(
+    r"<(script|style)\b[^>]*>.*?</\1>",
+    re.IGNORECASE | re.DOTALL,
+)
+_RE_HTML_TAG: Final[re.Pattern[str]] = re.compile(r"<[^>]+>")
+_RE_MD_IMAGE: Final[re.Pattern[str]] = re.compile(r"!\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*\)")
+_RE_MD_LINK: Final[re.Pattern[str]] = re.compile(r"\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*\)")
+_RE_SURROGATE: Final[re.Pattern[str]] = re.compile(r"[\ud800-\udfff]")
+_RE_REDACTION_TAG: Final[re.Pattern[str]] = re.compile(r"\[REDACTED:[^\]\s]*\]")
 _GATE_OUTBOX_STR_CAPS: Final[dict[str, int]] = {
     "hook_name": 256,
     "agent_slug": 256,
@@ -106,8 +122,10 @@ _GATE_OUTBOX_STR_CAPS: Final[dict[str, int]] = {
     "from_state": 256,
     "to_state": 256,
     "to_state_name": 256,
-    "reason_preview": 512,
+    "reason_preview": MAX_REASON_PREVIEW_JSON_ASCII_BYTES,
     "actor_label": 128,
+    "audit_comment_id": 64,
+    "grade": 16,
 }
 
 
@@ -182,12 +200,64 @@ def compute_harness_label(agent_def: AgentDefinition | None) -> str:
     return kind
 
 
+def _truncate_utf8_bytes(value: str, max_bytes: int) -> str:
+    """Truncate string cleanly on a UTF-8 byte boundary without splitting code points."""
+    cleaned = _RE_SURROGATE.sub("", value)
+    encoded = cleaned.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return cleaned
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _json_ascii_byte_len(value: str) -> int:
+    return len(json.dumps(value, ensure_ascii=True)) - 2
+
+
+def _truncate_preserving_redaction_tags(
+    value: str,
+    *,
+    max_chars: int = MAX_REASON_PREVIEW_CHARS,
+    max_json_ascii_bytes: int = MAX_REASON_PREVIEW_JSON_ASCII_BYTES,
+) -> str:
+    """Bound plain text to max_chars and max_json_ascii_bytes without slicing [REDACTED:...]."""
+    if len(value) <= max_chars and _json_ascii_byte_len(value) <= max_json_ascii_bytes:
+        return value
+    candidate = value[:max_chars]
+    while candidate and _json_ascii_byte_len(candidate) > max_json_ascii_bytes:
+        candidate = candidate[:-1]
+    cut = len(candidate)
+    # If the cut landed inside a [REDACTED:...] token, rewind to before the token.
+    for match in _RE_REDACTION_TAG.finditer(value):
+        if match.start() < cut < match.end():
+            candidate = value[: match.start()].rstrip()
+            break
+    return candidate
+
+
 def format_reason_preview(reason_markdown: str) -> str:
-    """Format scrubbed 2-line <= 280-char reason preview for outbox events."""
-    scrubbed = scrub_text(reason_markdown)
-    lines = [line.strip() for line in scrubbed.splitlines() if line.strip()]
+    """Format plain-text, scrubbed 2-line preview bounded to <=280 chars and <=512 JSON bytes."""
+    if not reason_markdown:
+        return ""
+    # 1. Strip lone UTF-16 surrogates prior to any scrubbing or encoding.
+    cleaned = _RE_SURROGATE.sub("", reason_markdown)
+    # 2. Full transcript scrubber (ANSI/CSI/OSC, C0/C1, BiDi, ZW, Plane-14, secrets).
+    cleaned = scrub_transcript_text(cleaned)
+    # 3. Strip HTML script/style blocks, HTML tags, and Markdown image/link syntax.
+    cleaned = _RE_SCRIPT_STYLE_BLOCK.sub(" ", cleaned)
+    cleaned = _RE_MD_IMAGE.sub(r"\1", cleaned)
+    cleaned = _RE_MD_LINK.sub(r"\1", cleaned)
+    cleaned = _RE_HTML_TAG.sub("", cleaned)
+    # 4. Redact email PII.
+    cleaned = _RE_EMAIL_PII.sub("[REDACTED:EMAIL]", cleaned)
+    # 5. Collapse to at most first two non-empty lines as plain text.
+    lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
     first_two = " ".join(lines[:2])
-    return first_two[:MAX_REASON_PREVIEW_CHARS]
+    first_two = _RE_SURROGATE.sub("", first_two)
+    return _truncate_preserving_redaction_tags(
+        first_two,
+        max_chars=MAX_REASON_PREVIEW_CHARS,
+        max_json_ascii_bytes=MAX_REASON_PREVIEW_JSON_ASCII_BYTES,
+    )
 
 
 def format_veto_comment(  # noqa: PLR0913
@@ -200,14 +270,16 @@ def format_veto_comment(  # noqa: PLR0913
     grade: str | None = None,
     rework_warning: str | None = None,
 ) -> str:
-    """Format normalized, scrubbed veto comment capped at 16,384 bytes."""
+    """Format normalized, scrubbed veto comment capped at 16,384 UTF-8 bytes."""
     header = (
         f"🛑🤖 Gate `{hook_name}` ({harness_label}) vetoed {from_state_name} -> {to_state_name}"
     )
-    sanitized_reason = reason_markdown.replace("\u2014", "-").replace("\u2013", "-")
+    sanitized_reason = _RE_SURROGATE.sub(
+        "", reason_markdown.replace("\u2014", "-").replace("\u2013", "-")
+    )
     normalized = normalize_to_markdown(sanitized_reason)
     scrubbed = scrub_text(normalized)
-    capped = scrubbed[:MAX_VETO_COMMENT_BYTES]
+    capped = _truncate_utf8_bytes(scrubbed, MAX_VETO_COMMENT_BYTES)
     if grade:
         capped = f"Grade: {grade}\n\n{capped}"
     if rework_warning:
@@ -224,7 +296,7 @@ def format_approve_comment(  # noqa: PLR0913
     *,
     grade: str | None = None,
 ) -> str:
-    """Format normalized, scrubbed approve comment capped at 65,536 bytes."""
+    """Format normalized, scrubbed approve comment capped at 65,536 UTF-8 bytes."""
     header = (
         f"## ✅🤖 Workflow Transition Gate Approved\n\n"
         f"- **Hook:** `{hook_name}`\n"
@@ -232,10 +304,19 @@ def format_approve_comment(  # noqa: PLR0913
         f"- **Transition:** `{from_state_name}` -> `{to_state_name}`\n\n"
         f"### Reality Check / Gate Rationale"
     )
-    sanitized_reason = reason_markdown.replace("\u2014", "-").replace("\u2013", "-")
-    normalized = normalize_to_markdown(sanitized_reason)
-    scrubbed = scrub_text(normalized)
-    capped = scrubbed[:MAX_APPROVE_COMMENT_BYTES]
+    sanitized_reason = _RE_SURROGATE.sub(
+        "", (reason_markdown or "").replace("\u2014", "-").replace("\u2013", "-")
+    )
+    scrubbed = ""
+    if sanitized_reason.strip():
+        try:
+            normalized = normalize_to_markdown(sanitized_reason)
+            scrubbed = scrub_text(normalized)
+        except Exception:  # noqa: BLE001  # Never raise after issue.state_id is flushed
+            scrubbed = scrub_text(sanitized_reason)
+    if not scrubbed.strip():
+        scrubbed = _EMPTY_GATE_RATIONALE_FALLBACK
+    capped = _truncate_utf8_bytes(scrubbed, MAX_APPROVE_COMMENT_BYTES)
     if grade:
         capped = f"Grade: {grade}\n\n{capped}"
     return f"{header}\n\n{capped}"
@@ -1162,6 +1243,7 @@ class GateCoordinator:
             await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
 
             # Post veto comment authored by agent principal via ephemeral scoped write path
+            reject_comment: IssueComment | None = None
             if agent_def is not None and agent_def.principal_id is not None:
                 veto_body = format_veto_comment(
                     hook.name,
@@ -1176,7 +1258,7 @@ class GateCoordinator:
                     f"{veto_body}\n\n"
                     f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
                 )
-                await _post_agent_gate_comment(
+                reject_comment = await _post_agent_gate_comment(
                     session,
                     workspace_id=issue.workspace_id,
                     issue_id=issue.id,
@@ -1191,6 +1273,27 @@ class GateCoordinator:
             tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
                 session, execution.id
             )
+            reject_activity_payload: dict[str, Any] = {
+                "hook_name": hook.name,
+                "harness_label": harness_label,
+                "verdict_sha256": verdict_hex,
+                "latency_ms": decision.latency_ms,
+                "reason_preview": reason_preview,
+                "execution_id": str(execution.id),
+                "actor_channel": invoker_channel,
+                "tool_call_count": tool_call_count,
+                "has_transcript": has_transcript,
+                "transcript_url": build_transcript_api_url(issue.id, execution.id),
+                "rework_rejection_streak": rework_streak,
+                "rework_max_attempts": max_rework,
+                "rework_remaining_attempts": rework_remaining,
+                "rework_tripped_at": rework_tripped_iso,
+                "rework_warning": rework_warning,
+            }
+            if reject_comment is not None:
+                reject_activity_payload["audit_comment_id"] = str(reject_comment.id)
+            if decision.grade is not None:
+                reject_activity_payload["grade"] = decision.grade
             # Record GATE_REJECTED activity
             async with _ephemeral_agent_write_scope(
                 session,
@@ -1205,23 +1308,7 @@ class GateCoordinator:
                     object_id=issue.id,
                     actor_principal_id=reject_actor_id,
                     event_type=ActivityEventType.GATE_REJECTED,
-                    payload={
-                        "hook_name": hook.name,
-                        "harness_label": harness_label,
-                        "verdict_sha256": verdict_hex,
-                        "latency_ms": decision.latency_ms,
-                        "reason_preview": reason_preview,
-                        "execution_id": str(execution.id),
-                        "actor_channel": invoker_channel,
-                        "tool_call_count": tool_call_count,
-                        "has_transcript": has_transcript,
-                        "transcript_url": build_transcript_api_url(issue.id, execution.id),
-                        "rework_rejection_streak": rework_streak,
-                        "rework_max_attempts": max_rework,
-                        "rework_remaining_attempts": rework_remaining,
-                        "rework_tripped_at": rework_tripped_iso,
-                        "rework_warning": rework_warning,
-                    },
+                    payload=reject_activity_payload,
                 )
 
             # Emit workflow.gate.rejected outbox event
@@ -1231,6 +1318,32 @@ class GateCoordinator:
                 if agent_def and agent_def.principal_id is not None
                 else agent_slug
             )
+            reject_outbox_payload: dict[str, Any] = {
+                "execution_id": str(execution.id),
+                "hook_name": hook.name,
+                "agent_slug": agent_slug,
+                "harness_kind": harness_kind,
+                "harness_label": harness_label,
+                "from_state": from_name,
+                "to_state": to_name,
+                "to_state_name": to_name,
+                "from_state_id": str(execution.from_state_id),
+                "to_state_id": str(execution.to_state_id),
+                "started_at": execution.created_at.isoformat(),
+                "completed_at": now.isoformat(),
+                "latency_ms": decision.latency_ms,
+                "verdict_sha256": verdict_hex,
+                "reason_preview": reason_preview,
+                "rework_rejection_streak": rework_streak,
+                "rework_max_attempts": max_rework,
+                "rework_remaining_attempts": rework_remaining,
+                "rework_tripped_at": rework_tripped_iso,
+                "rework_warning": rework_warning,
+            }
+            if reject_comment is not None:
+                reject_outbox_payload["audit_comment_id"] = str(reject_comment.id)
+            if decision.grade is not None:
+                reject_outbox_payload["grade"] = decision.grade
             await _enqueue_gate_outbox_event(
                 session,
                 execution=execution,
@@ -1240,28 +1353,7 @@ class GateCoordinator:
                 project_key=reject_project_key,
                 issue_key=issue_key,
                 actor_label=reject_actor_label,
-                payload={
-                    "execution_id": str(execution.id),
-                    "hook_name": hook.name,
-                    "agent_slug": agent_slug,
-                    "harness_kind": harness_kind,
-                    "harness_label": harness_label,
-                    "from_state": from_name,
-                    "to_state": to_name,
-                    "to_state_name": to_name,
-                    "from_state_id": str(execution.from_state_id),
-                    "to_state_id": str(execution.to_state_id),
-                    "started_at": execution.created_at.isoformat(),
-                    "completed_at": now.isoformat(),
-                    "latency_ms": decision.latency_ms,
-                    "verdict_sha256": verdict_hex,
-                    "reason_preview": reason_preview,
-                    "rework_rejection_streak": rework_streak,
-                    "rework_max_attempts": max_rework,
-                    "rework_remaining_attempts": rework_remaining,
-                    "rework_tripped_at": rework_tripped_iso,
-                    "rework_warning": rework_warning,
-                },
+                payload=reject_outbox_payload,
             )
 
             await session.flush()
@@ -1558,26 +1650,31 @@ class GateCoordinator:
             )
 
             # Record GATE_APPROVED activity
+            approve_activity_payload: dict[str, Any] = {
+                "hook_name": hook.name,
+                "harness_label": harness_label,
+                "verdict_sha256": verdict_hex,
+                "latency_ms": decision.latency_ms,
+                "execution_id": str(execution.id),
+                "actor_channel": invoker_channel,
+                "gate_evaluated": is_clean_gate_pass,
+                "fail_open_warn": has_fail_open_warn,
+                "gate_bypassed": False,
+                "tool_call_count": tool_call_count,
+                "has_transcript": has_transcript,
+                "transcript_url": build_transcript_api_url(issue.id, execution.id),
+                "audit_comment_id": str(comment.id),
+                "reason_preview": reason_preview,
+            }
+            if decision.grade is not None:
+                approve_activity_payload["grade"] = decision.grade
             await record_activity(
                 session=session,
                 workspace_id=execution.workspace_id,
                 object_id=issue.id,
                 actor_principal_id=approve_author_id,
                 event_type=ActivityEventType.GATE_APPROVED,
-                payload={
-                    "hook_name": hook.name,
-                    "harness_label": harness_label,
-                    "verdict_sha256": verdict_hex,
-                    "latency_ms": decision.latency_ms,
-                    "execution_id": str(execution.id),
-                    "actor_channel": invoker_channel,
-                    "gate_evaluated": is_clean_gate_pass,
-                    "fail_open_warn": has_fail_open_warn,
-                    "gate_bypassed": False,
-                    "tool_call_count": tool_call_count,
-                    "has_transcript": has_transcript,
-                    "transcript_url": build_transcript_api_url(issue.id, execution.id),
-                },
+                payload=approve_activity_payload,
             )
 
         async with _ephemeral_agent_write_scope(
@@ -1618,6 +1715,26 @@ class GateCoordinator:
             if agent_def and agent_def.principal_id is not None
             else agent_slug
         )
+        approve_outbox_payload: dict[str, Any] = {
+            "execution_id": str(execution.id),
+            "hook_name": hook.name,
+            "agent_slug": agent_slug,
+            "harness_kind": harness_kind,
+            "harness_label": harness_label,
+            "from_state": from_name,
+            "to_state": to_name,
+            "to_state_name": to_name,
+            "from_state_id": str(execution.from_state_id),
+            "to_state_id": str(execution.to_state_id),
+            "started_at": execution.created_at.isoformat(),
+            "completed_at": now.isoformat(),
+            "latency_ms": decision.latency_ms,
+            "verdict_sha256": verdict_hex,
+            "reason_preview": reason_preview,
+            "audit_comment_id": str(comment.id),
+        }
+        if decision.grade is not None:
+            approve_outbox_payload["grade"] = decision.grade
         await _enqueue_gate_outbox_event(
             session,
             execution=execution,
@@ -1627,23 +1744,7 @@ class GateCoordinator:
             project_key=approve_project_key,
             issue_key=issue_key,
             actor_label=approve_actor_label,
-            payload={
-                "execution_id": str(execution.id),
-                "hook_name": hook.name,
-                "agent_slug": agent_slug,
-                "harness_kind": harness_kind,
-                "harness_label": harness_label,
-                "from_state": from_name,
-                "to_state": to_name,
-                "to_state_name": to_name,
-                "from_state_id": str(execution.from_state_id),
-                "to_state_id": str(execution.to_state_id),
-                "started_at": execution.created_at.isoformat(),
-                "completed_at": now.isoformat(),
-                "latency_ms": decision.latency_ms,
-                "verdict_sha256": verdict_hex,
-                "reason_preview": reason_preview,
-            },
+            payload=approve_outbox_payload,
         )
 
         await session.flush()
@@ -1901,6 +2002,7 @@ class GateCoordinator:
         await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
 
         # Post veto comment authored by agent principal via ephemeral scoped write path
+        fail_comment: IssueComment | None = None
         if agent_def is not None and agent_def.principal_id is not None:
             if is_timeout:
                 header = (
@@ -1915,7 +2017,7 @@ class GateCoordinator:
                 f"{header}\n\n{reason_text}\n\n"
                 f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
             )
-            await _post_agent_gate_comment(
+            fail_comment = await _post_agent_gate_comment(
                 session,
                 workspace_id=issue.workspace_id,
                 issue_id=issue.id,
@@ -1928,9 +2030,26 @@ class GateCoordinator:
         act_type = (
             ActivityEventType.GATE_TIMED_OUT if is_timeout else ActivityEventType.GATE_REJECTED
         )
+        fail_reason_preview = format_reason_preview(reason_text)
         tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
             session, execution.id
         )
+        fail_activity_payload: dict[str, Any] = {
+            "hook_name": hook.name,
+            "harness_label": harness_label,
+            "error": effective_code,
+            "reason_preview": fail_reason_preview,
+            "execution_id": str(execution.id),
+            "actor_channel": invoker_channel,
+            "tool_call_count": tool_call_count,
+            "has_transcript": has_transcript,
+            "transcript_url": build_transcript_api_url(issue.id, execution.id),
+        }
+        if fail_comment is not None:
+            fail_activity_payload["audit_comment_id"] = str(fail_comment.id)
+        if not is_timeout:
+            fail_activity_payload["system_error"] = True
+            fail_activity_payload["outcome_kind"] = "system_error"
 
         # Record failure activity under transient actor-scoped visibility context
         async with _ephemeral_agent_write_scope(
@@ -1946,16 +2065,7 @@ class GateCoordinator:
                 object_id=issue.id,
                 actor_principal_id=fail_actor_id,
                 event_type=act_type,
-                payload={
-                    "hook_name": hook.name,
-                    "harness_label": harness_label,
-                    "error": effective_code,
-                    "execution_id": str(execution.id),
-                    "actor_channel": invoker_channel,
-                    "tool_call_count": tool_call_count,
-                    "has_transcript": has_transcript,
-                    "transcript_url": build_transcript_api_url(issue.id, execution.id),
-                },
+                payload=fail_activity_payload,
             )
 
         outbox_topic = GateEventType.TIMED_OUT if is_timeout else GateEventType.REJECTED
@@ -1965,6 +2075,26 @@ class GateCoordinator:
             if agent_def and agent_def.principal_id is not None
             else agent_slug
         )
+        fail_outbox_payload: dict[str, Any] = {
+            "execution_id": str(execution.id),
+            "hook_name": hook.name,
+            "agent_slug": agent_slug,
+            "harness_kind": harness_kind,
+            "harness_label": harness_label,
+            "from_state": from_name,
+            "to_state": to_name,
+            "to_state_name": to_name,
+            "from_state_id": str(execution.from_state_id),
+            "to_state_id": str(execution.to_state_id),
+            "started_at": execution.created_at.isoformat(),
+            "completed_at": now.isoformat(),
+            "reason_preview": fail_reason_preview,
+        }
+        if fail_comment is not None:
+            fail_outbox_payload["audit_comment_id"] = str(fail_comment.id)
+        if not is_timeout:
+            fail_outbox_payload["system_error"] = True
+            fail_outbox_payload["outcome_kind"] = "system_error"
         await _enqueue_gate_outbox_event(
             session,
             execution=execution,
@@ -1974,21 +2104,7 @@ class GateCoordinator:
             project_key=fail_project_key,
             issue_key=issue_key,
             actor_label=fail_actor_label,
-            payload={
-                "execution_id": str(execution.id),
-                "hook_name": hook.name,
-                "agent_slug": agent_slug,
-                "harness_kind": harness_kind,
-                "harness_label": harness_label,
-                "from_state": from_name,
-                "to_state": to_name,
-                "to_state_name": to_name,
-                "from_state_id": str(execution.from_state_id),
-                "to_state_id": str(execution.to_state_id),
-                "started_at": execution.created_at.isoformat(),
-                "completed_at": now.isoformat(),
-                "reason_preview": format_reason_preview(reason_text),
-            },
+            payload=fail_outbox_payload,
         )
 
         await session.flush()

@@ -58,6 +58,8 @@ _CORE_OUTBOX_KEYS: tuple[str, ...] = (
     "transition_execution_id",
     "execution_id",
     "comment_id",
+    "audit_comment_id",
+    "grade",
     "link_id",
     "link_type",
     "source_id",

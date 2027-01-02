@@ -39,6 +39,7 @@ export interface GatePayload {
   readonly reason?: string;
   readonly reason_preview?: string;
   readonly audit_comment_id?: string;
+  readonly grade?: string;
   readonly warning_code?: string;
   readonly error?: string;
   readonly execution_id?: string;
@@ -124,6 +125,10 @@ export interface CommentResponse {
 export interface CommentList {
   readonly items: readonly CommentResponse[];
   readonly next_cursor: string | null;
+}
+
+export interface BoundedCommentList extends CommentList {
+  readonly truncated: boolean;
 }
 
 export interface MentionAccessWarning {
@@ -325,6 +330,7 @@ export async function fetchActivity(
 export async function fetchComments(
   issueKey: string,
   cursor?: string | null,
+  signal?: AbortSignal,
 ): Promise<CommentList> {
   const query: Record<string, string> = {};
   if (cursor) {
@@ -335,12 +341,50 @@ export async function fetchComments(
   const res = await fetch(url, {
     headers: { Accept: 'application/json' },
     credentials: 'same-origin',
+    ...(signal ? { signal } : {}),
   });
   if (!res.ok) {
     const errorBody = await parseErrorBody(res);
     throw new ApiProblem(res.status, errorBody);
   }
   return (await res.json()) as CommentList;
+}
+
+export async function fetchAllCommentsBounded(
+  issueKey: string,
+  options?: {
+    readonly maxPages?: number;
+    readonly signal?: AbortSignal;
+  },
+): Promise<BoundedCommentList> {
+  const maxPages = options?.maxPages ?? 20;
+  const signal = options?.signal;
+  const seenIds = new Set<string>();
+  const seenCursors = new Set<string>();
+  const items: CommentResponse[] = [];
+  let cursor: string | null = null;
+  let truncated = false;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const data = await fetchComments(issueKey, cursor, signal);
+    for (const item of data.items) {
+      if (!seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        items.push(item);
+      }
+    }
+    const nextCursor = data.next_cursor;
+    if (!nextCursor || seenCursors.has(nextCursor)) {
+      return { items, next_cursor: nextCursor ?? null, truncated: false };
+    }
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
+    if (page === maxPages - 1) {
+      truncated = true;
+    }
+  }
+
+  return { items, next_cursor: cursor, truncated };
 }
 
 export async function createComment(

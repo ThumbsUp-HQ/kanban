@@ -371,4 +371,87 @@ describe('activityApi', () => {
       await expect(createComment('KAN-1', { body_markdown: 'ok' })).rejects.toThrow(ApiProblem);
     });
   });
+
+  describe('fetchAllCommentsBounded', () => {
+    it('loops across cursor pages, deduplicates by id, and forwards AbortSignal', async () => {
+      const { fetchAllCommentsBounded } = await import('./activityApi');
+      const controller = new AbortController();
+      const calls: { url: string; signal: AbortSignal | null | undefined }[] = [];
+
+      global.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        calls.push({ url, signal: init?.signal });
+        if (!url.includes('cursor=')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                items: [
+                  { id: 'c-1', issue_id: 'i-1', author: { id: 'u-1' }, created_at: '2026-01-01T00:00:00Z', deleted: false, reactions: [] },
+                  { id: 'c-2', issue_id: 'i-1', author: { id: 'u-1' }, created_at: '2026-01-01T00:01:00Z', deleted: false, reactions: [] },
+                ],
+                next_cursor: 'cur-2',
+              }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve({
+              items: [
+                { id: 'c-2', issue_id: 'i-1', author: { id: 'u-1' }, created_at: '2026-01-01T00:01:00Z', deleted: false, reactions: [] },
+                { id: 'c-3', issue_id: 'i-1', author: { id: 'u-1' }, created_at: '2026-01-01T00:02:00Z', deleted: false, reactions: [] },
+              ],
+              next_cursor: null,
+            }),
+        });
+      });
+
+      const res = await fetchAllCommentsBounded('KAN-1', { signal: controller.signal });
+      expect(res.items.map((i) => i.id)).toEqual(['c-1', 'c-2', 'c-3']);
+      expect(res.truncated).toBe(false);
+      expect(res.next_cursor).toBeNull();
+      expect(calls).toHaveLength(2);
+      expect(calls[0]?.signal).toBe(controller.signal);
+      expect(calls[1]?.signal).toBe(controller.signal);
+    });
+
+    it('stops on repeated cursor and sets truncated=true at maxPages cap', async () => {
+      const { fetchAllCommentsBounded } = await import('./activityApi');
+      global.fetch = vi.fn().mockImplementation(() =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve({
+              items: [{ id: 'c-loop', issue_id: 'i-1', author: { id: 'u-1' }, created_at: '2026-01-01T00:00:00Z', deleted: false, reactions: [] }],
+              next_cursor: 'same-cursor',
+            }),
+        }),
+      );
+      const loopRes = await fetchAllCommentsBounded('KAN-1');
+      expect(loopRes.items).toHaveLength(1);
+      expect(loopRes.truncated).toBe(false);
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+
+      let page = 0;
+      global.fetch = vi.fn().mockImplementation(() => {
+        page += 1;
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve({
+              items: [{ id: `c-${String(page)}`, issue_id: 'i-1', author: { id: 'u-1' }, created_at: '2026-01-01T00:00:00Z', deleted: false, reactions: [] }],
+              next_cursor: `cur-${String(page + 1)}`,
+            }),
+        });
+      });
+      const capRes = await fetchAllCommentsBounded('KAN-1', { maxPages: 3 });
+      expect(capRes.items).toHaveLength(3);
+      expect(capRes.truncated).toBe(true);
+      expect(capRes.next_cursor).toBe('cur-4');
+    });
+  });
 });

@@ -44,9 +44,9 @@ search_tickets(query="project:KEY") [started -> unstarted -> backlog] -> read_ti
 
 - Triage boards in 2 steps: scan open items with search_tickets(query="project:KEY") (defaults to open stages ordered started -> unstarted -> backlog), then inspect one ticket at a time via read_ticket(identifier="KEY-N"); avoid bulk standard searches.
 
-- Transition -> Clean-Room Agent Gate -> Done. When a transition agent is attached, the server runs it in a clean room and returns {passed, comment} synchronously.
-- The gate records its review comment on the ticket. Do not write self-attestation boilerplate.
-- complete_work accepts one identifier or a batch list; each ticket gets its own {passed, comment}.
+- Transition -> Clean-Room Agent Gate -> Done. When a transition agent is attached, REST returns 202 pending_agent_gate asynchronously; MCP complete_work waits inline (concurrency=1 per ticket) and returns {grade, passed, status, verdict, comment, findings, execution_id} or pending_agent_gate/timeout.
+- The gate posts its full review comment and records audit_comment_id, plain-text reason_preview (<= 280 chars), and grade on gate activity events. Do not write self-attestation boilerplate.
+- Submit one ticket at a time (concurrency=1) when a gate is attached; complete_work also accepts a batch list where each ticket gets its own receipt.
 - Gate Wiring Map (4 Steps -> [Automating Workflows and QA Gates](/docs/automating-workflows-and-qa-gates)):
   1. AI Provider (/admin/ai): probe models, timeout_ms up to 3600000 ms (60m ceiling + 5m / 300000 ms final verdict reserve), Ollama num_ctx 2048..262144 (default 65536).
   2. Git Binding (/projects/<KEY>/settings/workflows): bind :ro bare mirror under STOR-03 (git_mirrors_data) + refresh.
@@ -61,7 +61,7 @@ search_tickets(query="project:KEY") [started -> unstarted -> backlog] -> read_ti
   - GATE_REJECTED: genuine QA veto (🛑🤖, increments rework_rejection_streak); read comment, fix work, retry.
   - REWORK_LOOP_LIMIT_EXCEEDED: 3 consecutive 🛑🤖 vetoes tripped breaker; requires human transition or reset-rework-breaker.
   - GATE_TIMEOUT: gate exceeded deadline (decision="timed_out", outcome_kind="timeout", system_error=false, posts 🛑🤖 timeout header, fails closed, rework_rejection_streak unchanged); retry same call.
-  - system_error=true (⚠️🤖): non-timeout runtime/harness fault (decision="error", outcome_kind="system_error", rework_rejection_streak unchanged); inspect comment and retry.
+  - GATE_REJECTED with system_error=true (⚠️🤖): non-timeout runtime/harness fault (decision="error", outcome_kind="system_error", rework_rejection_streak unchanged; never emits GATE_ERROR); inspect comment and retry.
   - CAPABILITY_MISSING: your token lacks the required scope; ask an admin to grant it.
 
 ### 2. How to Create & Approach Tickets (kanban-ticket Rules)
