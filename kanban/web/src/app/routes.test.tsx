@@ -3,6 +3,9 @@ import { render, screen, fireEvent, act, waitFor, within } from '@testing-librar
 import React from 'react';
 import { RouterProvider, MemoryRouter, Routes, Route, createMemoryRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AppShell } from './AppShell';
+import { DocsCenterPage } from '../features/docs-center/DocsCenterPage';
+import * as sessionGuardModule from '../features/auth/useSessionGuard';
 import { qk } from '../api/queryKeys';
 import * as client from '../api/client';
 import {
@@ -898,8 +901,71 @@ describe('IssuesWorkspaceRoute', () => {
     await waitFor(() => {
       expect(document.title).toContain('KAN-1');
       expect(document.title).toContain(' - 👍kanban');
+      expect(document.title.match(/👍kanban/g)).toHaveLength(1);
+      expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('KAN-1');
     });
     expect(document.title.endsWith(' - 👍kanban')).toBe(true);
+  });
+
+  it('KAN-942-r3: rendered /docs inside AppShell keeps Documentation - 👍kanban without shell clobber', async () => {
+    document.title = 'Initial Title';
+    const sessionSpy = vi.spyOn(sessionGuardModule, 'useSessionGuard').mockReturnValue({
+      status: 'authenticated',
+      initialized: true,
+      authenticated: true,
+      csrfToken: 'test-csrf',
+      principalId: 'u-1',
+      workspaceId: 'ws-1',
+      aalLevel: 1,
+      mfaPending: false,
+    });
+    const testQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    try {
+      // Direct parent-child AppShell (shell) + DocsCenterPage (page) flush order test
+      const { unmount: unmountNested } = render(
+        <QueryClientProvider client={testQueryClient}>
+          <ThemeProvider>
+            <MemoryRouter initialEntries={['/docs']}>
+              <Routes>
+                <Route
+                  path="/docs"
+                  element={
+                    <AppShell>
+                      <DocsCenterPage />
+                    </AppShell>
+                  }
+                />
+              </Routes>
+            </MemoryRouter>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(document.title).toBe('Documentation - 👍kanban');
+      });
+      expect(document.title.match(/👍kanban/g)).toHaveLength(1);
+      unmountNested();
+
+      // Real router /docs route verification
+      const router = createAppRouter(['/docs']);
+      const { unmount: unmountRouter } = render(
+        <QueryClientProvider client={testQueryClient}>
+          <ThemeProvider>
+            <RouterProvider router={router} />
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(document.title).toBe('Documentation - 👍kanban');
+      });
+      expect(document.title.match(/👍kanban/g)).toHaveLength(1);
+      unmountRouter();
+    } finally {
+      sessionSpy.mockRestore();
+    }
   });
 
   it('verifies NotFoundView sets document.title without leading thumbs', async () => {

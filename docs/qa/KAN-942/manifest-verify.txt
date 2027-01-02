@@ -1,0 +1,24 @@
+docs/qa/KAN-942/api-specialist-review.md: OK
+docs/qa/KAN-942/build-check.txt: OK
+docs/qa/KAN-942/git-diff.patch: OK
+docs/qa/KAN-942/message-to-reality-checker.md: OK
+docs/qa/KAN-942/playwright-run.log: OK
+docs/qa/KAN-942/primary-source-excerpts.md: OK
+docs/qa/KAN-942/screenshots/admin-diagnostics-desktop-1440x900-light.png: OK
+docs/qa/KAN-942/screenshots/admin-lemmas-desktop-1440x900-light.png: OK
+docs/qa/KAN-942/screenshots/admin-link-auditor-desktop-1440x900-light.png: OK
+docs/qa/KAN-942/screenshots/docs-desktop-1440x900-light.png: OK
+docs/qa/KAN-942/screenshots/issue-fullscreen-desktop-1440x900-light.png: OK
+docs/qa/KAN-942/ui-specialist-review.md: OK
+docs/qa/KAN-942/unit-test-results.txt: OK
+kanban/web/src/app/documentTitle.ts: OK
+kanban/web/src/app/__tests__/documentTitle.test.ts: OK
+kanban/web/src/app/AppShell.test.tsx: OK
+kanban/web/src/app/AppShell.tsx: OK
+kanban/web/src/app/routes.test.tsx: OK
+kanban/web/src/app/routes.tsx: OK
+kanban/web/src/app/routesDeepCoverage.test.tsx: OK
+kanban/web/src/features/docs-center/DocsCenterPage.test.tsx: OK
+kanban/web/src/features/docs-center/DocsCenterPage.tsx: OK
+kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx: OK
+SHA256SUM_EXIT=0

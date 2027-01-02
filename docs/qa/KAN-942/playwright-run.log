@@ -1,4 +1,4 @@
-SERVER_URL=http://127.0.0.1:42583
+SERVER_URL=http://127.0.0.1:37013
 ROUTE=/admin/diagnostics | PAGE_TITLE="Diagnostics - 👍kanban"
 ROUTE=/admin/diagnostics | BRAND_COUNT=1
 ROUTE=/admin/diagnostics | OFFLINE_RECONNECTING_CHIPS=0
