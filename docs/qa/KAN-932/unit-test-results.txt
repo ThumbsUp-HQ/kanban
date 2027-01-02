@@ -542,7 +542,7 @@ VITEST_EXIT=0
 
 Running 1 test using 1 worker
 
-(node:2123084) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(node:2174738) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
 (Use `node --trace-warnings ...` to show where the warning was created)
 01-drawer-kan1-desktop-1440x900-light.png {"docScrollWidth":1440,"innerWidth":1440,"railOverflowCount":0,"overflowingControls":[],"targetEnvVisible":true,"targetEnvText":"Target Environment","targetEnvRight":1226.6,"inProgressText":"⚙️ In Progress","inProgressRight":770,"inProgressClipped":false,"vendorRight":1381,"reconnectingChip":null}
 02-drawer-kan1-desktop-1440x900-dark.png {"docScrollWidth":1440,"innerWidth":1440,"railOverflowCount":0,"overflowingControls":[],"targetEnvVisible":true,"targetEnvText":"Target Environment","targetEnvRight":1226.6,"inProgressText":"⚙️ In Progress","inProgressRight":770,"inProgressClipped":false,"vendorRight":1381,"reconnectingChip":null}
@@ -550,7 +550,7 @@ Running 1 test using 1 worker
 04-drawer-kan1-mobile-390x844-light.png {"docScrollWidth":390,"innerWidth":390,"railOverflowCount":0,"overflowingControls":[],"targetEnvVisible":true,"targetEnvText":"Target Environment","targetEnvRight":132.4,"inProgressText":"⚙️ In Progress","inProgressRight":309,"inProgressClipped":false,"vendorRight":252,"reconnectingChip":null}
 05-drawer-kan1-mobile-390x844-dark.png {"docScrollWidth":390,"innerWidth":390,"railOverflowCount":0,"overflowingControls":[],"targetEnvVisible":true,"targetEnvText":"Target Environment","targetEnvRight":132.4,"inProgressText":"⚙️ In Progress","inProgressRight":309,"inProgressClipped":false,"vendorRight":252,"reconnectingChip":null}
 page_errors=0 console_errors=0 csp_notices=10
-  ✓  1 [desktop] › e2e/kan932-rail-layout.spec.ts:424:3 › KAN-932 Properties Rail responsive layout › renders unclipped rail controls across Desktop, Tablet, and Mobile viewports (8.4s)
+  ✓  1 [desktop] › e2e/kan932-rail-layout.spec.ts:426:3 › KAN-932 Properties Rail responsive layout › renders unclipped rail controls across Desktop, Tablet, and Mobile viewports (8.2s)
 
-  1 passed (45.4s)
+  1 passed (54.3s)
 PLAYWRIGHT_EXIT=0

@@ -28,7 +28,7 @@ Specialist Reviews:
 1. **Real-layout Playwright E2E test (`kanban/web/e2e/kan932-rail-layout.spec.ts`):**
    - Measures `getBoundingClientRect().right <= window.innerWidth` AND `document.documentElement.scrollWidth <= window.innerWidth` for every visible rail control across Desktop (`1440x900` Light/Dark), Tablet (`1024x768` Light), and Mobile (`390x844` Light/Dark).
    - Asserts full untruncated `Target Environment` label on all 5 viewports and unclipped `In Progress` selector on Desktop & Tablet (`1024x768`).
-   - Exact raw output recorded in `docs/qa/KAN-932/unit-test-results.txt` (`1 passed (45.4s)`, `PLAYWRIGHT_EXIT=0`, `page_errors=0`, `console_errors=0`, `csp_notices=10` pre-existing `index.html` `img-src data:image/*` Chromium notice documented transparently):
+   - Exact raw output recorded in `docs/qa/KAN-932/unit-test-results.txt` (`1 passed`, `PLAYWRIGHT_EXIT=0`, `page_errors=0`, `console_errors=0`, `csp_notices=10` pre-existing `kanban/web/e2e/support/csp.ts:6` `PRODUCTION_CSP` notice served by `kanban/web/vite.config.ts:19`, documented transparently):
 
 | Screenshot | `docScrollWidth` / `innerWidth` | `railOverflowCount` | `targetEnvText` (`right`) | `inProgressText` (`right` / clipped) | `vendorRight` | `reconnectingChip` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |

@@ -1,9 +1,9 @@
 diff --git a/kanban/web/e2e/kan932-rail-layout.spec.ts b/kanban/web/e2e/kan932-rail-layout.spec.ts
 new file mode 100644
-index 000000000..39cadbc70
+index 000000000..31d3194c2
 --- /dev/null
 +++ b/kanban/web/e2e/kan932-rail-layout.spec.ts
-@@ -0,0 +1,525 @@
+@@ -0,0 +1,527 @@
 +import { expect, test, type Page } from '@playwright/test';
 +import path from 'node:path';
 +import { fileURLToPath } from 'node:url';
@@ -93,6 +93,8 @@ index 000000000..39cadbc70
 +  workspace_slug: 'default',
 +  summary: 'Fix drawer mobile right clipping and desktop Properties Rail overflow',
 +  description:
++    'Validates wrapped assignee chips, email-as-handle compact `display_name` rendering, wrapped **Target Environment** custom field label, unclipped **In Progress** state & **Phase 0 - Foundation** cycle selectors, and comment Edit/Delete action wrapping across desktop, tablet, and mobile viewports.',
++  description_markdown:
 +    'Validates wrapped assignee chips, email-as-handle compact `display_name` rendering, wrapped **Target Environment** custom field label, unclipped **In Progress** state & **Phase 0 - Foundation** cycle selectors, and comment Edit/Delete action wrapping across desktop, tablet, and mobile viewports.',
 +  etag: '"etag-kan-1"',
 +  capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION', 'ADMIN'],
@@ -266,7 +268,7 @@ index 000000000..39cadbc70
 +  page.on('console', (msg) => {
 +    if (msg.type() === 'error') {
 +      const text = msg.text();
-+      // Pre-existing index.html CSP meta directive notice unrelated to KAN-932 layout
++      // Pre-existing CSP notice from kanban/web/e2e/support/csp.ts:6 (PRODUCTION_CSP, served by kanban/web/vite.config.ts:19)
 +      if (text.includes("Content Security Policy directive 'img-src' contains an invalid source: 'data:image/")) {
 +        cspNotices.push(text);
 +        return;

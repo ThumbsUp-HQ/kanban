@@ -88,6 +88,8 @@ const ISSUE_DETAIL = {
   summary: 'Fix drawer mobile right clipping and desktop Properties Rail overflow',
   description:
     'Validates wrapped assignee chips, email-as-handle compact `display_name` rendering, wrapped **Target Environment** custom field label, unclipped **In Progress** state & **Phase 0 - Foundation** cycle selectors, and comment Edit/Delete action wrapping across desktop, tablet, and mobile viewports.',
+  description_markdown:
+    'Validates wrapped assignee chips, email-as-handle compact `display_name` rendering, wrapped **Target Environment** custom field label, unclipped **In Progress** state & **Phase 0 - Foundation** cycle selectors, and comment Edit/Delete action wrapping across desktop, tablet, and mobile viewports.',
   etag: '"etag-kan-1"',
   capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION', 'ADMIN'],
   editable_fields: [
@@ -260,7 +262,7 @@ async function setupMockPage(page: Page, theme: 'light' | 'dark'): Promise<{
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       const text = msg.text();
-      // Pre-existing index.html CSP meta directive notice unrelated to KAN-932 layout
+      // Pre-existing CSP notice from kanban/web/e2e/support/csp.ts:6 (PRODUCTION_CSP, served by kanban/web/vite.config.ts:19)
       if (text.includes("Content Security Policy directive 'img-src' contains an invalid source: 'data:image/")) {
         cspNotices.push(text);
         return;
