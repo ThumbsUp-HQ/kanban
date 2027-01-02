@@ -1,39 +1,68 @@
-# [PASSED] pnpm --dir kanban/web test:coverage useBoardRealtimeActivity BoardView BoardCard BoardColumn BoardGateLifecycle (EXIT=0)
+# [RUNNING] pnpm --dir kanban/web exec vitest run --coverage --coverage.include=src/features/board/useBoardRealtimeActivity.ts --coverage.include=src/features/board/BoardCard.tsx --coverage.include=src/features/board/BoardColumn.tsx --coverage.include=src/features/board/BoardView.tsx useBoardRealtimeActivity BoardView BoardCard BoardColumn BoardGateLifecycle
 
-> @kanban/web@0.1.0 test:coverage /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
-> vitest run --coverage useBoardRealtimeActivity BoardView BoardCard BoardColumn BoardGateLifecycle
-
-
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan920-c7c9b8a5/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/board/__tests__/useBoardRealtimeActivity.test.tsx (7 tests) 86ms
- ✓ src/features/board/BoardColumn.test.tsx (13 tests) 314ms
- ✓ src/features/board/__tests__/BoardCardColorCodes.test.tsx (10 tests) 357ms
- ✓ src/features/board/__tests__/BoardCardQuickMove.test.tsx (14 tests) 436ms
- ✓ src/features/board/BoardCard.test.tsx (20 tests) 578ms
- ✓ src/features/board/__tests__/BoardGateLifecycle.test.tsx (14 tests) 664ms
- ✓ src/features/board/BoardView.test.tsx (25 tests) 1695ms
+ ✓ src/features/board/__tests__/useBoardRealtimeActivity.test.tsx (7 tests) 115ms
+ ✓ src/features/board/__tests__/BoardCardColorCodes.test.tsx (10 tests) 561ms
+ ✓ src/features/board/BoardColumn.test.tsx (16 tests) 712ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/board/__tests__/BoardCardQuickMove.test.tsx (14 tests) 739ms
+   ✓ BoardCardQuickMove (KAN-384) (14)
+     ✓ 2. BoardView State Transition Wiring (1)
+       ✓ clicking board-card-state-btn opens QuickFieldPopover with workflow states and transitions card 412ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/board/BoardCard.test.tsx (28 tests) 1214ms
+ ✓ src/features/board/__tests__/BoardGateLifecycle.test.tsx (14 tests) 865ms
+ ✓ src/features/board/BoardView.test.tsx (29 tests) 2441ms
+   ✓ BoardView Component (29)
+     ✓ Requirement 4: Hard WIP cross-column move by non-admin is blocked with 0 network calls (DoD Case 4) 302ms
 
  Test Files  7 passed (7)
-      Tests  103 passed (103)
-   Start at  19:22:47
-   Duration  3.29s (environment 43%, tests 32%, import 17%, transform 5%, worker 2%)
+      Tests  118 passed (118)
+   Start at  08:41:28
+   Duration  4.96s (environment 46%, tests 33%, import 16%, transform 4%, worker 2%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |   99.63 |    95.11 |    99.3 |   99.87 |                   
- BoardCard.tsx     |     100 |    94.52 |     100 |     100 | ...52,641,678-680 
+All files          |      99 |    95.43 |   96.91 |   99.19 |                   
+ BoardCard.tsx     |   97.87 |    95.07 |   93.33 |   97.78 | 604-606,815-816   
  BoardColumn.tsx   |     100 |      100 |     100 |     100 |                   
- BoardView.tsx     |   99.58 |    95.21 |     100 |     100 | ...45,400,411-419 
+ BoardView.tsx     |   99.22 |    95.56 |   98.52 |   99.58 | 89                
  ...imeActivity.ts |   99.41 |    94.91 |   97.05 |    99.7 | 137               
 -------------------|---------|----------|---------|---------|-------------------
-Not implemented: navigation to another Document
-Not implemented: navigation to another Document
-Not implemented: navigation to another Document
-Not implemented: navigation to another Document
-Not implemented: navigation to another Document
+EXIT=0
 
+# [PASSED] Playwright multi-viewport verification (Desktop Light/Dark, Tablet Light/Dark, Mobile Light/Dark + Reduced Motion)
+# Served built kanban/web/dist with PRODUCTION_CSP from kanban/web/e2e/support/csp.ts:6
+# Mocked connected WebSocket (zero offline/reconnecting banners) and API fixtures
+- 01-board-live-sweep-light-desktop.png (1440x900@1x light): overflow=false (1440<=1440), styleCount=0, sweepCount=3, pills=["Comment","+5 links","Gate passed"], offlineBanner=false
+- 02-board-live-sweep-dark-desktop.png (1440x900@1x dark): overflow=false (1440<=1440), styleCount=0, sweepCount=3, pills=["Comment","Gate running (+5)","Gate passed"], offlineBanner=false
+- 03-board-live-sweep-light-tablet.png (1024x768@2x light): overflow=false (1024<=1024), styleCount=0, sweepCount=3, pills=["Comment","+5 links","Gate passed"], offlineBanner=false
+- 04-board-live-sweep-dark-tablet.png (1024x768@2x dark): overflow=false (1024<=1024), styleCount=0, sweepCount=3, pills=["Comment","+5 links","Gate passed"], offlineBanner=false
+- 05-board-live-sweep-light-mobile.png (390x844@3x light): overflow=false (390<=390), styleCount=0, sweepCount=3, pills=["Comment","+5 links","Gate passed"], offlineBanner=false
+- 06-board-live-sweep-dark-mobile.png (390x844@3x dark): overflow=false (390<=390), styleCount=0, sweepCount=3, pills=["Comment","+5 links","Gate passed"], offlineBanner=false
+- Reduced motion (light): sheenDisplay=none, cardBorderLeft=rgb(4, 120, 87), pillVisible=true, pillText="Gate passed"
+- Reduced motion (dark): sheenDisplay=none, cardBorderLeft=rgb(52, 211, 153), pillVisible=true, pillText="Gate passed"
+- Page errors: 0
+- Verbatim console.error output (12 total, 2 per capture - ALL browser CSP parser warnings from test-helper PRODUCTION_CSP in kanban/web/e2e/support/csp.ts:6, NOT index.html):
+  [01-board-live-sweep-light-desktop.png] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [01-board-live-sweep-light-desktop.png] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+  [02-board-live-sweep-dark-desktop.png] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [02-board-live-sweep-dark-desktop.png] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+  [03-board-live-sweep-light-tablet.png] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [03-board-live-sweep-light-tablet.png] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+  [04-board-live-sweep-dark-tablet.png] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [04-board-live-sweep-dark-tablet.png] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+  [05-board-live-sweep-light-mobile.png] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [05-board-live-sweep-light-mobile.png] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+  [06-board-live-sweep-dark-mobile.png] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [06-board-live-sweep-dark-mobile.png] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
 EXIT=0

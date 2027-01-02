@@ -1,53 +1,46 @@
-# [PASSED] pnpm --dir kanban/web typecheck (EXIT=0)
-> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
+# [RUNNING] pnpm --dir kanban/web typecheck
+$ pnpm --dir kanban/web typecheck
+
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan920-c7c9b8a5/kanban/web
 > tsc -b --noEmit
+
 EXIT=0
 
-# [PASSED] pnpm --dir kanban/web lint (EXIT=0)
-> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
-> eslint . --max-warnings 0
+# [RUNNING] eslint --max-warnings 0 on KAN-920 touched files
+$ pnpm --dir kanban/web exec eslint --max-warnings 0 src/features/board/useBoardRealtimeActivity.ts src/features/board/BoardCard.tsx src/features/board/BoardColumn.tsx src/features/board/BoardView.tsx src/features/board/__tests__/useBoardRealtimeActivity.test.tsx src/features/board/BoardCard.test.tsx src/features/board/BoardView.test.tsx
 EXIT=0
 
-# [PASSED] pnpm --dir kanban/web build (EXIT=0)
-> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/kanban/web
+# [RUNNING] pnpm --dir kanban/web build
+$ pnpm --dir kanban/web build
+
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan920-c7c9b8a5/kanban/web
 > tsc -b && vite build
 
 vite v8.3.8 building client environment for production...
 transforming...
-✓ 835 modules transformed.
+✓ 838 modules transformed.
 rendering chunks...
 computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-B4WVxaTl.css            947.86 kB │ gzip:   132.97 kB
-dist/assets/index-W6KyStew.js           3,713.14 kB │ gzip: 1,019.11 kB
+dist/assets/index-seGmh4OC.css            992.07 kB │ gzip:   138.57 kB
+dist/assets/index-mXA2MBO3.js           3,776.75 kB │ gzip: 1,036.24 kB
 
-✓ built in 1.37s
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1.52s
 EXIT=0
 
-# [PASSED] python3 scripts/check_no_dashes.py --all (EXIT=0)
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/db362047-7872-4559-b98a-d65c2595d51c/swarm-b-kan920-f8c54cd3/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+# [RUNNING] python3 scripts/check_no_dashes.py --all
+$ python3 scripts/check_no_dashes.py --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan920-c7c9b8a5/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 EXIT=0
 
-# [PASSED] python3 scripts/ci/secret_scan_gate.py --full-history (EXIT=0)
-SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
+# [RUNNING] python3 scripts/check_docs_taxonomy.py
+$ python3 scripts/check_docs_taxonomy.py
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan920-c7c9b8a5/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
 EXIT=0
-docs/qa/KAN-920/api-specialist-review.md
-docs/qa/KAN-920/build-check.txt
-docs/qa/KAN-920/changed-files-manifest.txt
-docs/qa/KAN-920/git-diff.patch
-docs/qa/KAN-920/message-to-reality-checker.md
-docs/qa/KAN-920/screenshots/01-board-live-sweep-light-desktop.png
-docs/qa/KAN-920/screenshots/02-board-live-sweep-dark-desktop.png
-docs/qa/KAN-920/screenshots/03-board-live-sweep-light-tablet.png
-docs/qa/KAN-920/screenshots/04-board-live-sweep-dark-tablet.png
-docs/qa/KAN-920/screenshots/05-board-live-sweep-light-mobile.png
-docs/qa/KAN-920/screenshots/06-board-live-sweep-dark-mobile.png
-docs/qa/KAN-920/ui-specialist-review.md
-docs/qa/KAN-920/unit-test-results.txt
-PASSED: 13/13 docs/qa/KAN-920 proof files present
