@@ -1,12 +1,12 @@
 $ uv run ruff check .
 All checks passed!
-EXIT=0
+STEP_EXIT=0
 $ uv run ruff format --check .
-4866 files already formatted
-EXIT=0
+5103 files already formatted
+STEP_EXIT=0
 $ uv run mypy
-Success: no issues found in 1928 source files
-EXIT=0
+Success: no issues found in 1963 source files
+STEP_EXIT=0
 $ uv run lint-imports
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
@@ -23,14 +23,22 @@ $ uv run lint-imports
 Contracts
 ---------
 
-Analyzed 1709 files, 7837 dependencies.
+Analyzed 1741 files, 8058 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (106 ignored imports)
+mcp forbidden from importing database KEPT (110 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-EXIT=0
+STEP_EXIT=0
 $ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan960-4055a6bc/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan960-2752af8a/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+STEP_EXIT=0
+$ uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan960-2752af8a/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+STEP_EXIT=0
+$ uv run python -m database.migrations.cli check-migrations --static-only
+OK: All 139 migrations valid. Single head: p6_72_customizable_rework_breaker_bounds
+STEP_EXIT=0
 EXIT=0
