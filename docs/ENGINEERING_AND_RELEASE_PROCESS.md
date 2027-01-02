@@ -218,9 +218,10 @@ When an upgrade applied incompatible schema migrations or corrupted state:
    ```bash
    kanban-ctl restore \
      --in /var/lib/kanban/data/backups/pre-upgrade-latest.kbbak \
-     --target-db-url "postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/kanban" \
+     --target-db-url-file /run/secrets/target_db_url \
      --restore-attachments-dir /var/lib/kanban/data/attachments \
      --confirm-overwrite
    ```
+   *(Store `postgresql://postgres@postgres:5432/kanban?sslmode=verify-full` with credentials supplied via `PGPASSFILE` or a mode `0600` secret file referenced by `--target-db-url-file`; never embed `${POSTGRES_PASSWORD}` in CLI argv.)*
 5. **Post-Restore Cryptographic Audit Gate:** `kanban-ctl restore` automatically verifies `ALTER ROLE kanban_app NOBYPASSRLS`, `ALTER ROLE app_rls_reader NOBYPASSRLS`, exact `alembic_version` parity with `manifest.json`, `verify_activity_chain()` hash-chain continuity, `audit_object_links()` zero-orphan parity, and `FORCE ROW LEVEL SECURITY` across all public tenant tables.
 6. **Re-Pin Previous Image & Re-Enable Traffic:** Start the prior verified SemVer container tag (`adamoutler/thumbs-up-kanban:<prev_X.Y.Z>`), rotate `KB_SESSION_HMAC_KEY_B64` if invalidating post-incident sessions, and verify `/api/v1/system/about`.

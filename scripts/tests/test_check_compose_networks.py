@@ -410,3 +410,31 @@ def test_check_exporters_validates_all_five_surfaces(
 
     assert exit_code == 0
     assert "PASS:" in captured.out
+
+
+def test_deploy_readme_enumerates_all_compose_secrets() -> None:
+    """Verify deploy/README.md enumerates all 16 secrets defined in docker-compose.yml."""
+    import re  # noqa: PLC0415
+
+    import yaml  # noqa: PLC0415
+
+    repo_root = Path(__file__).resolve().parents[2]
+    compose_path = repo_root / "deploy" / "compose" / "docker-compose.yml"
+    readme_path = repo_root / "deploy" / "README.md"
+
+    compose_data = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    compose_secrets = list(compose_data["secrets"].keys())
+    assert len(compose_secrets) == 16, f"Expected 16 compose secrets, got {len(compose_secrets)}"
+
+    readme_text = readme_path.read_text(encoding="utf-8")
+    section_match = re.search(
+        r"### Managed Secrets List \(16 Total\)(.*?)(?:\n---|\Z)",
+        readme_text,
+        re.DOTALL,
+    )
+    assert section_match is not None, "Missing '### Managed Secrets List (16 Total)' section"
+    section = section_match.group(1)
+
+    listed_secrets = re.findall(r"^\d+\.\s+`([a-z0-9_]+)`", section, re.MULTILINE)
+    assert len(listed_secrets) == 16, f"Expected 16 enumerated secrets, got {len(listed_secrets)}"
+    assert set(listed_secrets) == set(compose_secrets)
