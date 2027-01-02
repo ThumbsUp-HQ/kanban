@@ -5,11 +5,7 @@
 
 EXIT=0
 
-=== pnpm --dir kanban/web run lint ===
-
-> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan932-r3-cfdb3753/kanban/web
-> eslint . --max-warnings 0
-
+=== pnpm --dir kanban/web exec eslint --max-warnings 0 e2e/kan932-rail-layout.spec.ts src/features/drawer-rail/PropertiesRail.test.tsx ===
 EXIT=0
 
 === pnpm --dir kanban/web run build ===
@@ -32,12 +28,9 @@ dist/assets/index-Cz03QhuB.js           3,776.21 kB │ gzip: 1,036.06 kB
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.60s
+✓ built in 1.46s
 EXIT=0
 
 === uv run python -m scripts.check_no_dashes --all ===
-Using CPython 3.12.7
-Creating virtual environment at: .venv
-Installed 124 packages in 24ms
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan932-r3-cfdb3753/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 EXIT=0

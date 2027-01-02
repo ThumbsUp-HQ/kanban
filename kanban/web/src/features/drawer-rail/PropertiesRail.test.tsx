@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PropertiesRail, runIfAllowed } from './PropertiesRail';
 import type { IssueDetail } from '../drawer/slots';
 import type { ProjectMetadata } from './railApi';
@@ -1371,6 +1372,96 @@ describe('PropertiesRail', () => {
       });
       expect(screen.getByTestId('prop-priority-readonly').textContent).toBe('custom-slug');
       expect(screen.getByTestId('advanced-active-badge').textContent).toBe('2 custom settings active');
+    });
+
+    it('renders Target Environment custom field alongside long email handle without truncation loss (KAN-932 r4)', async () => {
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn().mockImplementation((input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('/projects/KAN/custom-fields')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                {
+                  id: 'cf-target-env',
+                  project_id: 'proj-kan',
+                  name: 'Target Environment',
+                  slug: 'target_environment',
+                  output_format: 'select',
+                  output_format_metadata: {
+                    options: [
+                      { value: 'production', label: 'Production', color_token: 'danger' },
+                      { value: 'staging', label: 'Staging', color_token: 'warning' },
+                    ],
+                  },
+                  egress_allowlist: [],
+                  field_kind: 'editable',
+                  is_enabled: true,
+                  sort_order: 1,
+                  default_value: 'staging',
+                },
+              ]),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        if (url.includes('/issues/KAN-142/custom-fields')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                {
+                  field_id: 'cf-target-env',
+                  slug: 'target_environment',
+                  name: 'Target Environment',
+                  output_format: 'select',
+                  value: 'staging',
+                  status: 'ok',
+                },
+              ]),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            ),
+          );
+        }
+        return Promise.resolve(new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+      }) as typeof fetch;
+
+      try {
+        const boundaryIssue: IssueDetail = {
+          ...mockIssue,
+          assignees: [
+            {
+              id: 'asg-long-email',
+              kind: 'principal',
+              principal: {
+                id: 'u-long-email',
+                handle: 'vendor-contact-engineering-platform@example.com',
+                display_name: '',
+                type: 'USER',
+              },
+            },
+          ],
+          custom_fields: { target_environment: 'staging' },
+        };
+
+        const queryClient = new QueryClient({
+          defaultOptions: { queries: { retry: false } },
+        });
+        render(
+          <QueryClientProvider client={queryClient}>
+            <PropertiesRail issue={boundaryIssue} projectMetadata={mockMetadata} />
+          </QueryClientProvider>,
+        );
+
+        await waitFor(() => {
+          expect(screen.getByText('Target Environment')).toBeDefined();
+        });
+        const pill = screen.getByTestId('assignee-principal-vendor-contact-engineering-platform@example.com');
+        expect(pill.querySelector('.assignee-pill__text')?.textContent).toBe(
+          'vendor-contact-engineering-platform@example.com',
+        );
+      } finally {
+        globalThis.fetch = origFetch;
+      }
     });
   });
 });

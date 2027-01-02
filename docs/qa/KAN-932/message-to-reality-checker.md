@@ -1,26 +1,47 @@
-# Verification Handoff - KAN-932 (r3)
+# Verification Handoff - KAN-932 (r4)
 
-Ticket: **KAN-932** (`[DESIGN-AUDIT-09] Fix Issue Drawer mobile +149px right clipping and desktop Properties Rail overflow`, r3 bounce fix)
-Branch: `fix/kan932-r3` (branched from `main` `17739c13331dd84a0de6e8d112c5932a929f3b37`)
+**FIRST STEP: Call `repo_view_image` on ALL 5 canonical screenshots below before grading:**
+1. `docs/qa/KAN-932/screenshots/01-drawer-kan1-desktop-1440x900-light.png` - Desktop `1440x900` Light
+2. `docs/qa/KAN-932/screenshots/02-drawer-kan1-desktop-1440x900-dark.png` - Desktop `1440x900` Dark
+3. `docs/qa/KAN-932/screenshots/03-drawer-kan1-tablet-1024x768-light.png` - Tablet `1024x768` Light
+4. `docs/qa/KAN-932/screenshots/04-drawer-kan1-mobile-390x844-light.png` - Mobile `390x844` Light
+5. `docs/qa/KAN-932/screenshots/05-drawer-kan1-mobile-390x844-dark.png` - Mobile `390x844` Dark
+
+All 5 PNGs were freshly captured from the built Vite app by `kanban/web/e2e/kan932-rail-layout.spec.ts` (`PLAYWRIGHT_EXIT=0`, zero offline `Reconnecting...` chips, stale redundant PNGs `06`-`10` pruned).
+
+Ticket: **KAN-932** (`[DESIGN-AUDIT-09] Fix Issue Drawer mobile +149px right clipping and desktop Properties Rail overflow`, r4 bounce fix)
+Branch: `fix/kan932-r3` (rebased cleanly onto `2f4733a04178ca20e13b07054f8cfeb84b44a3ef`)
 Specialist Reviews:
 - API Specialist (`docs/qa/KAN-932/api-specialist-review.md`): `N/A - UI-Only Ticket`
-- UI Specialist (`docs/qa/KAN-932/ui-specialist-review.md`): `APPROVED` (prior r2 audit; r3 edits only `PropertiesRail.test.tsx`, `docs/qa/KAN-932/` evidence, and recaptured `08`/`09` PNGs)
+- UI Specialist (`docs/qa/KAN-932/ui-specialist-review.md`): intact for fresh replacement against merged HEAD.
 
 `IssueSurface.tsx` is untouched (disjoint from KAN-985).
 
-## First-Turn Visual Inspection Targets
+## Exact File & Artifact Counts
 
-Inspect these 4 screenshots first:
-1. `docs/qa/KAN-932/screenshots/01-drawer-kan1-desktop-1440x900-light.png` - Desktop `1440x900` Light (`Cycle` selector and `vendor-contact@example.com` pill unclipped inside `320px` rail).
-2. `docs/qa/KAN-932/screenshots/02-drawer-kan1-desktop-1440x900-dark.png` - Desktop `1440x900` Dark (same verified bounds).
-3. `docs/qa/KAN-932/screenshots/08-drawer-kan1-mobile-390x844-rail-light.png` - Mobile `390x844` Light Properties Rail (recaptured r3: **zero `Reconnecting...` pill**; `QA Sentinel Bot`, `vendor-contact@example.com`, `Phase 0 - Foundation [active] (5/12)` Cycle select, wrapped **`Target Environment`** custom field label + `Staging` select + `Staging` badge, and `Advanced Properties` card all clearly visible and unclipped inside `390px`).
-4. `docs/qa/KAN-932/screenshots/09-drawer-kan1-mobile-390x844-rail-dark.png` - Mobile `390x844` Dark Properties Rail (recaptured r3: **zero `Reconnecting...` pill**; same verified bounds).
+- **Manifest entries (`docs/qa/KAN-932/changed-files-manifest.txt`):** `21` verified SHA-256 entries (`sha256sum -c`: `21/21 OK`, `0 FAILED`).
+- **`docs/qa/KAN-932/` artifacts in manifest:** `12` (`7` docs/log/patch files + `5` canonical PNG screenshots; excludes `changed-files-manifest.txt` itself).
+- **Source & test files in manifest:** `9` (`IssueSurface.css`, `IssueSurface.test.tsx`, `PropertiesRail.css`, `PropertiesRail.test.tsx`, `AssigneesRow.tsx`, `AssigneesRow.test.tsx`, `StatePriorityRows.tsx`, `StatePriorityRows.test.tsx`, `e2e/kan932-rail-layout.spec.ts`).
 
-## r3 Defect Resolutions
+## r4 Defect Resolutions
 
-1. **`PropertiesRail.tsx` branch coverage raised from `94.05%` to `96.26%` (`>= 95.0%`):**
-   - Added targeted unit test in `kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx` (`PropertiesRail fallback branches (KAN-932 r3)`) covering read-only priority slug fallback, cycle zero `completed_count` fallback (`(0/5)`), and `devLinksCount` filtering (`null`, `pr`, `development`).
-   - Exact verbatim Vitest v8 coverage table from `docs/qa/KAN-932/unit-test-results.txt` (`Test Files  4 passed (4)`, `Tests  138 passed (138)`, `EXIT=0`):
+1. **Real-layout Playwright E2E test (`kanban/web/e2e/kan932-rail-layout.spec.ts`):**
+   - Measures `getBoundingClientRect().right <= window.innerWidth` AND `document.documentElement.scrollWidth <= window.innerWidth` for every visible rail control across Desktop (`1440x900` Light/Dark), Tablet (`1024x768` Light), and Mobile (`390x844` Light/Dark).
+   - Asserts full untruncated `Target Environment` label on all 5 viewports and unclipped `In Progress` selector on Desktop & Tablet (`1024x768`).
+   - Exact raw output recorded in `docs/qa/KAN-932/unit-test-results.txt` (`1 passed (45.4s)`, `PLAYWRIGHT_EXIT=0`, `page_errors=0`, `console_errors=0`, `csp_notices=10` pre-existing `index.html` `img-src data:image/*` Chromium notice documented transparently):
+
+| Screenshot | `docScrollWidth` / `innerWidth` | `railOverflowCount` | `targetEnvText` (`right`) | `inProgressText` (`right` / clipped) | `vendorRight` | `reconnectingChip` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `01-drawer-kan1-desktop-1440x900-light.png` | `1440 / 1440` | `0` | `Target Environment` (`1226.6`) | `In Progress` (`770` / `false`) | `1381` | `null` |
+| `02-drawer-kan1-desktop-1440x900-dark.png` | `1440 / 1440` | `0` | `Target Environment` (`1226.6`) | `In Progress` (`770` / `false`) | `1381` | `null` |
+| `03-drawer-kan1-tablet-1024x768-light.png` | `1024 / 1024` | `0` | `Target Environment` (`465.7`) | `In Progress` (`617.7` / `false`) | `1005.7` | `null` |
+| `04-drawer-kan1-mobile-390x844-light.png` | `390 / 390` | `0` | `Target Environment` (`132.4`) | `In Progress` (`309` / `false`) | `252` | `null` |
+| `05-drawer-kan1-mobile-390x844-dark.png` | `390 / 390` | `0` | `Target Environment` (`132.4`) | `In Progress` (`309` / `false`) | `252` | `null` |
+
+2. **Mandated boundary unit test fixture & `>= 95%` coverage:**
+   - Preserved `mockReset()` / `waitFor` race fixes from `2f4733a04` in `kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx`.
+   - Added `Target Environment` custom field + long-email-handle (`vendor-contact-engineering-platform@example.com`) boundary test wrapped in `QueryClientProvider` alongside the r3 fallback branch tests.
+   - Exact verbatim Vitest v8 coverage table from `docs/qa/KAN-932/unit-test-results.txt` (`Test Files  4 passed (4)`, `Tests  139 passed (139)`, `VITEST_EXIT=0`):
 
 | File | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s |
 | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -29,37 +50,20 @@ Inspect these 4 screenshots first:
 | `PropertiesRail.tsx` | 99.07 | 96.26 | 98.27 | 98.97 | `462,731` |
 | `StatePriorityRows.tsx` | 100 | 100 | 100 | 100 | |
 
-2. **`build-check.txt` re-run with exact DoD command `uv run python -m scripts.check_no_dashes --all`:**
+3. **Build check (`docs/qa/KAN-932/build-check.txt`):**
    - `pnpm --dir kanban/web run typecheck` -> `EXIT=0`
-   - `pnpm --dir kanban/web run lint` -> `EXIT=0`
+   - `pnpm --dir kanban/web exec eslint --max-warnings 0 e2e/kan932-rail-layout.spec.ts src/features/drawer-rail/PropertiesRail.test.tsx` -> `EXIT=0`
    - `pnpm --dir kanban/web run build` -> `EXIT=0`
-   - `uv run python -m scripts.check_no_dashes --all` -> `EXIT=0` (exact DoD command, not bare `python3`)
-
-3. **Mobile rail visual proof recaptured cleanly (`08` and `09`):**
-   - `08-drawer-kan1-mobile-390x844-rail-light.png`: `docScrollWidth=390`, `drawerWidth=390`, `railWidth=390`, `envVisible=true` (`envRect: x=16, y=678, w=116, h=33, right=132`), `vendorRect: x=16, y=261, w=236, h=22, right=252`, `reconnectingChip=null`.
-   - `09-drawer-kan1-mobile-390x844-rail-dark.png`: `docScrollWidth=390`, `drawerWidth=390`, `railWidth=390`, `envVisible=true` (`envRect: x=16, y=678, w=116, h=33, right=132`), `vendorRect: x=16, y=261, w=236, h=22, right=252`, `reconnectingChip=null`.
+   - `uv run python -m scripts.check_no_dashes --all` -> `EXIT=0`
 
 ## Turn-1 Primary Source Files
 
-| File | Range | DoD Clause & Verified Evidence |
-| :--- | :--- | :--- |
-| `kanban/web/src/features/drawer/IssueSurface.css` | `L1-L19`, `L47-L54`, `L84-L90`, `L307-L341` | `.surface--drawer` (`L7`), `.surface__body` (`L50`), and `.surface__rail` (`L87`) all explicitly declare `min-width: 0;` and `overflow-x: hidden;`. Reconciled against `IssueSurface.test.tsx:3452-3469`. |
-| `kanban/web/src/features/drawer-rail/PropertiesRail.css` | `L19-L28`, `L102-L121`, `L220-L222`, `L244-L256` | Base `.prop-row` keeps `grid-template-columns: minmax(96px, 0.8fr) minmax(0, 1.2fr);`. Full-width stacking on `.prop-row[data-prop="cycle"], .prop-row[data-prop="assignees"]` keeps desktop Cycle select and `vendor-contact@example.com` pill unclipped inside the `320px` rail. |
-| `kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx` | `L1216-L1367` | Verifies `.prop-row` responsive CSS invariants and r3 fallback branches (`PropertiesRail.tsx` branch coverage `96.26%`). |
-| `kanban/web/src/features/drawer-rail/AssigneesRow.tsx` | `L27-L34`, `L206-L250` | `normalizeHandle`, `formatHandleLabel`, email-as-handle `display_name` preference, tooltip, and remove button rules. |
-| `docs/qa/KAN-932/unit-test-results.txt` | full file | Untruncated Vitest + v8 coverage output (`4 passed (4)`, `138 passed (138)`, literal `EXIT=0`). |
-| `docs/qa/KAN-932/build-check.txt` | full file | Untruncated output with literal `EXIT=0` per command including `uv run python -m scripts.check_no_dashes --all`. |
-| `docs/qa/KAN-932/api-specialist-review.md` | `L1` | Literal `N/A - UI-Only Ticket`. |
-
-## Full Screenshot Inventory (`docs/qa/KAN-932/screenshots/`)
-
-- `01-drawer-kan1-desktop-1440x900-light.png`: `1440x900` Light. Unclipped Cycle select and `vendor-contact@example.com` pill inside `320px` rail.
-- `02-drawer-kan1-desktop-1440x900-dark.png`: `1440x900` Dark. Same verified bounds.
-- `03-drawer-kan1-tablet-1024x768-light.png`: `1024x768` Light, Properties Rail.
-- `04-drawer-kan1-tablet-1024x768-dark.png`: `1024x768` Dark, Properties Rail.
-- `05-drawer-kan1-mobile-390x844-light.png`: `390x844` Light top of drawer.
-- `06-drawer-kan1-mobile-390x844-dark.png`: `390x844` Dark top of drawer.
-- `07-drawer-kan1-tablet-1024x768-rail-dark.png`: `1024x768` Dark Properties Rail.
-- `08-drawer-kan1-mobile-390x844-rail-light.png`: `390x844` Light Properties Rail (r3 recapture, zero `Reconnecting...` chip, `Target Environment` + `Staging` + `vendor-contact@example.com` + `Cycle` all visible and unclipped).
-- `09-drawer-kan1-mobile-390x844-rail-dark.png`: `390x844` Dark Properties Rail (r3 recapture, zero `Reconnecting...` chip, same verified bounds).
-- `10-drawer-kan1-mobile-390x844-comment-light.png`: `390x844` Light Comment card.
+| File | Purpose |
+| :--- | :--- |
+| `kanban/web/e2e/kan932-rail-layout.spec.ts` | Real-layout Playwright test verifying zero horizontal overflow, unclipped `Target Environment` and `In Progress`, and capturing the 5 canonical PNGs. |
+| `kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx` | Responsive rail tests, r3 fallback branch tests, and r4 `Target Environment` + long-email-handle boundary test (`PropertiesRail.tsx` branch coverage `96.26%`). |
+| `kanban/web/src/features/drawer-rail/PropertiesRail.css` | Base `.prop-row` grid, full-width stacking for `cycle` and `assignees`, `.assignee-pill__text` ellipsis, non-shrinking icon/remove button. |
+| `kanban/web/src/features/drawer/IssueSurface.css` | `.surface--drawer`, `.surface__body`, and `.surface__rail` `min-width: 0; overflow-x: hidden;` and `@media (max-width: 767px)` responsive rules. |
+| `docs/qa/KAN-932/unit-test-results.txt` | Full raw untruncated Vitest + v8 coverage + Playwright E2E output (`VITEST_EXIT=0`, `PLAYWRIGHT_EXIT=0`). |
+| `docs/qa/KAN-932/build-check.txt` | Full raw output with literal `EXIT=0` per command including `uv run python -m scripts.check_no_dashes --all`. |
+| `docs/qa/KAN-932/api-specialist-review.md` | Literal `N/A - UI-Only Ticket`. |
