@@ -64,6 +64,58 @@ import './IssueSurface.css';
 
 let moduleMountCounter = 0;
 
+const OUTSIDE_DISMISS_GUARD_SELECTOR = [
+  '#kb-hint-root',
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '.kb-modal-backdrop',
+  '.veto-clear-modal-backdrop',
+  '.kb-command-palette',
+  '.kb-toast',
+  '.board-card',
+  '[data-issue-key]',
+  '.list-view-row',
+  '.table-view-row',
+].join(', ');
+
+const OUTSIDE_DISMISS_DRAG_THRESHOLD_PX = 6;
+
+interface PointerDownOrigin {
+  x: number;
+  y: number;
+  pointerId: number | null;
+  insideGuard: boolean;
+  selectionText: string;
+}
+
+function isEventInsideDismissGuard(event: Event, root: HTMLElement): boolean {
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+  for (const node of path) {
+    if (node === root) {
+      return true;
+    }
+    if (node instanceof Element && (root.contains(node) || node.closest(OUTSIDE_DISMISS_GUARD_SELECTOR) !== null)) {
+      return true;
+    }
+  }
+  const target = event.target;
+  if (target instanceof Node) {
+    if (!target.isConnected) {
+      return true;
+    }
+    if (root.contains(target)) {
+      return true;
+    }
+    const el = target instanceof Element ? target : target.parentElement;
+    if (el && el.closest(OUTSIDE_DISMISS_GUARD_SELECTOR) !== null) {
+      return true;
+    }
+  }
+  return false;
+}
+
 interface RawAttachmentItem {
   readonly id?: string | undefined;
   readonly original_filename?: string | undefined;
@@ -563,30 +615,157 @@ function IssueSurfaceContent({
     };
   }, [resolvedProjectForAux]);
 
-  const handleClose = useCallback((): void => {
-    onCloseProp?.();
-    void navigate(toPeekPath(location, null), { state: { suppressAutoPeek: true } });
-    const opener =
-      getOpenerElement() ??
-      openerRef.current ??
-      document.querySelector<HTMLElement>(
-        `[data-issue-key="${issueKey}"], [data-testid="board-card-${issueKey}"], [data-testid="list-row-${issueKey}"]`,
-      );
-    if (opener && document.contains(opener)) {
-      opener.focus();
-    } else {
-      const fallback = document.querySelector<HTMLElement>(
-        `[data-issue-key="${issueKey}"], [data-testid="board-card-${issueKey}"]`,
-      );
-      /* v8 ignore next */
-      if (fallback && document.contains(fallback)) {
-        fallback.focus();
-      } else {
-        const main = document.getElementById('kb-main') ?? document.getElementById('main');
-        main?.focus();
+  const closeSurface = useCallback(
+    (restoreFocus: boolean): void => {
+      onCloseProp?.();
+      void navigate(toPeekPath(location, null), { state: { suppressAutoPeek: true } });
+      if (!restoreFocus) {
+        return;
       }
+      const opener =
+        getOpenerElement() ??
+        openerRef.current ??
+        document.querySelector<HTMLElement>(
+          `[data-issue-key="${issueKey}"], [data-testid="board-card-${issueKey}"], [data-testid="list-row-${issueKey}"]`,
+        );
+      if (opener && document.contains(opener)) {
+        opener.focus();
+      } else {
+        const fallback = document.querySelector<HTMLElement>(
+          `[data-issue-key="${issueKey}"], [data-testid="board-card-${issueKey}"]`,
+        );
+        /* v8 ignore next */
+        if (fallback && document.contains(fallback)) {
+          fallback.focus();
+        } else {
+          const main = document.getElementById('kb-main') ?? document.getElementById('main');
+          main?.focus();
+        }
+      }
+    },
+    [location, navigate, issueKey, onCloseProp],
+  );
+
+  const handleClose = useCallback((): void => {
+    closeSurface(true);
+  }, [closeSurface]);
+
+  const pointerDownOriginRef = useRef<PointerDownOrigin | null>(null);
+  const hasOutsideDismissedRef = useRef(false);
+
+  useEffect(() => {
+    hasOutsideDismissedRef.current = false;
+    pointerDownOriginRef.current = null;
+  }, [mode, issueKey]);
+
+  const hasUnsavedDescriptionEdit =
+    isEditingDescription && descriptionDraft !== (issue?.description_markdown ?? '');
+
+  useEffect(() => {
+    if (mode !== 'drawer') {
+      return;
     }
-  }, [location, navigate, issueKey, onCloseProp]);
+
+    const handlePointerDownCapture = (event: PointerEvent): void => {
+      if (!event.isPrimary || event.button !== 0) {
+        return;
+      }
+      const root = rootRef.current;
+      if (!root) {
+        return;
+      }
+      const selectionText =
+        typeof window !== 'undefined' && typeof window.getSelection === 'function'
+          ? (window.getSelection()?.toString() ?? '')
+          : '';
+      pointerDownOriginRef.current = {
+        x: event.clientX,
+        y: event.clientY,
+        pointerId: typeof event.pointerId === 'number' ? event.pointerId : null,
+        insideGuard: isEventInsideDismissGuard(event, root),
+        selectionText,
+      };
+    };
+
+    const handlePointerCancel = (event: PointerEvent): void => {
+      const origin = pointerDownOriginRef.current;
+      if (!origin) {
+        return;
+      }
+      if (
+        origin.pointerId === null ||
+        typeof event.pointerId !== 'number' ||
+        event.pointerId === origin.pointerId
+      ) {
+        pointerDownOriginRef.current = null;
+      }
+    };
+
+    const handleDocumentClick = (event: MouseEvent): void => {
+      const root = rootRef.current;
+      if (!root || hasOutsideDismissedRef.current) {
+        return;
+      }
+      if (event.defaultPrevented || event.button !== 0) {
+        pointerDownOriginRef.current = null;
+        return;
+      }
+      const origin = pointerDownOriginRef.current;
+      pointerDownOriginRef.current = null;
+
+      if (origin !== null) {
+        const clickPointerId = (event as PointerEvent).pointerId;
+        if (
+          origin.pointerId !== null &&
+          typeof clickPointerId === 'number' &&
+          clickPointerId !== origin.pointerId
+        ) {
+          return;
+        }
+        if (origin.insideGuard) {
+          return;
+        }
+        const distance = Math.hypot(event.clientX - origin.x, event.clientY - origin.y);
+        if (distance >= OUTSIDE_DISMISS_DRAG_THRESHOLD_PX) {
+          return;
+        }
+      }
+
+      if (isEventInsideDismissGuard(event, root)) {
+        return;
+      }
+
+      if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) {
+          const anchorNode = selection.anchorNode;
+          if (anchorNode && root.contains(anchorNode)) {
+            return;
+          }
+          if (origin !== null && selection.toString() !== origin.selectionText) {
+            return;
+          }
+        }
+      }
+
+      if (hasUnsavedDescriptionEdit) {
+        return;
+      }
+
+      hasOutsideDismissedRef.current = true;
+      closeSurface(false);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDownCapture, true);
+    document.addEventListener('pointercancel', handlePointerCancel, true);
+    document.addEventListener('click', handleDocumentClick, false);
+
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDownCapture, true);
+      document.removeEventListener('pointercancel', handlePointerCancel, true);
+      document.removeEventListener('click', handleDocumentClick, false);
+    };
+  }, [mode, closeSurface, hasUnsavedDescriptionEdit]);
 
   const handleToggleFullScreen = useCallback((): void => {
     if (mode === 'drawer' || mode === 'split') {
