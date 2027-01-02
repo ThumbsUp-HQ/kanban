@@ -1,24 +1,19 @@
-$ ./scripts/testdb_up.sh  # normal user (uid=1000) isolated socket
- Network kan982final_default Creating 
- Network kan982final_default Creating 
- Network kan982final_default Created 
- Network kan982final_default Created 
- Container kan982final-pg-test-1 Creating 
- Container kan982final-pg-test-1 Created 
- Container kan982final-pg-test-1 Starting 
- Container kan982final-pg-test-1 Started 
- Container kan982final-pg-test-1 Waiting 
- Container kan982final-pg-test-1 Healthy 
-$ ls -ld "$KB_TEST_PGSOCKET_DIR" && ls -la "$KB_TEST_PGSOCKET_DIR"
-drwx------ 2 adamoutler vboxusers 120 Dec 31 11:30 /tmp/kb-pgsock-kan982.k4aLtU
-total 12
-drwx------   2 adamoutler vboxusers   120 Dec 31 11:30 .
-drwxrwxrwt 849 root       root      21300 Dec 31 11:30 ..
--rw-------   1 adamoutler vboxusers    35 Dec 31 11:30 .pg_cfg_dir
--rw-------   1 adamoutler vboxusers     6 Dec 31 11:30 .pg_mode
-srwx------   1 adamoutler vboxusers     0 Dec 31 11:30 .s.PGSQL.5432
--rw-------   1 adamoutler vboxusers    58 Dec 31 11:30 .s.PGSQL.5432.lock
-$ env -u PGPASSWORD -u PGPASSFILE -u CI_JOB_NAME -u COMPOSE_PROJECT_NAME KB_TEST_PGHOST="$KB_TEST_PGSOCKET_DIR" uv run --no-sync pytest database/tests/test_p1_14_rls_catalog.py scripts/tests/test_workout_companions_security.py -q -W error --cov-config="$COV_CFG" --cov=scripts.oidc_jwks_companion --cov-branch --cov-report=term-missing
+=== Isolated testdb_up.sh ===
+SOCK_DIR=/tmp/kb-pgsock-kan982-r2-VzP08c
+ Network kan982-r2-r2-1798849031_default Creating 
+ Network kan982-r2-r2-1798849031_default Creating 
+ Network kan982-r2-r2-1798849031_default Created 
+ Network kan982-r2-r2-1798849031_default Created 
+ Container kan982-r2-r2-1798849031-pg-test-1 Creating 
+ Container kan982-r2-r2-1798849031-pg-test-1 Created 
+ Container kan982-r2-r2-1798849031-pg-test-1 Starting 
+ Container kan982-r2-r2-1798849031-pg-test-1 Started 
+ Container kan982-r2-r2-1798849031-pg-test-1 Waiting 
+ Container kan982-r2-r2-1798849031-pg-test-1 Healthy 
+TESTDB_UP_EXIT_CODE=0
+SOCK_STAT=1000:126:700
+
+=== pytest (database/tests/test_p1_14_rls_catalog.py + scripts/tests/test_workout_companions_security.py) ===
 👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
@@ -159,37 +154,19 @@ $ env -u PGPASSWORD -u PGPASSFILE -u CI_JOB_NAME -u COMPOSE_PROJECT_NAME KB_TEST
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_68_fake_env_decoy_settings -> p6_69_harden_system_settings_and_rls_gucs, Harden system_settings RPCs and app_has_object_capability RLS GUCs.
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_69_harden_system_settings_and_rls_gucs -> p6_70_wire_agent_runtime_secret_role, wire_agent_runtime_secret_role.
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_70_wire_agent_runtime_secret_role -> p6_71_harden_rls_gucs_switch_and_era, Harden RLS GUC helpers, workspace switch, role scope dominance, and ERA triggers.
-.......................                                                  [100%]
-================================ tests coverage ================================
-_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+👍 INFO  [alembic.runtime.migration] Running upgrade p6_71_harden_rls_gucs_switch_and_era -> p6_72_customizable_rework_breaker_bounds, customizable rework breaker bounds.
+......................../home/adamoutler/kanban/.venv/lib/python3.12/site-packages/coverage/control.py:967: CoverageWarning: No data was collected. (no-data-collected); see https://coverage.readthedocs.io/en/7.17.2/messages.html#warning-no-data-collected
+  self._warn("No data was collected.", slug="no-data-collected")
+/home/adamoutler/kanban/.venv/lib/python3.12/site-packages/pytest_cov/plugin.py:366: CovReportWarning: Failed to generate report: No data to report.
 
-Name                             Stmts   Miss Branch BrPart  Cover   Missing
-----------------------------------------------------------------------------
-scripts/oidc_jwks_companion.py     259     15     72      3    95%   61-62, 411, 420-431
-----------------------------------------------------------------------------
-TOTAL                              259     15     72      3    95%
-23 passed in 9.99s
-$ ./scripts/testdb_down.sh
-$ docker run --rm -u 0:0 -e CI=true -e CI_JOB_NAME=kan982-root-ci -e KB_TEST_RUN_ID=r1 ... ./testdb_up.sh  # root (uid=0) CI container proof
-uid=0(root) gid=0(root) groups=0(root)
-kanban-pg-test-kan982-root-ci-r1
-1190b821bef8b7bdfa43a03702fcb914dec0e610f614238aaaa17a20451dd77d
-PostgreSQL test container is healthy at /tmp/kan982-ci-root.tv9weJ/.kb-pgsock
-drwxrwx--- 2 postgres root 120 Dec 31 16:31 .kb-pgsock
-total 12
-drwxrwx--- 2 postgres root 120 Dec 31 16:31 .
-drwxr-xr-x 4     1000  126 140 Dec 31 16:31 ..
--rw------- 1 root     root  77 Dec 31 16:31 .pg_cfg_dir
--rw------- 1 root     root  33 Dec 31 16:31 .pg_container_name
-srwxrwx--- 1 postgres root   0 Dec 31 16:31 .s.PGSQL.5432
--rw------- 1 postgres root  58 Dec 31 16:31 .s.PGSQL.5432.lock
- connected_as 
---------------
- kanban_test
-(1 row)
+  warnings.warn(CovReportWarning(message), stacklevel=1)
 
-psql: error: connection to server on socket "/tmp/kan982-ci-root.tv9weJ/.kb-pgsock/.s.PGSQL.5432" failed: Permission denied
-	Is the server running locally and accepting connections on that socket?
-OK: unprivileged UID 65534 rejected
-kanban-pg-test-kan982-root-ci-r1
-EXIT_CODE=0
+WARNING: Failed to generate report: No data to report.
+
+                                                                         [100%]
+24 passed in 12.47s
+PYTEST_EXIT_CODE=0
+
+=== Isolated testdb_down.sh ===
+TESTDB_DOWN_EXIT_CODE=0
+OVERALL_EXIT_CODE=0

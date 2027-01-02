@@ -1,51 +1,166 @@
 # KAN-982 Forensic Verification Packet
 
 - **Ticket:** `KAN-982` (`[SEC-RESRC-003] Harden testdb_up.sh Sockets/Auth, Demo SQL SECURITY DEFINER, and Workout Companions`)
-- **Branch:** `feat/KAN-982`
+- **Branch:** `fix/kan982-r2` (branched from local `main` at `519c54030`)
 - **UI Specialist Review:** `N/A - Non-UI Ticket` (`docs/qa/KAN-982/ui-specialist-review.md`)
-- **Full Patch:** `docs/qa/KAN-982/git-diff.patch` (excludes `docs/qa/`)
+- **Screenshots:** `docs/qa/KAN-982/screenshots/` does not exist (non-UI ticket; zero UI files modified).
+- **Full Patch:** `docs/qa/KAN-982/git-diff.patch` (base `540723fd1`, excludes `docs/qa/`)
 
-## Summary of Hardening Changes
+## Summary of Hardening Changes & Verified Code Evidence
 
-1. **Demo `SECURITY DEFINER` SQL (`examples/sparkle/seed_rls_demo.sql`):**
-   - Marked header `LOCAL HERMETIC DEMO ONLY - DO NOT APPLY TO PRODUCTION OR STAGING DATABASES.`
-   - Added runtime `pg_catalog.pg_roles` guard verifying `app_rls_reader` is non-superuser and `NOBYPASSRLS` before `GRANT app_rls_reader TO kanban_app;`.
-   - Dropped legacy 1-arg `public.lookup_principal_by_handle(text)` and created `public.lookup_principal_by_handle(p_workspace_id uuid, p_handle text)` with mandatory `p_workspace_id IS NOT NULL` isolation on both `users` and `principals`.
-   - Removed `OR p_workspace_id IS NULL` from `public.lookup_project_by_identifier(p_workspace_id uuid, p_ident text)`.
-   - Set explicit owner `kanban_migrator` and executed `REVOKE ALL ON FUNCTION ... FROM PUBLIC;` on both functions, granting `EXECUTE` only to `kanban_app`.
-   - Updated `agent/cli_commands/validate_sparkle.py` to pass `p_workspace_id` (`lookup_principal_by_handle(:ws_id, :h)`), keeping CLI lookup and `seed_rls_demo.sql` in sync (using `--workspace-id` if present, `KANBAN_DEMO_WORKSPACE_ID`, or `get_default_workspace_id()`).
+### 1. Demo `SECURITY DEFINER` SQL (`examples/sparkle/seed_rls_demo.sql`, `agent/cli_commands/validate_sparkle.py`)
 
-2. **Test Database Lifecycle (`scripts/testdb_up.sh`, `scripts/testdb_down.sh`, `docker-compose.test.yml`):**
-   - Validated `CI_JOB_NAME`, `KB_TEST_RUN_ID`, and `GITHUB_RUN_ID-GITHUB_RUN_ATTEMPT` against `^[a-z0-9-]+$`.
-   - Validated socket/config directory paths against `^/[a-zA-Z0-9._/-]+$`, rejecting `..` traversal, redundant slashes, and any symlink or ancestor-symlink prefix component (walked in both `testdb_up.sh` and `testdb_down.sh` before `rm -rf`).
-   - Eliminated `0777` and `POSTGRES_HOST_AUTH_METHOD=trust`; mounted socket at `/run/kb-pgsock` (bypassing PG entrypoint `chmod 03775 /var/run/postgresql`) with `KB_TEST_PG_SOCK_MODE` (`0700` owned by `UID_NOW` for non-root, or `PG_UID=999 PG_GID=0` with `0770` `999:0` when `UID_NOW == 0` in CI containers), `listen_addresses=`, ephemeral CSPRNG `0600` `pg_pw` (`scram-sha-256` host), and kernel-verified `SO_PEERCRED` `peer map=kb_test_map` (`root`, `postgres`, and non-0/999 `kanban_peer`).
-   - Replaced `--volumes-from "${CID}"` with targeted dedicated Docker mount resolution (`resolve_mount_arg` with `|` delimiter supporting `bind` and `volume` subpath mounts).
-   - Enforced non-root `--user "${PG_UID}:${PG_GID}"`, `--rm`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--memory=2g`, `--pids-limit=256`, and `--cpus=2`.
-   - Preserved `KB_TEST_PGHOST`/`KB_TEST_PGSOCKET_DIR` `GITHUB_ENV` exports and matched run-specific container/config teardown in `scripts/testdb_down.sh`.
+- Marked header `LOCAL HERMETIC DEMO ONLY - DO NOT APPLY TO PRODUCTION OR STAGING DATABASES.` (`examples/sparkle/seed_rls_demo.sql:3`).
+- Verified `app_rls_reader` is non-superuser and `NOBYPASSRLS` before granting membership to `kanban_app`.
+- Dropped legacy 1-arg `public.lookup_principal_by_handle(text)` (`examples/sparkle/seed_rls_demo.sql:144`).
+- Enforced mandatory `p_workspace_id IS NOT NULL` workspace isolation on both `public.lookup_principal_by_handle(uuid, text)` and `public.lookup_project_by_identifier(uuid, text)`, explicit owner `kanban_migrator`, `REVOKE ALL ... FROM PUBLIC`, and `GRANT EXECUTE ... TO kanban_app`:
 
-3. **Workout Runners & Mock OIDC Companions:**
-   - `scripts/capture_kan413_screenshots.mjs`: rejected legacy argv secrets (exit 2) before loading Playwright; loaded `admin_cookie`/`admin_csrf` strictly from `KB_ADMIN_COOKIE`/`KB_ADMIN_CSRF` env vars or bounded (64 KiB) stdin JSON; enforced loopback-only `SERVER_URL`.
-   - `scripts/kan413_workout_runner.py`: switched to CSPRNG `secrets.token_bytes(32)` keys, `0o700` `mkdtemp` socket/log dirs, `O_NOFOLLOW`/`0o600` log creation, stdin JSON credential handoff to screenshot script, and `finally:` cleanup closing log handles, removing temp dirs (`state_dir`, `replay_state_dir`, `log_dir`, `owned_pg_socket_dir`), and `kill()` fallback on `TimeoutExpired`.
-   - `scripts/oidc_jwks_companion.py`: replaced predictable `/tmp/kan418-oidc-certs` with `0o700` `mkdtemp` cleaned in `stop()`, wrote keys atomically with `0o600` (rejecting symlinks), required bearer/`X-Mint-Token` auth (`hmac.compare_digest`) on `POST /mint-token`, allowlisted kwargs and blocked reserved JWT claim overrides, bounded `Content-Length` (16 KiB -> 413), and returned generic error JSON strings.
-   - `scripts/slice1_live_companions.py`: wrote `server.key` atomically `0o600` in `0o700` `tmp_dir` cleaned in `LiveOidcCompanion.stop()`; validated `redirect_uri` against loopback allowlist (rejecting control chars `<= 0x20` / `0x7F`, `@` in netloc, trailing `:`, and ports outside `1..65535`) and URL-encoded `code`/`state`; enforced body cap (16 KiB), client authentication (Basic or form), single-use `code`, `client_id`/`redirect_uri` match, and mandatory PKCE `S256` on `/oauth/token`; restricted `/set_verified` to authenticated `POST` only.
+```sql
+-- examples/sparkle/seed_rls_demo.sql:156-168
+    WHERE p_workspace_id IS NOT NULL
+      AND u.workspace_id = p_workspace_id
+      AND p.workspace_id = p_workspace_id
+...
+ALTER FUNCTION public.lookup_principal_by_handle(uuid, text) OWNER TO kanban_migrator;
+REVOKE ALL ON FUNCTION public.lookup_principal_by_handle(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.lookup_principal_by_handle(uuid, text) TO kanban_app;
 
-## Turn-1 Primary Source Files
+-- examples/sparkle/seed_rls_demo.sql:179-186
+    WHERE p_workspace_id IS NOT NULL
+      AND workspace_id = p_workspace_id
+      AND (upper(identifier) = upper(p_ident) OR id::text = p_ident)
+    LIMIT 1;
+$$;
+ALTER FUNCTION public.lookup_project_by_identifier(uuid, text) OWNER TO kanban_migrator;
+REVOKE ALL ON FUNCTION public.lookup_project_by_identifier(uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.lookup_project_by_identifier(uuid, text) TO kanban_app;
+```
 
-- `examples/sparkle/seed_rls_demo.sql` `L140-L186` (47 lines): `app_rls_reader` check, `DROP FUNCTION`, workspace-isolated `SECURITY DEFINER` helpers, `OWNER TO kanban_migrator`, `REVOKE ALL ... FROM PUBLIC`.
-- `agent/cli_commands/validate_sparkle.py` `L411-L428` (18 lines): passes `p_workspace_id` to `lookup_principal_by_handle(:ws_id, :h)`.
-- `scripts/testdb_up.sh` `L210-L250` (41 lines): `UID_NOW == 0` `PG_UID=999` `PG_GID=0` `SOCK_MODE=770` vs non-root `0700`, `--cap-drop=ALL`, `no-new-privileges`, resource limits, `scram-sha-256`.
-- `scripts/testdb_down.sh` `L1-L35` (35 lines): ancestor-symlink walk (`validate_abs_no_symlinks`), strict `CI_JOB_NAME`/`KB_TEST_RUN_ID` slug validation, safe teardown.
-- `docker-compose.test.yml` `L10-L48` (39 lines): hardened non-root PG16 compose definition with `KB_TEST_PG_SOCK_MODE`, `scram-sha-256`, resource limits, and zero `trust`/`0777`.
-- `scripts/capture_kan413_screenshots.mjs` `L14-L35` (22 lines): argv secret rejection and stdin/env credential loader.
-- `scripts/kan413_workout_runner.py` `L44-L76` (33 lines): `0o700` temp dirs, `0o600` `O_NOFOLLOW` log helper, `TimeoutExpired` `kill()` fallback, argv-free screenshot command.
-- `scripts/oidc_jwks_companion.py` `L167-L200` (34 lines): strict `/mint-token` kwarg allowlist and reserved-claim override protection.
-- `scripts/slice1_live_companions.py` `L93-L118` (26 lines): loopback `redirect_uri` allowlist (`parts.port` check) and URL-encoded query helper.
-- `scripts/tests/test_workout_companions_security.py` `L55-L85` (31 lines): live RLS demo SQL and security companion verification tests.
-- `docs/qa/KAN-982/unit-test-results.txt` `L1-L20` (20 lines): isolated `testdb_up.sh` and `0700` socket proof.
-- `docs/qa/KAN-982/build-check.txt` `L1-L13` (13 lines): verbatim `bash -n`, `shellcheck`, `node --check`, `ruff check`, `ruff format --check`, `mypy`, `check_no_dashes --all` (`EXIT_CODE=0`).
+- Updated `agent/cli_commands/validate_sparkle.py:412-425` to pass `ws_id_arg` to `lookup_principal_by_handle(:ws_id, :h)`.
 
-## Verification Results & Coverage Notes
+### 2. Test Database Lifecycle (`scripts/testdb_up.sh`, `scripts/testdb_down.sh`, `docker-compose.test.yml`)
 
-- `docs/qa/KAN-982/unit-test-results.txt`: isolated normal-user (`uid=1000`, `0700`) `testdb_up.sh`, zero-env `pytest database/tests/test_p1_14_rls_catalog.py scripts/tests/test_workout_companions_security.py -q -W error --cov=scripts.oidc_jwks_companion --cov-branch --cov-report=term-missing` (`23 passed in 9.99s`, `0` warnings, `oidc_jwks_companion.py` at **95%**), `testdb_down.sh`, plus root (`uid=0`, `0770` `999:0`) CI-container `testdb_up.sh` connection proof and `uid=65534` (`nobody`) rejection proof (`EXIT_CODE=0`).
-- `docs/qa/KAN-982/build-check.txt`: `bash -n`, `shellcheck` (both scripts via `koalaman/shellcheck:stable`), `node --check`, `ruff check .`, `ruff format --check .`, `mypy` (1948 source files), and `scripts.check_no_dashes --all` all exited `0`.
+- Socket directory mode (`0700` for non-root, `0770` owned by `999:0` when `UID_NOW == 0` in CI containers; zero `0777`):
+
+```bash
+# scripts/testdb_up.sh:210-218
+if [[ "${UID_NOW}" == "0" ]]; then
+  PG_UID="999"
+  PG_GID="0"
+  SOCK_MODE="770"
+else
+  PG_UID="${UID_NOW}"
+  PG_GID="${GID_NOW}"
+  SOCK_MODE="700"
+fi
+```
+
+- Ephemeral CSPRNG password (`0600`) replacing `POSTGRES_HOST_AUTH_METHOD=trust`, paired with `scram-sha-256` on host connections and kernel-verified `SO_PEERCRED` peer usermap on local Unix sockets:
+
+```bash
+# scripts/testdb_up.sh:129-133
+  cat > "${cfg_dir}/pg_hba.conf" <<EOF
+local   all   all                 peer map=kb_test_map
+host    all   all   127.0.0.1/32  scram-sha-256
+host    all   all   ::1/128       scram-sha-256
+EOF
+
+# scripts/testdb_up.sh:147-151
+  (
+    umask 077
+    head -c 32 /dev/urandom | base64 | tr -d '\n' > "${cfg_dir}/pg_pw"
+  )
+  chmod 0600 "${cfg_dir}/pg_pw"
+```
+
+- Replaced `--volumes-from` with targeted dedicated Docker mount resolution (`resolve_mount_arg` at `scripts/testdb_up.sh:160-205`, invoked at `scripts/testdb_up.sh:257-264`):
+
+```bash
+# scripts/testdb_up.sh:257-264
+  mapfile -t SOCK_MOUNT_ARGS < <(resolve_mount_arg "${CID}" "${WS_SOCK_DIR}" "${SOCK_MOUNT_TARGET}" "") || \
+    die "Cannot resolve dedicated Docker mount for socket directory '${WS_SOCK_DIR}'"
+  mapfile -t CFG_MOUNT_ARGS < <(resolve_mount_arg "${CID}" "${CFG_DIR}" "${CFG_MOUNT_TARGET}" ",readonly") || \
+    die "Cannot resolve dedicated Docker mount for config directory '${CFG_DIR}'"
+  mapfile -t PASSWD_MOUNT_ARGS < <(resolve_mount_arg "${CID}" "${CFG_DIR}/passwd" "/etc/passwd" ",readonly") || \
+    die "Cannot resolve dedicated Docker mount for passwd file '${CFG_DIR}/passwd'"
+  mapfile -t GROUP_MOUNT_ARGS < <(resolve_mount_arg "${CID}" "${CFG_DIR}/group" "/etc/group" ",readonly") || \
+    die "Cannot resolve dedicated Docker mount for group file '${CFG_DIR}/group'"
+```
+
+- Container hardening flags in `scripts/testdb_up.sh:267-289`:
+
+```bash
+# scripts/testdb_up.sh:267-273
+  docker run -d --rm --name "${PG_NAME}" \
+    --user "${PG_UID}:${PG_GID}" \
+    --cap-drop=ALL \
+    --security-opt=no-new-privileges:true \
+    --memory=2g \
+    --pids-limit=256 \
+    --cpus=2 \
+```
+
+- Container hardening in `docker-compose.test.yml:12-37`:
+
+```yaml
+# docker-compose.test.yml:12-17
+    user: "${KB_TEST_PG_UID:-999}:${KB_TEST_PG_GID:-999}"
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: "2g"
+    pids_limit: 256
+    cpus: "2.0"
+
+# docker-compose.test.yml:25-27,35-37
+        "-c", "listen_addresses=",
+        "-c", "unix_socket_directories=/var/run/postgresql,/run/kb-pgsock",
+        "-c", "unix_socket_permissions=${KB_TEST_PG_SOCK_MODE:-0700}",
+      POSTGRES_PASSWORD_FILE: /run/kb-pg-cfg/pg_pw
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_INITDB_ARGS: "--auth-local=peer --auth-host=scram-sha-256"
+```
+
+- Ancestor-symlink walk and strict slug validation in `scripts/testdb_down.sh:8-44` (`validate_abs_no_symlinks` walks every prefix component before `rm -rf`).
+
+### 3. Screenshot Script Secret-in-Argv Elimination (`scripts/capture_kan413_screenshots.mjs`)
+
+- Hardened `scripts/capture_kan413_screenshots.mjs:14-33` so `process.argv.slice(2)` accepts strictly 3 positional arguments (`<SERVER_URL> <OUT_DIR1> <OUT_DIR2>`), rejects any argument starting with `-`, rejects `=` in output dir args, and rejects any cookie/csrf/session/token/secret/password/auth/bearer flag or inline key=value before loading Playwright. Credentials are loaded strictly from `KB_ADMIN_COOKIE`/`KB_ADMIN_CSRF` env vars or bounded (64 KiB) stdin JSON:
+
+```javascript
+// scripts/capture_kan413_screenshots.mjs:14-33
+const rawArgs = process.argv.slice(2);
+const FORBIDDEN_ARGV_PATTERN =
+  /(^--?(?:[a-z0-9_-]*?(?:cookie|csrf|session|token|secret|password|auth)|c$)|\b(?:kb_session|kb_csrf|cookie|csrf|session|token|secret|password|authorization)\s*=|\bbearer\s+)/i;
+
+function isSafeOutputDir(value) {
+  return typeof value === 'string' && value.length > 0 && !value.startsWith('-') && !value.includes('=');
+}
+
+if (
+  rawArgs.length !== 3 ||
+  rawArgs.some((arg) => arg.startsWith('-') || FORBIDDEN_ARGV_PATTERN.test(arg)) ||
+  !isSafeOutputDir(rawArgs[1]) ||
+  !isSafeOutputDir(rawArgs[2])
+) {
+  console.error(
+    'Usage: node capture_kan413_screenshots.mjs <SERVER_URL> <OUT_DIR1> <OUT_DIR2>\n' +
+      'Refusing secrets or flags in argv; pass KB_ADMIN_COOKIE/KB_ADMIN_CSRF env vars or JSON on stdin.'
+  );
+  process.exit(2);
+}
+```
+
+- Added negative unit tests in `scripts/tests/test_workout_companions_security.py` covering legacy 5-arg secrets, `--cookie=kb_session=abc`, `--admin-cookie=...`, `--admin-csrf=...`, `--token=...`, `--secret=...`, `--password=...`, `cookie=...`, `Authorization=Bearer ...`, `-c`, and `out=with-equals` (all exit code `2` with zero secret echoed to stderr).
+
+### 4. Workout Runner & Mock OIDC Companions
+
+- `scripts/kan413_workout_runner.py:39-97`: CSPRNG `secrets.token_bytes(32)` keys, `0o700` `mkdtemp`, `O_NOFOLLOW`/`0o600` log creation, `build_screenshot_command` omitting secrets, `build_screenshot_stdin_payload` passing JSON via stdin, and `terminate_process` with `kill()` fallback on `TimeoutExpired`.
+- `scripts/oidc_jwks_companion.py:167-210`: strict `/mint-token` kwarg allowlist and `RESERVED_JWT_CLAIMS` override protection.
+- `scripts/slice1_live_companions.py:93-128`: loopback `redirect_uri` allowlist (`ALLOWED_LOOPBACK_HOSTS`, rejecting control chars, `@` in netloc, trailing `:`, invalid ports, and fragments) plus URL-encoded query appending.
+
+## Verification Artifacts
+
+- `docs/qa/KAN-982/unit-test-results.txt`: verbatim isolated `testdb_up.sh` (`SOCK_STAT=1000:126:700`, `TESTDB_UP_EXIT_CODE=0`), `pytest database/tests/test_p1_14_rls_catalog.py scripts/tests/test_workout_companions_security.py -q -W error` (`24 passed in 12.47s`, `PYTEST_EXIT_CODE=0`), and `testdb_down.sh` (`TESTDB_DOWN_EXIT_CODE=0`, `OVERALL_EXIT_CODE=0`).
+- `docs/qa/KAN-982/build-check.txt`: verbatim `bash -n` (0), `shellcheck` via `koalaman/shellcheck:stable` for both scripts (0), `node --check` (0), `ruff check .` (0), `ruff format --check .` (0), `python -m scripts.check_no_dashes --all` (0), and `mypy` (1: 5 pre-existing errors exclusively in unrelated `docs/tickets/publish_to_board.py`; 0 errors in any KAN-982 file).
+- `docs/qa/KAN-982/changed-files-manifest.txt`: recomputed last and verified with `sha256sum -c`.
 - **Non-Destructive Attestation:** All tests ran strictly against local hermetic Docker/ephemeral fixtures; `k.hackedyour.info`, `192.168.1.101`, and `inferrence1` were never touched.

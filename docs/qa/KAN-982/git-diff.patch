@@ -186,10 +186,10 @@ index dc938851e..bc53ac266 100644
  -- 8. Refresh Materialized Effective Resource Access
  SELECT rebuild_effective_access_for_workspace('00000000-0000-0000-0000-000000000001');
 diff --git a/scripts/capture_kan413_screenshots.mjs b/scripts/capture_kan413_screenshots.mjs
-index 8a07d6519..bff6799a5 100644
+index 8a07d6519..4f40d4eff 100644
 --- a/scripts/capture_kan413_screenshots.mjs
 +++ b/scripts/capture_kan413_screenshots.mjs
-@@ -10,13 +10,85 @@ import path from 'node:path';
+@@ -10,13 +10,95 @@ import path from 'node:path';
  import { createRequire } from 'node:module';
  
  const require = createRequire(import.meta.url);
@@ -197,15 +197,25 @@ index 8a07d6519..bff6799a5 100644
  
 -const [,, serverUrl, adminCookie, adminCsrf, outDir1, outDir2] = process.argv;
 +const rawArgs = process.argv.slice(2);
-+const FORBIDDEN_ARGV_PATTERN = /(^--?(cookie|csrf)|kb_session=|kb_csrf=)/i;
++const FORBIDDEN_ARGV_PATTERN =
++  /(^--?(?:[a-z0-9_-]*?(?:cookie|csrf|session|token|secret|password|auth)|c$)|\b(?:kb_session|kb_csrf|cookie|csrf|session|token|secret|password|authorization)\s*=|\bbearer\s+)/i;
  
 -if (!serverUrl || !adminCookie || !adminCsrf || !outDir1 || !outDir2) {
 -  console.error('Usage: node capture_kan413_screenshots.mjs <SERVER_URL> <COOKIE> <CSRF> <OUT_DIR1> <OUT_DIR2>');
 -  process.exit(1);
-+if (rawArgs.length !== 3 || rawArgs.some((arg) => FORBIDDEN_ARGV_PATTERN.test(arg))) {
++function isSafeOutputDir(value) {
++  return typeof value === 'string' && value.length > 0 && !value.startsWith('-') && !value.includes('=');
++}
++
++if (
++  rawArgs.length !== 3 ||
++  rawArgs.some((arg) => arg.startsWith('-') || FORBIDDEN_ARGV_PATTERN.test(arg)) ||
++  !isSafeOutputDir(rawArgs[1]) ||
++  !isSafeOutputDir(rawArgs[2])
++) {
 +  console.error(
 +    'Usage: node capture_kan413_screenshots.mjs <SERVER_URL> <OUT_DIR1> <OUT_DIR2>\n' +
-+      'Refusing secrets in argv; pass KB_ADMIN_COOKIE/KB_ADMIN_CSRF env vars or JSON on stdin.'
++      'Refusing secrets or flags in argv; pass KB_ADMIN_COOKIE/KB_ADMIN_CSRF env vars or JSON on stdin.'
 +  );
 +  process.exit(2);
 +}
@@ -280,7 +290,7 @@ index 8a07d6519..bff6799a5 100644
  }
  
  fs.mkdirSync(outDir1, { recursive: true });
-@@ -31,6 +103,7 @@ async function saveScreenshot(page, filename) {
+@@ -31,6 +113,7 @@ async function saveScreenshot(page, filename) {
  }
  
  async function run() {
@@ -1440,10 +1450,10 @@ index df4bb7bec..57e210611 100644
  
  
 diff --git a/scripts/testdb_down.sh b/scripts/testdb_down.sh
-index 45a925818..fe0e86d8b 100755
+index 45a925818..bc4c83506 100755
 --- a/scripts/testdb_down.sh
 +++ b/scripts/testdb_down.sh
-@@ -1,7 +1,97 @@
+@@ -1,7 +1,104 @@
  #!/usr/bin/env bash
 -PG_NAME="kanban-pg-test-${CI_JOB_NAME:-1}"
 +set -euo pipefail
@@ -1543,7 +1553,14 @@ index 45a925818..fe0e86d8b 100755
 +if validate_abs_no_symlinks "${SOCKET_DIR}"; then
 +  rm -f "${SOCKET_DIR}/.pg_cfg_dir" "${SOCKET_DIR}/.pg_container_name" "${SOCKET_DIR}/.pg_mode" 2>/dev/null || true
 +fi
-+rm -rf .kb-pgsock .kb-pgcfg-kanban-pg-test-* 2>/dev/null || true
++LOCAL_SOCK_DIR="$(pwd)/.kb-pgsock"
++if [[ "${SOCKET_DIR}" == "${LOCAL_SOCK_DIR}" ]] && validate_abs_no_symlinks "${LOCAL_SOCK_DIR}"; then
++  rm -rf "${LOCAL_SOCK_DIR}" 2>/dev/null || true
++fi
++LOCAL_CFG_DIR="$(pwd)/.kb-pgcfg-${PG_NAME}"
++if [[ "${PG_NAME}" =~ ^kanban-pg-test-[a-z0-9-]+$ ]] && validate_abs_no_symlinks "${LOCAL_CFG_DIR}"; then
++  rm -rf "${LOCAL_CFG_DIR}" 2>/dev/null || true
++fi
 diff --git a/scripts/testdb_up.sh b/scripts/testdb_up.sh
 index 04f6aa3f8..a3699c185 100755
 --- a/scripts/testdb_up.sh
@@ -1906,10 +1923,10 @@ index 04f6aa3f8..a3699c185 100755
  fi
 diff --git a/scripts/tests/test_workout_companions_security.py b/scripts/tests/test_workout_companions_security.py
 new file mode 100644
-index 000000000..aa2660671
+index 000000000..aae6cc814
 --- /dev/null
 +++ b/scripts/tests/test_workout_companions_security.py
-@@ -0,0 +1,1043 @@
+@@ -0,0 +1,1119 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security unit tests for KAN-982: testdb scripts, demo SQL, and workout companions."""
@@ -2201,12 +2218,66 @@ index 000000000..aa2660671
 +    victim_dir.mkdir(mode=0o700)
 +    (victim_dir / "keep.txt").write_text("do-not-delete", encoding="utf-8")
 +    (sock_dir / ".pg_cfg_dir").write_text(str(parent_link / "victim-cfg"), encoding="utf-8")
++    fake_bin = tmp_path / "bin"
++    fake_bin.mkdir(mode=0o700)
++    fake_docker = fake_bin / "docker"
++    fake_docker.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
++    fake_docker.chmod(0o755)
 +    down_env = os.environ.copy()
++    for key in ("COMPOSE_PROJECT_NAME", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "KB_TEST_RUN_ID"):
++        down_env.pop(key, None)
 +    down_env["CI_JOB_NAME"] = "sec-unit"
 +    down_env["KB_TEST_PGSOCKET_DIR"] = str(sock_dir)
-+    res_down = subprocess.run(["bash", str(TESTDB_DOWN)], env=down_env, capture_output=True, text=True)
++    down_env["PATH"] = f"{fake_bin}:{down_env.get('PATH', '')}"
++    res_down = subprocess.run(
++        ["bash", str(TESTDB_DOWN)],
++        cwd=tmp_path,
++        env=down_env,
++        capture_output=True,
++        text=True,
++    )
 +    assert res_down.returncode == 0
 +    assert (victim_dir / "keep.txt").exists()
++
++
++def test_testdb_down_preserves_unrelated_local_sock_and_cfg_dirs(tmp_path: Path) -> None:
++    """testdb_down.sh must not wipe cwd .kb-pgsock or other jobs' .kb-pgcfg-* dirs."""
++    sock_dir = tmp_path / "isolated-sock"
++    sock_dir.mkdir(mode=0o700)
++
++    local_sock = tmp_path / ".kb-pgsock"
++    local_sock.mkdir(mode=0o700)
++    local_sock_sentinel = local_sock / "sentinel"
++    local_sock_sentinel.write_text("keep-sock", encoding="utf-8")
++
++    other_cfg = tmp_path / ".kb-pgcfg-kanban-pg-test-other"
++    other_cfg.mkdir(mode=0o700)
++    other_cfg_sentinel = other_cfg / "sentinel"
++    other_cfg_sentinel.write_text("keep-cfg", encoding="utf-8")
++
++    fake_bin = tmp_path / "bin"
++    fake_bin.mkdir(mode=0o700)
++    fake_docker = fake_bin / "docker"
++    fake_docker.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
++    fake_docker.chmod(0o755)
++
++    env = os.environ.copy()
++    for key in ("COMPOSE_PROJECT_NAME", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "KB_TEST_RUN_ID"):
++        env.pop(key, None)
++    env["CI_JOB_NAME"] = "sec-unit"
++    env["KB_TEST_PGSOCKET_DIR"] = str(sock_dir)
++    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
++
++    res = subprocess.run(
++        ["bash", str(TESTDB_DOWN)],
++        cwd=tmp_path,
++        env=env,
++        capture_output=True,
++        text=True,
++    )
++    assert res.returncode == 0
++    assert local_sock_sentinel.exists()
++    assert other_cfg_sentinel.exists()
 +
 +
 +def test_testdb_up_rejects_invalid_run_id() -> None:
@@ -2248,6 +2319,28 @@ index 000000000..aa2660671
 +        text=True,
 +    )
 +    assert flagged.returncode == 2
++    assert "kb_session=abc" not in flagged.stderr
++
++    # Additional sensitive flags/key=value args in argv rejected without echoing values.
++    for sensitive_arg in (
++        "--admin-cookie=super-secret-cookie",
++        "--admin-csrf=super-secret-csrf",
++        "--token=super-secret-token",
++        "--secret=super-secret-val",
++        "--password=super-secret-pw",
++        "cookie=super-secret-inline",
++        "Authorization=Bearer super-secret-bearer",
++        "-c",
++        "out=with-equals",
++    ):
++        res = subprocess.run(
++            ["node", str(CAPTURE_MJS), "http://127.0.0.1:18413", sensitive_arg, out2],
++            input="",
++            capture_output=True,
++            text=True,
++        )
++        assert res.returncode == 2, f"Expected exit 2 for argv {sensitive_arg!r}"
++        assert "super-secret" not in res.stderr
 +
 +    # Non-loopback host rejected.
 +    bad_host = subprocess.run(

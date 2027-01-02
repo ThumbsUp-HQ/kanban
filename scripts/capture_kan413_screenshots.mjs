@@ -12,12 +12,22 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 
 const rawArgs = process.argv.slice(2);
-const FORBIDDEN_ARGV_PATTERN = /(^--?(cookie|csrf)|kb_session=|kb_csrf=)/i;
+const FORBIDDEN_ARGV_PATTERN =
+  /(^--?(?:[a-z0-9_-]*?(?:cookie|csrf|session|token|secret|password|auth)|c$)|\b(?:kb_session|kb_csrf|cookie|csrf|session|token|secret|password|authorization)\s*=|\bbearer\s+)/i;
 
-if (rawArgs.length !== 3 || rawArgs.some((arg) => FORBIDDEN_ARGV_PATTERN.test(arg))) {
+function isSafeOutputDir(value) {
+  return typeof value === 'string' && value.length > 0 && !value.startsWith('-') && !value.includes('=');
+}
+
+if (
+  rawArgs.length !== 3 ||
+  rawArgs.some((arg) => arg.startsWith('-') || FORBIDDEN_ARGV_PATTERN.test(arg)) ||
+  !isSafeOutputDir(rawArgs[1]) ||
+  !isSafeOutputDir(rawArgs[2])
+) {
   console.error(
     'Usage: node capture_kan413_screenshots.mjs <SERVER_URL> <OUT_DIR1> <OUT_DIR2>\n' +
-      'Refusing secrets in argv; pass KB_ADMIN_COOKIE/KB_ADMIN_CSRF env vars or JSON on stdin.'
+      'Refusing secrets or flags in argv; pass KB_ADMIN_COOKIE/KB_ADMIN_CSRF env vars or JSON on stdin.'
   );
   process.exit(2);
 }

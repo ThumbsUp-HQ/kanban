@@ -390,6 +390,28 @@ def test_capture_screenshots_rejects_argv_secrets_and_bad_inputs(tmp_path: Path)
         text=True,
     )
     assert flagged.returncode == 2
+    assert "kb_session=abc" not in flagged.stderr
+
+    # Additional sensitive flags/key=value args in argv rejected without echoing values.
+    for sensitive_arg in (
+        "--admin-cookie=super-secret-cookie",
+        "--admin-csrf=super-secret-csrf",
+        "--token=super-secret-token",
+        "--secret=super-secret-val",
+        "--password=super-secret-pw",
+        "cookie=super-secret-inline",
+        "Authorization=Bearer super-secret-bearer",
+        "-c",
+        "out=with-equals",
+    ):
+        res = subprocess.run(
+            ["node", str(CAPTURE_MJS), "http://127.0.0.1:18413", sensitive_arg, out2],
+            input="",
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 2, f"Expected exit 2 for argv {sensitive_arg!r}"
+        assert "super-secret" not in res.stderr
 
     # Non-loopback host rejected.
     bad_host = subprocess.run(
