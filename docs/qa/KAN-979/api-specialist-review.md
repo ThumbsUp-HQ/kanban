@@ -32,3 +32,9 @@ Informational note (non-blocking): Option 3 local source build `docker run` comm
 
 ## Round-3 Count Reconciliation Note
 The original audit above recorded `58 passed in 3.22s` prior to Round 2 adding `test_deploy_readme_enumerates_all_compose_secrets` to `scripts/tests/test_check_compose_networks.py`. In Round 3, re-running `KB_TEST_SKIP_PG_CHECK=1 uv run pytest kanban/tests/security/test_security_model_contract.py scripts/tests/test_sync_dockerhub_readme.py kanban/tests/ci/test_github_workflows.py scripts/tests/test_check_compose_networks.py -W error` produced `59 passed in 5.22s` (`EXIT=0`), matching `docs/qa/KAN-979/unit-test-results.txt`. Verdict (`APPROVED`) and original reviewer findings are unchanged.
+
+## Round-3 Security Re-Audit (451cc40d9)
+
+Verdict: **APPROVED**
+
+- `--database-url` removed from `docs/AGENT_RUNTIME_REFERENCE.md:216-232`, replaced with env-based `DATABASE_URL` invocation matching `validate_sparkle.py`, `59 passed` reconciled, all checks EXIT 0.

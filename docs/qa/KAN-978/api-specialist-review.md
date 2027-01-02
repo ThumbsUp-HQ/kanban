@@ -33,3 +33,9 @@
    - `python3 -m json.tool` on `workout-results.json` (`JSON_TOOL_EXIT=0`), `secret_scan_gate.py --staged` (`SECRET_SCAN_STAGED_EXIT=0`), `KAN-963` scrubber baseline (`23 passed in 0.37s`), `scripts.check_no_dashes --all` (`0` violations), `scripts.check_docs_taxonomy` (`0` violations), and Turn-1 line citations (`151 <= 350` lines, all within actual `wc -l` bounds) pass cleanly.
 
 **Final Security Verdict**: `APPROVED`
+
+## Round-3 Security Re-Audit (1ef1f7b1c)
+
+Verdict: **APPROVED**
+
+- Synthetic LDAP password scrubbed to `<REDACTED_SYNTHETIC_LDAP_PASSWORD>` in `KAN-408`/`KAN-405` patches; 21/21 `bind_dn_password` and 36/36 `kb_del_` dispositioned; 25-file sweep `TOTAL_HITS=0`; `scrub_text`/RBAC/`git filter-repo` reconciled; 5 checks EXIT 0; sibling Futurama fixture deferred to low-priority follow-up ticket.

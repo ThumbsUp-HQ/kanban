@@ -10,5 +10,5 @@ ea3a06097bc5e6f384b8926fd023f813c9948ab3e545d56e80d13f6a17915cb4  docs/qa/KAN-93
 bca6a4463cfe1d447318a29bea2630cc32036eaa0cb318d2f0f505f605abd2c4  docs/qa/KAN-939/screenshots/03-project-settings-general-768x1024-light.png
 df99ba741062649b5de47e3bab366800d9d14295b5fd822592256d708660bc57  docs/qa/KAN-939/screenshots/04-project-settings-general-390x844-light.png
 ba539da1090344395e6cecf3e61d08310f7b7bcf4b7725ac8a0767cdb76f5651  docs/qa/KAN-939/screenshots/05-project-settings-general-390x844-light-scroll-end.png
-a20d8fad5d21f2f2de4e08a3649e15012950842258b5fde61f25bcead30cd1cb  docs/qa/KAN-939/ui-specialist-review.md
+0cd8efb402d247ee3f3b2fb99d8d802d1a95549af54ebdf43f9dd8c10d95beb1  docs/qa/KAN-939/ui-specialist-review.md
 45deb06c2a3d5dcc30ebd6c12171745c36c35332d49ce6886446a2fb01bcd1bd  docs/qa/KAN-939/unit-test-results.txt
