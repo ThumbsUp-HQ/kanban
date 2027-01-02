@@ -2078,7 +2078,7 @@ export function AuthCardEditorDrawer({
           )}
 
           <div className="auth-editor-actions">
-            <div className="auth-editor-actions-left">
+            <div className="auth-editor-actions-left kb-drawer-footer-actions-left">
               <button
                 type="button"
                 className="auth-btn-secondary"
@@ -2089,7 +2089,7 @@ export function AuthCardEditorDrawer({
                 {isTestingHandshake ? 'Testing Handshake...' : 'Test Handshake'}
               </button>
             </div>
-            <div className="auth-editor-actions-right">
+            <div className="auth-editor-actions-right kb-drawer-footer-actions-right">
               <button
                 type="button"
                 className="auth-btn-secondary"
