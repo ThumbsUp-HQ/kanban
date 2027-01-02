@@ -11,14 +11,10 @@ docs/qa/KAN-942/screenshots/docs-desktop-1440x900-light.png: OK
 docs/qa/KAN-942/screenshots/issue-fullscreen-desktop-1440x900-light.png: OK
 docs/qa/KAN-942/ui-specialist-review.md: OK
 docs/qa/KAN-942/unit-test-results.txt: OK
-kanban/web/src/app/documentTitle.ts: OK
-kanban/web/src/app/__tests__/documentTitle.test.ts: OK
-kanban/web/src/app/AppShell.test.tsx: OK
 kanban/web/src/app/AppShell.tsx: OK
+kanban/web/src/app/__tests__/documentTitle.test.ts: OK
+kanban/web/src/app/documentTitle.ts: OK
 kanban/web/src/app/routes.test.tsx: OK
 kanban/web/src/app/routes.tsx: OK
-kanban/web/src/app/routesDeepCoverage.test.tsx: OK
-kanban/web/src/features/docs-center/DocsCenterPage.test.tsx: OK
-kanban/web/src/features/docs-center/DocsCenterPage.tsx: OK
-kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx: OK
+FAILED_COUNT=0
 SHA256SUM_EXIT=0

@@ -197,6 +197,9 @@ describe('documentTitle module', () => {
       expect(formatDocumentTitle(['Docs', '👍kanban', 'Overview', 'kanban'])).toBe(
         'Docs - Overview - 👍kanban',
       );
+      expect(formatDocumentTitle(['Docs - 👍kanban - Overview'])).toBe(
+        'Docs - Overview - 👍kanban',
+      );
       expect(formatDocumentTitle(['Dashboard - 👍kanban - kanban'])).toBe(
         'Dashboard - 👍kanban',
       );
@@ -208,7 +211,78 @@ describe('documentTitle module', () => {
       expect(normalizeFullDocumentTitle('Docs - 👍kanban - System Overview - kanban')).toBe(
         'Docs - System Overview - 👍kanban',
       );
+      expect(normalizeFullDocumentTitle('Dashboard - 👍\uFE0Fkanban')).toBe(
+        'Dashboard - 👍kanban',
+      );
       expect(normalizeFullDocumentTitle('👍kanban - kanban')).toBe(BRAND_TITLE);
+    });
+
+    it('KAN-942-r3: page priority wins when shell is mounted before page', () => {
+      document.title = 'Initial Title';
+
+      const shellHook = renderHook(() => {
+        useDocumentTitle('Docs - 👍kanban', { priority: 'shell' });
+      });
+      expect(document.title).toBe('Docs - 👍kanban');
+
+      const pageHook = renderHook(() => {
+        useDocumentTitle('Documentation - 👍kanban', { priority: 'page' });
+      });
+      expect(document.title).toBe('Documentation - 👍kanban');
+
+      pageHook.unmount();
+      expect(document.title).toBe('Docs - 👍kanban');
+
+      shellHook.unmount();
+      expect(document.title).toBe('Initial Title');
+    });
+
+    it('KAN-942-r3: page enabled toggle true -> false -> true restores empty stack cleanly', () => {
+      document.title = 'Empty Stack Title';
+
+      const pageHook = renderHook(
+        ({ enabled }: { enabled: boolean }) => {
+          useDocumentTitle('Active Page', { priority: 'page', enabled });
+        },
+        { initialProps: { enabled: true } },
+      );
+      expect(document.title).toBe('Active Page - 👍kanban');
+
+      pageHook.rerender({ enabled: false });
+      expect(document.title).toBe('Empty Stack Title');
+
+      pageHook.rerender({ enabled: true });
+      expect(document.title).toBe('Active Page - 👍kanban');
+
+      pageHook.unmount();
+      expect(document.title).toBe('Empty Stack Title');
+    });
+
+    it('KAN-942-r3: breaks equal-priority ties by latest active registration and update seq', () => {
+      document.title = 'Initial Title';
+
+      const first = renderHook(
+        ({ title }: { title: string }) => {
+          useDocumentTitle(title, { priority: 'page' });
+        },
+        { initialProps: { title: 'First Page' } },
+      );
+      expect(document.title).toBe('First Page - 👍kanban');
+
+      const second = renderHook(() => {
+        useDocumentTitle('Second Page', { priority: 'page' });
+      });
+      expect(document.title).toBe('Second Page - 👍kanban');
+
+      // Updating page A assigns a newer seq so it outranks page B
+      first.rerender({ title: 'First Page Updated' });
+      expect(document.title).toBe('First Page Updated - 👍kanban');
+
+      first.unmount();
+      expect(document.title).toBe('Second Page - 👍kanban');
+
+      second.unmount();
+      expect(document.title).toBe('Initial Title');
     });
 
     it('KAN-942-r3: page priority strictly outranks shell priority regardless of mount order', () => {

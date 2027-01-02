@@ -899,8 +899,7 @@ describe('IssuesWorkspaceRoute', () => {
     );
 
     await waitFor(() => {
-      expect(document.title).toContain('KAN-1');
-      expect(document.title).toContain(' - 👍kanban');
+      expect(document.title).toBe('KAN-1 - Route Title Verification - 👍kanban');
       expect(document.title.match(/👍kanban/g)).toHaveLength(1);
       expect(screen.getByTestId('breadcrumb-current-section').textContent).toBe('KAN-1');
     });

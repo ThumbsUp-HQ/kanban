@@ -100,12 +100,15 @@ export function formatDocumentTitle(parts: readonly (string | null | undefined)[
   const cleanedParts: string[] = [];
   for (const part of parts) {
     if (part === null || part === undefined) continue;
-    const withoutLeadingThumb = stripLeadingThumb(part);
-    const withoutTrailingBrand = stripTrailingBrandSuffixes(withoutLeadingThumb);
-    if (withoutTrailingBrand.length === 0 || isBrandOnlySegment(withoutTrailingBrand)) {
-      continue;
+    const segments = part.split(/\s+-\s+/);
+    for (const segment of segments) {
+      const withoutLeadingThumb = stripLeadingThumb(segment);
+      const withoutTrailingBrand = stripTrailingBrandSuffixes(withoutLeadingThumb);
+      if (withoutTrailingBrand.length === 0 || isBrandOnlySegment(withoutTrailingBrand)) {
+        continue;
+      }
+      cleanedParts.push(withoutTrailingBrand);
     }
-    cleanedParts.push(withoutTrailingBrand);
   }
 
   if (cleanedParts.length === 0) {
@@ -152,9 +155,6 @@ export function useDocumentTitle(
     const doc = globalThis.document;
 
     if (!enabled) {
-      if (entryIdRef.current !== null && activeEntries.delete(entryIdRef.current)) {
-        applyTopTitle(doc);
-      }
       entryIdRef.current = null;
       return;
     }
