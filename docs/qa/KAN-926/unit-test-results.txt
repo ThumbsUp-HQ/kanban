@@ -3,21 +3,21 @@ $ NO_COLOR=1 pnpm --dir kanban/web exec vitest run --coverage --coverage.include
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan926-dc366115/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/drawer-rail/CreatedByRow.test.tsx (9 tests) 763ms
+ ✓ src/features/drawer-rail/CreatedByRow.test.tsx (9 tests) 505ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/features/board/BoardCard.test.tsx (27 tests) 923ms
- ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2522ms
+ ✓ src/features/board/BoardCard.test.tsx (27 tests) 793ms
+ ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2275ms
    ✓ AssigneesRow (18)
-     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 591ms
-     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 371ms
+     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 464ms
+     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 356ms
 
  Test Files  3 passed (3)
       Tests  54 passed (54)
-   Start at  19:27:29
-   Duration  3.97s (tests 54%, environment 28%, transform 9%, import 7%, worker 2%)
+   Start at  04:32:41
+   Duration  3.47s (tests 56%, environment 33%, import 7%, worker 2%, transform 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
