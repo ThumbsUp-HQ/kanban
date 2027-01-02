@@ -1,8 +1,11 @@
 a1b2a9a834559124114692e9ec0e0ed4e7f990a8c5f656fe4d311f064fd5e707  docs/qa/KAN-959/api-specialist-review.md
-3d0bbdcfe6396fc3af9e30a4e75cf6896db1b5633da8cb54b9a7e95f20436a58  docs/qa/KAN-959/build-check.txt
+c07971811762c3f837e17bdda53e8fd5bb22a74a8d68c351cd3e20b503faf3b5  docs/qa/KAN-959/build-check.txt
 46b8cede10c0d6747aeca377da5f883b082d1988ab061192eb2b83bd101d04a9  docs/qa/KAN-959/git-diff.patch
-f0bca2c4fbb6415c81b770d542ecd1aa281edff94f1b59ebe145708daf377777  docs/qa/KAN-959/message-to-reality-checker.md
+5f45007b53006172c02efa41c5fcc0f629fe3a9448d7af64ae871bb06d21a324  docs/qa/KAN-959/message-to-reality-checker.md
+9f0fd3c291f32cf0a934e56d905a7403f4d2dd832a88552e444c3e17b80667c7  docs/qa/KAN-959/primary-source-excerpts.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-959/ui-specialist-review.md
-c942223293ad12e0732c2b58bd187dd3c75f0dde58464ba55886330177e050c9  docs/qa/KAN-959/unit-test-results.txt
+f740fba0f27bc1f4052a326aa003779e57a74a3be1b183519819b26981fe0037  docs/qa/KAN-959/unit-test-results.txt
 91e81a4aa205486efd6f87c6d870355152fefb95e8fe6427840e88b8216d0a02  kanban/issues/proof.py
+383c293e9d9e0991e87ed533de352680cb065d07addb1f06b79dc058f45d52ee  kanban/tests/issues/test_proof.py
+e9ae6d3a4975f3620fa574c5a2610d93f15027df30c4098ed8b9c923da269948  kanban/tests/workflows/test_attestation_gate.py
 a9641328ad8e43792440bed6bfe17b86c9f654f53a002bf1e29a3150e4f99c57  kanban/workflows/attestation_gate.py
