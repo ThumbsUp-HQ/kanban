@@ -1021,6 +1021,8 @@ describe('BoardCard Component', () => {
 
       const pill = screen.getByTestId('gate-tripped-KAN-984');
       fireEvent.click(pill);
+      fireEvent.pointerDown(pill);
+      fireEvent.keyDown(pill, { key: 'a' });
       expect(onOpenPeek).not.toHaveBeenCalled();
 
       // Agent user must NOT see Clear Veto Lock button
@@ -1039,10 +1041,45 @@ describe('BoardCard Component', () => {
       fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
       expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
 
-      // Human admin sees Clear Veto Lock button and opens ClearVetoLockModal without opening peek
+      // MEMBER without ADMIN must NOT see Clear Veto Lock button
       rerender(
         <BoardCard
-          issue={trippedIssue}
+          issue={{ ...trippedIssue, capabilities: ['VIEW', 'EDIT', 'TRANSITION'] }}
+          stateGroup="started"
+          isHumanUser={true}
+          onOpenPeek={onOpenPeek}
+        />,
+      );
+      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
+      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
+
+      // Omitted capabilities (undefined) must NOT see Clear Veto Lock button
+      rerender(
+        <BoardCard
+          issue={{ ...trippedIssue, capabilities: undefined }}
+          stateGroup="started"
+          isHumanUser={true}
+          onOpenPeek={onOpenPeek}
+        />,
+      );
+      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
+      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
+
+      // Unhydrated cachedMe (undefined) with omitted isHumanUser prop must fail closed
+      rerender(
+        <BoardCard
+          issue={{ ...trippedIssue, capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'ADMIN'] }}
+          stateGroup="started"
+          onOpenPeek={onOpenPeek}
+        />,
+      );
+      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
+      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
+
+      // Human admin with ADMIN + EDIT + TRANSITION sees Clear Veto Lock button and opens ClearVetoLockModal without opening peek
+      rerender(
+        <BoardCard
+          issue={{ ...trippedIssue, capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'ADMIN'] }}
           stateGroup="started"
           isHumanUser={true}
           onOpenPeek={onOpenPeek}
@@ -1068,7 +1105,7 @@ describe('BoardCard Component', () => {
         rework_rejection_streak: 3,
         rework_max_attempts: 3,
         rework_remaining_attempts: 0,
-        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
+        capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'ADMIN'],
       };
 
       render(

@@ -49,7 +49,9 @@ async function setupKan984Mocks(page: Page, opts: { isAgent?: boolean } = {}) {
       summary: 'Tripped veto lock breaker ticket',
       state_id: startedStateId,
       board_rank: '0000000000000001',
-      capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'COMMENT'],
+      capabilities: opts.isAgent
+        ? ['VIEW', 'EDIT', 'TRANSITION']
+        : ['VIEW', 'EDIT', 'TRANSITION', 'COMMENT', 'ADMIN'],
       rework_tripped_at: '2026-12-31T12:00:00Z',
       rework_rejection_streak: 3,
       rework_max_attempts: 3,
@@ -69,7 +71,9 @@ async function setupKan984Mocks(page: Page, opts: { isAgent?: boolean } = {}) {
       summary: 'Warning countdown approaching lock',
       state_id: todoStateId,
       board_rank: '0000000000000002',
-      capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'COMMENT'],
+      capabilities: opts.isAgent
+        ? ['VIEW', 'EDIT', 'TRANSITION']
+        : ['VIEW', 'EDIT', 'TRANSITION', 'COMMENT', 'ADMIN'],
       rework_tripped_at: null,
       rework_rejection_streak: 2,
       rework_max_attempts: 3,
@@ -269,14 +273,25 @@ test.describe('KAN-984 Veto Breaker UI & Visual Proofs', () => {
     await expect(page.getByTestId('clear-veto-lock-modal')).toBeVisible();
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-clear-veto-modal-desktop-dark.png'), fullPage: false });
 
-    // 3. Mobile (390x844) Light & touch target check (>= 44px)
+    // 3. Mobile (390x844) Light & Dark + touch target check (>= 44px) + zero horizontal overflow
     await page.setViewportSize({ width: 390, height: 844 });
     await setTheme(page, 'light');
     const confirmBox = await page.getByTestId('clear-veto-lock-confirm-btn').boundingBox();
     const cancelBox = await page.getByTestId('clear-veto-lock-cancel-btn').boundingBox();
     expect(confirmBox && confirmBox.height >= 44).toBe(true);
     expect(cancelBox && cancelBox.height >= 44).toBe(true);
+    const mobileLightOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    );
+    expect(mobileLightOverflow).toBe(true);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '05-clear-veto-modal-mobile-light.png'), fullPage: false });
+
+    await setTheme(page, 'dark');
+    const mobileDarkOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    );
+    expect(mobileDarkOverflow).toBe(true);
+    await page.screenshot({ path: path.join(SCREENSHOT_DIR, '06-clear-veto-modal-mobile-dark.png'), fullPage: false });
 
     // 4. Close modal and inspect IssueSurface tripped banner (unblurred) Desktop Light & Dark
     await page.setViewportSize({ width: 1440, height: 900 });

@@ -476,5 +476,70 @@ describe('GateStatusPill & useElapsedGateTimer (KB-P5-25)', () => {
       fireEvent.click(screen.getByTestId('clear-veto-lock-btn-KAN-984'));
       expect(onClear).toHaveBeenCalledTimes(1);
     });
+
+    it('invokes onOpenTranscript or dispatches kb:open-gate-transcript on rejected and approved pills', () => {
+      const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
+      const onOpenTranscript = vi.fn();
+
+      const { rerender } = render(
+        <GateStatusPill
+          status="rejected"
+          issueKey="KAN-984"
+          latestVerdict={{ decision: 'reject', hook_name: 'gate', execution_id: 'exec-r1' }}
+          onOpenTranscript={onOpenTranscript}
+        />,
+      );
+      act(() => {
+        screen.getByTestId('gate-vetoed-KAN-984').focus();
+      });
+      fireEvent.click(screen.getByTestId('pill-view-transcript-link'));
+      expect(onOpenTranscript).toHaveBeenCalledWith('exec-r1');
+
+      rerender(
+        <GateStatusPill
+          status="rejected"
+          issueKey="KAN-984"
+          latestVerdict={{ decision: 'reject', hook_name: 'gate', execution_id: 'exec-r2' }}
+        />,
+      );
+      act(() => {
+        screen.getByTestId('gate-vetoed-KAN-984').focus();
+      });
+      fireEvent.click(screen.getByTestId('pill-view-transcript-link'));
+      expect(dispatchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'kb:open-gate-transcript' }),
+      );
+
+      rerender(
+        <GateStatusPill
+          status="approved"
+          issueKey="KAN-984"
+          latestVerdict={{ decision: 'approve', hook_name: 'gate', execution_id: 'exec-a1' }}
+          onOpenTranscript={onOpenTranscript}
+        />,
+      );
+      act(() => {
+        screen.getByTestId('gate-approved-KAN-984').focus();
+      });
+      fireEvent.click(screen.getByTestId('pill-view-transcript-link'));
+      expect(onOpenTranscript).toHaveBeenCalledWith('exec-a1');
+
+      rerender(
+        <GateStatusPill
+          status="approved"
+          issueKey="KAN-984"
+          latestVerdict={{ decision: 'approve', hook_name: 'gate', execution_id: 'exec-a2' }}
+        />,
+      );
+      act(() => {
+        screen.getByTestId('gate-approved-KAN-984').focus();
+      });
+      fireEvent.click(screen.getByTestId('pill-view-transcript-link'));
+      expect(dispatchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'kb:open-gate-transcript' }),
+      );
+
+      dispatchSpy.mockRestore();
+    });
   });
 });

@@ -1,0 +1,35 @@
+kanban/web/src/features/board/BoardCard.tsx: OK
+kanban/web/src/features/drawer/IssueHeader.tsx: OK
+kanban/web/src/features/drawer/IssueSurface.tsx: OK
+kanban/web/src/features/drawer-rail/PropertiesRail.tsx: OK
+kanban/web/src/features/drawer-rail/StatePriorityRows.tsx: OK
+kanban/web/src/features/gates/types.ts: OK
+kanban/web/src/features/gates/GateStatusPill.tsx: OK
+kanban/web/src/features/gates/gates.css: OK
+kanban/web/src/features/workflows/WorkflowStudioPage.tsx: OK
+kanban/web/src/features/board/BoardCard.test.tsx: OK
+kanban/web/src/features/drawer/IssueSurface.test.tsx: OK
+kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx: OK
+kanban/web/src/features/gates/__tests__/ClearVetoLockModal.test.tsx: OK
+kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx: OK
+kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx: OK
+kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx: OK
+kanban/web/e2e/kan984-veto-breaker.spec.ts: OK
+docs/qa/KAN-984/api-specialist-review.md: OK
+docs/qa/KAN-984/build-check.txt: OK
+docs/qa/KAN-984/git-diff.patch: OK
+docs/qa/KAN-984/message-to-reality-checker.md: OK
+docs/qa/KAN-984/primary-source-excerpts.md: OK
+docs/qa/KAN-984/ui-specialist-review.md: OK
+docs/qa/KAN-984/unit-test-results.txt: OK
+docs/qa/KAN-984/screenshots/01-board-tripped-pill-desktop-light.png: OK
+docs/qa/KAN-984/screenshots/02-clear-veto-modal-desktop-dark.png: OK
+docs/qa/KAN-984/screenshots/03a-issue-surface-tripped-desktop-light.png: OK
+docs/qa/KAN-984/screenshots/03b-issue-surface-tripped-desktop-dark.png: OK
+docs/qa/KAN-984/screenshots/03-issue-surface-warning-desktop-light.png: OK
+docs/qa/KAN-984/screenshots/04-workflow-studio-bounds-desktop-light.png: OK
+docs/qa/KAN-984/screenshots/05-clear-veto-modal-mobile-light.png: OK
+docs/qa/KAN-984/screenshots/06-clear-veto-modal-mobile-dark.png: OK
+SHA256SUM_EXIT=0
+FAILED_COUNT=0
+ENTRY_COUNT=32

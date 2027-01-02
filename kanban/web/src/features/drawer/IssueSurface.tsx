@@ -546,10 +546,7 @@ function IssueSurfaceContent({
     enabled: false,
   });
   const currentUserId = typeof cachedMe?.id === 'string' ? cachedMe.id : undefined;
-  const isHumanUser =
-    cachedMe?.principal_type?.toUpperCase() !== 'AGENT' &&
-    cachedMe?.type?.toUpperCase() !== 'AGENT' &&
-    cachedMe?.is_agent !== true;
+  const isHumanUser = gates.isHydratedHumanPrincipal(cachedMe);
 
   const issueObjectId = typeof issue?.object_id === 'string' ? issue.object_id : undefined;
   const readObjectId = issueObjectId ?? (typeof issue?.id === 'string' ? issue.id : undefined);
@@ -1313,6 +1310,7 @@ function IssueSurfaceContent({
       | undefined;
 
     const canTransition = hasIssuePermission(currentIssue, 'issue:transition');
+    const canResetVetoLock = gates.canResetReworkBreaker(currentIssue.capabilities);
     const canEdit = canModifyIssueField(currentIssue, 'description');
     const canComment = hasIssuePermission(currentIssue, 'issue:comment');
     const canAssign = canModifyIssueField(currentIssue, 'assignees');
@@ -1406,7 +1404,7 @@ function IssueSurfaceContent({
             Rework loop limit exceeded. {gates.REWORK_LOCKED_MESSAGE}.
           </span>
         </div>
-        {isHumanUser && canTransition && (
+        {isHumanUser && canResetVetoLock && (
           <button
             type="button"
             className="rework-tripped-banner__reset-btn"
@@ -2018,7 +2016,7 @@ function IssueSurfaceContent({
             toggleFullScreen={handleToggleFullScreen}
             projectStates={projectStates}
             onStateChange={handleHeaderStateChange}
-            canClearVetoLock={isHumanUser && canTransition}
+            canClearVetoLock={isHumanUser && canResetVetoLock}
             onClearVetoLock={() => {
               setIsClearVetoModalOpen(true);
             }}

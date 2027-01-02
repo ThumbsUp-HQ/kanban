@@ -231,3 +231,39 @@ export interface GateTranscriptData {
     redacted?: boolean | undefined;
   } | null | undefined;
 }
+
+export interface MePrincipalLike {
+  principal_type?: string | null | undefined;
+  type?: string | null | undefined;
+  is_agent?: boolean | null | undefined;
+}
+
+/**
+ * Fail-closed check verifying the cached `/api/v1/auth/me` principal is hydrated
+ * and represents a human user (not an agent or unhydrated session).
+ */
+export function isHydratedHumanPrincipal(me: MePrincipalLike | null | undefined): boolean {
+  if (me == null) {
+    return false;
+  }
+  return (
+    me.principal_type?.toUpperCase() !== 'AGENT' &&
+    me.type?.toUpperCase() !== 'AGENT' &&
+    me.is_agent !== true
+  );
+}
+
+/**
+ * Fail-closed RBAC check matching backend `require_capability(
+ *   session, caller, issue.id, Capability.ADMIN | Capability.EDIT | Capability.TRANSITION
+ * )` where Python IntFlag `|` is a required bitmask (`(caps & 76) === 76`).
+ * Every one of ADMIN, EDIT, and TRANSITION must be present.
+ */
+export function canResetReworkBreaker(capabilities: readonly string[] | null | undefined): boolean {
+  return (
+    Array.isArray(capabilities) &&
+    capabilities.includes('ADMIN') &&
+    capabilities.includes('EDIT') &&
+    capabilities.includes('TRANSITION')
+  );
+}
