@@ -52,7 +52,7 @@ describe('AppShell', () => {
     expect(document.getElementById('kb-surface-host')).toBeDefined();
     expect(document.getElementById('kb-hint-root')).toBeDefined();
 
-    // Topbar and Breadcrumb (KAN-573: Work Items label omitted on project issues route; + New Issue in Topbar)
+    // Topbar and Breadcrumb (KAN-573: Work Items label omitted on project issues route; + New Work Item in Topbar)
     expect(screen.queryByTestId('breadcrumb-current-section')).toBeNull();
     expect(screen.getByTestId('topbar-new-issue-btn')).toBeDefined();
     expect(screen.queryByTestId('sidebar-new-item-btn')).toBeNull();
