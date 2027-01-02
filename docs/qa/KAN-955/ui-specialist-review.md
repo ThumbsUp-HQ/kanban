@@ -1,3 +1,11 @@
+## Round-2 UI/UX Re-Audit (5439fb03b): APPROVED
+
+- Rendered-DOM tests verified in `SafeMarkdownPreview.test.tsx` (80-char unbroken hash, long URL, `KAN-914`, `CfdAreaChart.tsx`, `FORCE RLS`) and `features/docs-center/__tests__/DocsCenter.test.tsx` (`KAN-914`, `CfdAreaChart.tsx`, `FORCE RLS` inside paragraphs and parentheses).
+- All 4 screenshots + `telemetry.json` visually inspected (`clientRectCount=1`, `exceedsViewport=false`, `scrollWidth === innerWidth` across 1440 light/dark, 768 tablet, 390 mobile; 80-char digest wraps cleanly at 390x844; zero console/page errors or offline banners; fixture disclosed honestly).
+- Exact counts: `17` manifest files, `6/6` Vitest / `141/141` passed (`SafeMarkdownPreview.tsx` 96.84% branch, `DocMarkdownViewer.tsx` 95.03% branch), `build-check.txt` `EXIT=0`.
+
+---
+
 Verdict: APPROVED
 Branch Commit Audited: 9be0a1e32 (feat/KAN-955 pre-merge head; target-file SHA-256 digests anchored in docs/qa/KAN-955/changed-files-manifest.txt)
 

@@ -8,7 +8,7 @@ c126f638210ff749bcf590c9577eccfdc90659cea99e04901f324327d6a2d180  docs/qa/KAN-95
 57a4e80f8d739804bd977b990d8e79dbefcd3364783fc5c2b820c93ab897caa8  docs/qa/KAN-955/screenshots/docs-inline-code-390x844-light.png
 edb505dfaa15da0a45ca2e360c434abb793432cf3b3b51cf9e2ca3420768f900  docs/qa/KAN-955/screenshots/docs-inline-code-768x1024-light.png
 39ea1fa60ff93d2c1cf86e13d763500e132abacaa4315c597e6911e4bb68c59d  docs/qa/KAN-955/screenshots/telemetry.json
-6961bfbb996857c3f726ea7020124d06da689163520af290c5d67cfd5d75588e  docs/qa/KAN-955/ui-specialist-review.md
+6f2228d21144dbf6c25ae16b1387501a7680c3c4d4143c4f696518e9478dae30  docs/qa/KAN-955/ui-specialist-review.md
 57860a8f47843de32d22cd67a335863139f3eca6d8a4f85e7500176013eda766  docs/qa/KAN-955/unit-test-results.txt
 af6378dd25a9e25f02fc6b81fd5b9db649ee968d84533b4f81509eee2a8d423d  kanban/web/src/features/activity/SafeMarkdownPreview.css
 1ecdae756e13cb9cfa4360f434d52036f5c3d424d264e8ba49b12acb685932e4  kanban/web/src/features/activity/SafeMarkdownPreview.test.tsx
