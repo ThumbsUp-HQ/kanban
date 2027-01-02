@@ -17,3 +17,12 @@
 - Migration upgrade/downgrade symmetry, ORM metadata parity, and live DB boundary enforcement tests all pass inspection.
 
 **Verdict:** `APPROVED`
+
+## Round-3 Security Re-Audit (04445c781)
+
+Verdict: **APPROVED**
+
+- Blocking #1 PASS: `test_record_failure_timeout_and_system_error_do_not_increment_or_warn` and `test_engine_handle_hook_failure_never_increments_or_warns` assert streak unchanged, `rework_tripped_at is None`, `rework_warning` absent/`None`.
+- Blocking #2 PASS: `test_patch_hook_zero_vs_omitted_vs_explicit_null` verifies real `update_workflow_hook` -> `WorkflowHookService.update_hook` (`0` disabled, omitted unchanged, explicit `null` inherits `5`).
+- Blocking #3 PASS: `test_detail_and_list_serialization_match_rework_fields_and_etag` verifies real `serialize_issue` and `serialize_issues_batch` match across all 4 `rework_*` fields and `detail.etag == item.etag`.
+- Secondary PASS: `p6_72` constraint renames and `0 -> 1` downgrade clamp documented; `httpx.MockTransport` HTTP 409 client mapping test verified.
