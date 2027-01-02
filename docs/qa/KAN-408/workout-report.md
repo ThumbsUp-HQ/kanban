@@ -48,15 +48,15 @@ The following wire exchanges were recorded via httpx event hooks during live exe
 POST /api/v1/auth/local/login HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: 7TK7PBwdUrET1JQcmSfFFA.RRm3m4FzApzpYzCS8aUsg9HE_YQ-aBEkXIHLOC8byKA
+X-Csrf-Token: <REDACTED>
 
-{"username":"admin","password":"AdminPassword123!"}
+{"username":"admin","password":"<REDACTED>"}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
-Set-Cookie: __Host-kb_session=oYljOUX7eTEvtWf6wngpzesGq5WKwJH9gdpAWUPsTWQ.TtOcMwJTLdcd846wJpCrXnCaqJIZjAe3ZaoXmqC-tf0; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, __Host-kb_csrf=smuBY-yvp7uezG0DaWfS4A.ITczpJggRFFKHa7rWatOSmgT7ItTrWZ1S-V_gkbhVsA; Path=/; Secure; SameSite=Strict, kb_session=oYljOUX7eTEvtWf6wngpzesGq5WKwJH9gdpAWUPsTWQ.TtOcMwJTLdcd846wJpCrXnCaqJIZjAe3ZaoXmqC-tf0; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, kb_csrf=smuBY-yvp7uezG0DaWfS4A.ITczpJggRFFKHa7rWatOSmgT7ItTrWZ1S-V_gkbhVsA; Path=/; SameSite=Strict
+Set-Cookie: __Host-kb_session=<REDACTED>; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, __Host-kb_csrf=<REDACTED>; Path=/; Secure; SameSite=Strict, kb_session=<REDACTED>; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, kb_csrf=<REDACTED>; Path=/; SameSite=Strict
 
-{"authenticated":true,"status":"mfa_required","challenge_id":"74fc2d31-2c8e-4e08-8bfa-cd9b1431b25f","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"74fc2d31-2c8e-4e08-8bfa-cd9b1431b25f","aal_level":1,"mfa_pending":true,"csrf_token":"smuBY-yvp7uezG0DaWfS4A.ITczpJggRFFKHa7rWatOSmgT7ItTrWZ1S-V_gkbhVsA"}
+{"authenticated":true,"status":"mfa_required","challenge_id":"74fc2d31-2c8e-4e08-8bfa-cd9b1431b25f","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"74fc2d31-2c8e-4e08-8bfa-cd9b1431b25f","aal_level":1,"mfa_pending":true,"csrf_token":"<REDACTED>"}
 ```
 
 - **WebAuthn Registration Options (rp.name = "👍kanban", rp.id = "127.0.0.1"):**
@@ -64,7 +64,7 @@ Set-Cookie: __Host-kb_session=oYljOUX7eTEvtWf6wngpzesGq5WKwJH9gdpAWUPsTWQ.TtOcMw
 POST /api/v1/auth/webauthn/register/options HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: smuBY-yvp7uezG0DaWfS4A.ITczpJggRFFKHa7rWatOSmgT7ItTrWZ1S-V_gkbhVsA
+X-Csrf-Token: <REDACTED>
 
 {"authenticator_attachment":"platform"}
 
@@ -79,22 +79,22 @@ Content-Type: application/json
 POST /api/v1/auth/webauthn/register/verify HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: smuBY-yvp7uezG0DaWfS4A.ITczpJggRFFKHa7rWatOSmgT7ItTrWZ1S-V_gkbhVsA
+X-Csrf-Token: <REDACTED>
 
 {"credential":{"id":"2vPDEoTocMbUmdMQZ4VHGaLdJd0tnZFjrg662Ja5kBs","rawId":"2vPDEoTocMbUmdMQZ4VHGaLdJd0tnZFjrg662Ja5kBs","type":"public-key","response":{"clientDataJSON":"eyJ0eXBlIjogIndlYmF1dGhuLmNyZWF0ZSIsICJjaGFsbGVuZ2UiOiAia1FPS3ZIbXozb0hRVG1CM0VuZW1JWnkxX05FWWNRbmJpN0IwYjRCS2F6byIsICJvcmlnaW4iOiAiaHR0cDovLzEyNy4wLjAuMToxODQwOCIsICJjcm9zc09yaWdpbiI6IGZhbHNlfQ","attestationObject":"o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVikEsoXtJryKJQ28wPgFmAwoh5SXSZuIJJnQzgBqP1AcaBFAAAAAAAAAAAAAAAAAAAAAAAAAAAAINrzwxKE6HDG1JnTEGeFRxmi3SXdLZ2RY64OutiWuZAbpQECAyYgASFYIKr_-kgqBonn6WMCwmHN2HgF0dw5gonmCpXEDHxCuT1dIlggR2-kooILl0TQtXZerXr-OwRwe5pCmn76rG8RRwKTo8M","transports":["internal"]}},"nickname":"Workout Admin Passkey"}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
-Set-Cookie: __Host-kb_session=Iy3DGqwlTQ29UiUb4Ifpu0DeA-aaTs5PaRfWYGnhH8o.PN1RJJZuaOeTFY9h8z9wlSyJsfQ2MZ3hUxkAo5XIWdQ; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, __Host-kb_csrf=8oPuN1jIcXpZjQAQiM-NCg.pyEUButBg8JdfXc5k0k7wjYuFIJiCSYkB8ooMqNcuR8; Path=/; Secure; SameSite=Strict, kb_session=Iy3DGqwlTQ29UiUb4Ifpu0DeA-aaTs5PaRfWYGnhH8o.PN1RJJZuaOeTFY9h8z9wlSyJsfQ2MZ3hUxkAo5XIWdQ; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, kb_csrf=8oPuN1jIcXpZjQAQiM-NCg.pyEUButBg8JdfXc5k0k7wjYuFIJiCSYkB8ooMqNcuR8; Path=/; SameSite=Strict
+Set-Cookie: __Host-kb_session=<REDACTED>; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, __Host-kb_csrf=<REDACTED>; Path=/; Secure; SameSite=Strict, kb_session=<REDACTED>; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, kb_csrf=<REDACTED>; Path=/; SameSite=Strict
 
-{"verified":true,"aal_level":2,"session_id":"01a215ce-59a5-73b7-bbf1-034566de14da","csrf_token":"8oPuN1jIcXpZjQAQiM-NCg.pyEUButBg8JdfXc5k0k7wjYuFIJiCSYkB8ooMqNcuR8","credential_id":"01a215ce-5998-7b15-a0ba-3ec8183afdad","nickname":"Workout Admin Passkey","recovery_codes":["B1QKN-M67K3","VSZKE-YR1D9","AB40E-RCJRF","B7QDT-7NHV0","53XH1-DQ02Y","Y3CE4-7XDPS","HNTQD-69NZG","KGZA4-AJ51V","EZBT1-QGJ89","Y6EZ0-T1ESH"]}
+{"verified":true,"aal_level":2,"session_id":"01a215ce-59a5-73b7-bbf1-034566de14da","csrf_token":"<REDACTED>","credential_id":"01a215ce-5998-7b15-a0ba-3ec8183afdad","nickname":"Workout Admin Passkey","recovery_codes":["<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>"]}
 ```
 
 - **WebAuthn Assertion Authentication Options:**
 ```http
 POST /api/v1/auth/webauthn/authenticate/options HTTP/1.1
 Host: 127.0.0.1:18408
-X-Csrf-Token: 8oPuN1jIcXpZjQAQiM-NCg.pyEUButBg8JdfXc5k0k7wjYuFIJiCSYkB8ooMqNcuR8
+X-Csrf-Token: <REDACTED>
 
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -107,27 +107,27 @@ Content-Type: application/json
 POST /api/v1/auth/webauthn/authenticate/verify HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: 8oPuN1jIcXpZjQAQiM-NCg.pyEUButBg8JdfXc5k0k7wjYuFIJiCSYkB8ooMqNcuR8
+X-Csrf-Token: <REDACTED>
 
 {"credential":{"id":"2vPDEoTocMbUmdMQZ4VHGaLdJd0tnZFjrg662Ja5kBs","rawId":"2vPDEoTocMbUmdMQZ4VHGaLdJd0tnZFjrg662Ja5kBs","type":"public-key","response":{"clientDataJSON":"eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAidmxYTkQzUDRJOFA4dFdwWTBMS29aSTEzZDRHbl9mbHcydlpxMFRqd0t2byIsICJvcmlnaW4iOiAiaHR0cDovLzEyNy4wLjAuMToxODQwOCIsICJjcm9zc09yaWdpbiI6IGZhbHNlfQ","authenticatorData":"EsoXtJryKJQ28wPgFmAwoh5SXSZuIJJnQzgBqP1AcaAFAAAAAQ","signature":"MEMCH0K0DCyztLYH_H_8ihSAE31LBonUZR4W7X0NVOrSOxoCIEEOYBuBdDZYGtovOm6wyQA8VKKHwghbCOHlt_aKmXzZ"}}}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
-Set-Cookie: __Host-kb_session=P9r_zHcM9kT7nI3V-yU-L-PePQg3JLBzNCHBn5WXut0.y_spAk75IfMGUIJDCgLsMySGmiUz1UvZPDeNOGwvIns; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, __Host-kb_csrf=P8G4GrffCd5Tk1b_7-FynA.AUHTfpwiU7wyWJaiCB_dUX6MJnaBL3oQTcZ-k6jHVOI; Path=/; Secure; SameSite=Strict, kb_session=P9r_zHcM9kT7nI3V-yU-L-PePQg3JLBzNCHBn5WXut0.y_spAk75IfMGUIJDCgLsMySGmiUz1UvZPDeNOGwvIns; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, kb_csrf=P8G4GrffCd5Tk1b_7-FynA.AUHTfpwiU7wyWJaiCB_dUX6MJnaBL3oQTcZ-k6jHVOI; Path=/; SameSite=Strict
+Set-Cookie: __Host-kb_session=<REDACTED>; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, __Host-kb_csrf=<REDACTED>; Path=/; Secure; SameSite=Strict, kb_session=<REDACTED>; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, kb_csrf=<REDACTED>; Path=/; SameSite=Strict
 
-{"verified":true,"aal_level":2,"session_id":"01a215ce-59c1-7622-98cc-a76c46e6bccf","csrf_token":"P8G4GrffCd5Tk1b_7-FynA.AUHTfpwiU7wyWJaiCB_dUX6MJnaBL3oQTcZ-k6jHVOI","credential_id":"01a215ce-5998-7b15-a0ba-3ec8183afdad"}
+{"verified":true,"aal_level":2,"session_id":"01a215ce-59c1-7622-98cc-a76c46e6bccf","csrf_token":"<REDACTED>","credential_id":"01a215ce-5998-7b15-a0ba-3ec8183afdad"}
 ```
 
 - **TOTP MFA Enrollment:**
 ```http
 POST /api/v1/auth/mfa/totp/enroll HTTP/1.1
 Host: 127.0.0.1:18408
-X-Csrf-Token: P8G4GrffCd5Tk1b_7-FynA.AUHTfpwiU7wyWJaiCB_dUX6MJnaBL3oQTcZ-k6jHVOI
+X-Csrf-Token: <REDACTED>
 
 HTTP/1.1 200 OK
 Content-Type: application/json
 
-{"otpauth_uri":"otpauth://totp/Kanban:admin?secret=PHPKTJEGJETPK3SUSJT37UIHR4K7522Z&issuer=Kanban&algorithm=SHA1&digits=6&period=30","secret":"PHPKTJEGJETPK3SUSJT37UIHR4K7522Z","secret_base32":"PHPKTJEGJETPK3SUSJT37UIHR4K7522Z"}
+{"otpauth_uri":"<REDACTED>","secret":"<REDACTED>","secret_base32":"<REDACTED>"}
 ```
 
 - **TOTP MFA Confirmation:**
@@ -135,15 +135,15 @@ Content-Type: application/json
 POST /api/v1/auth/mfa/totp/confirm HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: P8G4GrffCd5Tk1b_7-FynA.AUHTfpwiU7wyWJaiCB_dUX6MJnaBL3oQTcZ-k6jHVOI
+X-Csrf-Token: <REDACTED>
 
 {"code":"634557","enrollment_id":"setup"}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
-Set-Cookie: __Host-kb_session=2VRVfjQXk6rpaUgJx0WI7meTdncV-GZDO8-8z_KJ9GA.CnVEBHT2aclK9b2S93EWgQfvMxqVnVgk55msyI08Igc; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, __Host-kb_csrf=oGz785kZ3RvcuQcCrNzBXQ.Z8TjRwVyqFqHy_YFw8g21r7I_2KOvjtp78Hv15_hNx0; Path=/; Secure; SameSite=Strict, kb_session=2VRVfjQXk6rpaUgJx0WI7meTdncV-GZDO8-8z_KJ9GA.CnVEBHT2aclK9b2S93EWgQfvMxqVnVgk55msyI08Igc; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, kb_csrf=oGz785kZ3RvcuQcCrNzBXQ.Z8TjRwVyqFqHy_YFw8g21r7I_2KOvjtp78Hv15_hNx0; Path=/; SameSite=Strict
+Set-Cookie: __Host-kb_session=<REDACTED>; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, __Host-kb_csrf=<REDACTED>; Path=/; Secure; SameSite=Strict, kb_session=<REDACTED>; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, kb_csrf=<REDACTED>; Path=/; SameSite=Strict
 
-{"confirmed":true,"status":"enrolled","verified":true,"aal_level":2,"session_id":"01a215ce-59d2-72b4-b0a5-414f76f76306","csrf_token":"oGz785kZ3RvcuQcCrNzBXQ.Z8TjRwVyqFqHy_YFw8g21r7I_2KOvjtp78Hv15_hNx0","recovery_codes":["72NNS-EXSJF","2FVCA-WFWEF","4YCRA-V9PGZ","4VQT9-WCCQR","RNXES-1416M","2CJPV-Q4AG5","HJC7Z-7ZNYC","RHRBF-HB605","TVRPK-SXKDH","MP6VH-2RT61"]}
+{"confirmed":true,"status":"enrolled","verified":true,"aal_level":2,"session_id":"01a215ce-59d2-72b4-b0a5-414f76f76306","csrf_token":"<REDACTED>","recovery_codes":["<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>"]}
 ```
 
 - **Recovery Code Step-Up Verification:**
@@ -151,34 +151,34 @@ Set-Cookie: __Host-kb_session=2VRVfjQXk6rpaUgJx0WI7meTdncV-GZDO8-8z_KJ9GA.CnVEBH
 POST /api/v1/auth/mfa/verify HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: oGz785kZ3RvcuQcCrNzBXQ.Z8TjRwVyqFqHy_YFw8g21r7I_2KOvjtp78Hv15_hNx0
+X-Csrf-Token: <REDACTED>
 
 {"method":"recovery","code":"72NNS-EXSJF"}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
-Set-Cookie: __Host-kb_session=4lCKan9h-tm7CFiwBJ6qLotnjXjaU7l8H1HgRPl1bDY.olsHkIZUeA_4iZNF5yXCTInnx8T5yukObZ98X69-030; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, __Host-kb_csrf=vpPhO3UYZCR0igt1M1qpIQ.WpZO3NiNC2a3MsZqdwNj9aqhpXreRDtCKcHc1Ri8SPU; Path=/; Secure; SameSite=Strict, kb_session=4lCKan9h-tm7CFiwBJ6qLotnjXjaU7l8H1HgRPl1bDY.olsHkIZUeA_4iZNF5yXCTInnx8T5yukObZ98X69-030; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, kb_csrf=vpPhO3UYZCR0igt1M1qpIQ.WpZO3NiNC2a3MsZqdwNj9aqhpXreRDtCKcHc1Ri8SPU; Path=/; SameSite=Strict
+Set-Cookie: __Host-kb_session=<REDACTED>; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, __Host-kb_csrf=<REDACTED>; Path=/; Secure; SameSite=Strict, kb_session=<REDACTED>; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, kb_csrf=<REDACTED>; Path=/; SameSite=Strict
 
-{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a215ce-59e2-7c32-8f4b-5d22f70298f7","csrf_token":"vpPhO3UYZCR0igt1M1qpIQ.WpZO3NiNC2a3MsZqdwNj9aqhpXreRDtCKcHc1Ri8SPU"}
+{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a215ce-59e2-7c32-8f4b-5d22f70298f7","csrf_token":"<REDACTED>"}
 ```
 
 - **Recovery Code Regeneration (10 Fresh Single-Use Codes):**
 ```http
 POST /api/v1/auth/mfa/recovery/regenerate HTTP/1.1
 Host: 127.0.0.1:18408
-X-Csrf-Token: vpPhO3UYZCR0igt1M1qpIQ.WpZO3NiNC2a3MsZqdwNj9aqhpXreRDtCKcHc1Ri8SPU
+X-Csrf-Token: <REDACTED>
 
 HTTP/1.1 200 OK
 Content-Type: application/json
 
-{"status":"enrolled","recovery_codes":["SXM2Y-4HG7T","J6DW1-M9QHP","RRPR4-YPDCE","F2TA6-QSRAG","S7SA9-833S6","EYXGG-3QZYT","XMSN4-KM4J0","RBFE4-VT25P","A47WN-FW43J","RGJYE-BVXQD"]}
+{"status":"enrolled","recovery_codes":["<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>","<REDACTED>"]}
 ```
 
 - **Break-Glass Lockout Guard Refusal (HTTP 409 LOCKOUT_PREVENTED):**
 ```http
 POST /api/v1/admin/auth-cards/local-admin/disable HTTP/1.1
 Host: 127.0.0.1:18408
-X-Csrf-Token: vpPhO3UYZCR0igt1M1qpIQ.WpZO3NiNC2a3MsZqdwNj9aqhpXreRDtCKcHc1Ri8SPU
+X-Csrf-Token: <REDACTED>
 
 HTTP/1.1 409 Conflict
 Content-Type: application/problem+json
@@ -193,9 +193,9 @@ Content-Type: application/problem+json
 POST /api/v1/admin/auth-cards/test-handshake HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: vpPhO3UYZCR0igt1M1qpIQ.WpZO3NiNC2a3MsZqdwNj9aqhpXreRDtCKcHc1Ri8SPU
+X-Csrf-Token: <REDACTED>
 
-{"provider_kind":"LDAP","slug":"untrusted-ca-ldap","display_name":"Untrusted CA LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIICwjCCAaqgAwIBAgICJw8wDQYJKoZIhvcNAQELBQAwJDEiMCAGA1UEAwwZVW50\ncnVzdGVkIFdvcmtvdXQgUm9vdCBDQTAeFw0yNjExMjYwMjAyNTRaFw0yNjExMjcw\nMzAyNTRaMCQxIjAgBgNVBAMMGVVudHJ1c3RlZCBXb3Jrb3V0IFJvb3QgQ0EwggEi\nMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDf7YKa0e+pSjVm4VjnoUUCiNgV\njQBHkJFKBTdi3ldUnhNPksvWG+DcLHwhiqydIOTQd347nyueBaRMrsOzbreUtv/m\nvfod5/1DSFzSUlbTrRCbOvPLyu8AWU1FICYVHvWfRuObMopqaESXRkQC7TGrKyQk\nKszmN0txv7zXm3SiMAUBC4OCGkNsBhwfo6UYOhGRwAzTUWfSfx42RAyWtI1J8kRG\nNwIxLITr69O6aeC6mVBcRv/TF9zgk2CduqIW6VRUuElLT8FmqaLNpg75AtJp2vGC\nPaTQ1yCQj1XoPLOPRePKm6r3NZpHTRSckZZe7vocPtrIUPbPQBu4Ztl/wqxXAgMB\nAAEwDQYJKoZIhvcNAQELBQADggEBACXPAii5knqvkEbMVI184o8WnbtXtU/mlnXB\nsiPuF3Rl+5zhaYQSMCXGnk3YxuwIrkkhnSTctV/faKKkH5125+2lH/Qw4g/fKlsv\nw2x4Rtzmf32cq7S4dzF6x8KPIcLqLSVa5VXnDMRAc5ugj1vBRn+A06/mKGhzLeuS\n55m8y5rqX//gC7+yQ+1h5GSGCDFXkBMKV8s71nACsZauY4tZYWfoqMgrTHBDL72c\n6KcbWc7heYZxnXOKiu0RSd0l2Qk3/RtfdR9ow8Ms7Nurn54r8tzy9IzhTEinUYF9\nelHEnQkja/Hvg0UcT8ZTXK3ZNNJyfDaRI5eKAljSZXWx/13CxOc=\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"GoodNewsEveryone\"}"}
+{"provider_kind":"LDAP","slug":"untrusted-ca-ldap","display_name":"Untrusted CA LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIICwjCCAaqgAwIBAgICJw8wDQYJKoZIhvcNAQELBQAwJDEiMCAGA1UEAwwZVW50\ncnVzdGVkIFdvcmtvdXQgUm9vdCBDQTAeFw0yNjExMjYwMjAyNTRaFw0yNjExMjcw\nMzAyNTRaMCQxIjAgBgNVBAMMGVVudHJ1c3RlZCBXb3Jrb3V0IFJvb3QgQ0EwggEi\nMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDf7YKa0e+pSjVm4VjnoUUCiNgV\njQBHkJFKBTdi3ldUnhNPksvWG+DcLHwhiqydIOTQd347nyueBaRMrsOzbreUtv/m\nvfod5/1DSFzSUlbTrRCbOvPLyu8AWU1FICYVHvWfRuObMopqaESXRkQC7TGrKyQk\nKszmN0txv7zXm3SiMAUBC4OCGkNsBhwfo6UYOhGRwAzTUWfSfx42RAyWtI1J8kRG\nNwIxLITr69O6aeC6mVBcRv/TF9zgk2CduqIW6VRUuElLT8FmqaLNpg75AtJp2vGC\nPaTQ1yCQj1XoPLOPRePKm6r3NZpHTRSckZZe7vocPtrIUPbPQBu4Ztl/wqxXAgMB\nAAEwDQYJKoZIhvcNAQELBQADggEBACXPAii5knqvkEbMVI184o8WnbtXtU/mlnXB\nsiPuF3Rl+5zhaYQSMCXGnk3YxuwIrkkhnSTctV/faKKkH5125+2lH/Qw4g/fKlsv\nw2x4Rtzmf32cq7S4dzF6x8KPIcLqLSVa5VXnDMRAc5ugj1vBRn+A06/mKGhzLeuS\n55m8y5rqX//gC7+yQ+1h5GSGCDFXkBMKV8s71nACsZauY4tZYWfoqMgrTHBDL72c\n6KcbWc7heYZxnXOKiu0RSd0l2Qk3/RtfdR9ow8Ms7Nurn54r8tzy9IzhTEinUYF9\nelHEnQkja/Hvg0UcT8ZTXK3ZNNJyfDaRI5eKAljSZXWx/13CxOc=\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -208,9 +208,9 @@ Content-Type: application/json
 POST /api/v1/admin/auth-cards/test-handshake HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: vpPhO3UYZCR0igt1M1qpIQ.WpZO3NiNC2a3MsZqdwNj9aqhpXreRDtCKcHc1Ri8SPU
+X-Csrf-Token: <REDACTED>
 
-{"provider_kind":"LDAP","slug":"starttls-ldap","display_name":"Planet Express StartTLS","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldap://127.0.0.1:10389","transport_mode":"starttls","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"GoodNewsEveryone\"}"}
+{"provider_kind":"LDAP","slug":"starttls-ldap","display_name":"Planet Express StartTLS","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldap://127.0.0.1:10389","transport_mode":"starttls","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -223,9 +223,9 @@ Content-Type: application/json
 POST /api/v1/admin/auth-cards/test-handshake HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: vpPhO3UYZCR0igt1M1qpIQ.WpZO3NiNC2a3MsZqdwNj9aqhpXreRDtCKcHc1Ri8SPU
+X-Csrf-Token: <REDACTED>
 
-{"provider_kind":"LDAP","slug":"bad-ldap","display_name":"Bad LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"WrongPassword123!\"}"}
+{"provider_kind":"LDAP","slug":"bad-ldap","display_name":"Bad LDAP","is_enabled":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","service_bind_dn":"cn=admin,dc=planetexpress,dc=com"},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -238,9 +238,9 @@ Content-Type: application/json
 POST /api/v1/admin/auth-cards/test-handshake HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: vpPhO3UYZCR0igt1M1qpIQ.WpZO3NiNC2a3MsZqdwNj9aqhpXreRDtCKcHc1Ri8SPU
+X-Csrf-Token: <REDACTED>
 
-{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"GoodNewsEveryone\"}"}
+{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -253,9 +253,9 @@ Content-Type: application/json
 POST /api/v1/admin/auth-cards HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: vpPhO3UYZCR0igt1M1qpIQ.WpZO3NiNC2a3MsZqdwNj9aqhpXreRDtCKcHc1Ri8SPU
+X-Csrf-Token: <REDACTED>
 
-{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"GoodNewsEveryone\"}"}
+{"provider_kind":"LDAP","slug":"planetexpress-ldap","display_name":"Planet Express LDAPS","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}},"secret":"{\"bind_dn_password\": \"<REDACTED>\"}"}
 
 HTTP/1.1 201 Created
 Content-Type: application/json
@@ -268,15 +268,15 @@ Content-Type: application/json
 POST /api/v1/auth/ldap/planetexpress-ldap/login HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: U0wQ0e00dvRLMRMWrAd18Q.yQflizH8P-Q86EYGEaw0qh1R8pWT0RVlPlEgOqMeas8
+X-Csrf-Token: <REDACTED>
 
-{"username":"hermes","password":"hermespassword"}
+{"username":"hermes","password":"<REDACTED>"}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
-Set-Cookie: __Host-kb_session=DkqFzzfhlfSz2ZhOyHRxk5HxXMnrHaU35KrZNK553aQ.nvM1MFPDj9InemWkrjfqOFaMEzLtCBX9CRUwwX3uiJ4; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:55 GMT; Max-Age=2591999, __Host-kb_csrf=MZp1jN8-tULMKnEw6B_8cQ.icxrkUqXBngjaqJj-CWOqD7-RScP0YPwTpjUcoEuJVA; Path=/; Secure; SameSite=Strict, kb_session=DkqFzzfhlfSz2ZhOyHRxk5HxXMnrHaU35KrZNK553aQ.nvM1MFPDj9InemWkrjfqOFaMEzLtCBX9CRUwwX3uiJ4; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:55 GMT; Max-Age=2591999, kb_csrf=MZp1jN8-tULMKnEw6B_8cQ.icxrkUqXBngjaqJj-CWOqD7-RScP0YPwTpjUcoEuJVA; Path=/; SameSite=Strict
+Set-Cookie: __Host-kb_session=<REDACTED>; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:55 GMT; Max-Age=2591999, __Host-kb_csrf=<REDACTED>; Path=/; Secure; SameSite=Strict, kb_session=<REDACTED>; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:55 GMT; Max-Age=2591999, kb_csrf=<REDACTED>; Path=/; SameSite=Strict
 
-{"status":"authenticated","card_id":"04c48c74-cd94-4890-92c5-f44cfaf1a421","subject":"01a21408-0001-7000-8000-000000000001","email":"hermes@planetexpress.com","display_name":"Hermes Conrad","groups":["Delivery Subteam"],"principal_id":"01a215ce-5aec-7f06-aa61-7be457a58634","workspace_id":"01931000-0000-7000-8000-000000000001","aal_level":1,"session_id":"c45fb0e3-ec35-4a2d-9f9c-100352ab7ec6","csrf_token":"MZp1jN8-tULMKnEw6B_8cQ.icxrkUqXBngjaqJj-CWOqD7-RScP0YPwTpjUcoEuJVA"}
+{"status":"authenticated","card_id":"04c48c74-cd94-4890-92c5-f44cfaf1a421","subject":"01a21408-0001-7000-8000-000000000001","email":"hermes@planetexpress.com","display_name":"Hermes Conrad","groups":["Delivery Subteam"],"principal_id":"01a215ce-5aec-7f06-aa61-7be457a58634","workspace_id":"01931000-0000-7000-8000-000000000001","aal_level":1,"session_id":"c45fb0e3-ec35-4a2d-9f9c-100352ab7ec6","csrf_token":"<REDACTED>"}
 ```
 
 - **Dirty-Drawer Stale WebSudo Attempt (HTTP 403 AAL2_STALE):**
@@ -284,7 +284,7 @@ Set-Cookie: __Host-kb_session=DkqFzzfhlfSz2ZhOyHRxk5HxXMnrHaU35KrZNK553aQ.nvM1MF
 PATCH /api/v1/admin/auth-cards/planetexpress-ldap HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: vpPhO3UYZCR0igt1M1qpIQ.WpZO3NiNC2a3MsZqdwNj9aqhpXreRDtCKcHc1Ri8SPU
+X-Csrf-Token: <REDACTED>
 
 {"display_name":"Planet Express LDAPS Enterprise","public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}}}
 
@@ -299,15 +299,15 @@ Content-Type: application/problem+json
 POST /api/v1/auth/mfa/verify HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: vpPhO3UYZCR0igt1M1qpIQ.WpZO3NiNC2a3MsZqdwNj9aqhpXreRDtCKcHc1Ri8SPU
+X-Csrf-Token: <REDACTED>
 
 {"method":"recovery","code":"J6DW1-M9QHP"}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
-Set-Cookie: __Host-kb_session=vrfCZJGp5encyCC3FqeTcQ687jhRfW3ODKMVVJZ3GBk.S-1sn0BOw-MUGXEZ9Vk1vEHxDoE_JBxYUqmMf2wkzfk; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, __Host-kb_csrf=mRsGINhzx-AppaG4Wpoyyw.eJ-aXkV3Ils6HQnVUcHAQYa9RrF73etfeyE3ffKI5wU; Path=/; Secure; SameSite=Strict, kb_session=vrfCZJGp5encyCC3FqeTcQ687jhRfW3ODKMVVJZ3GBk.S-1sn0BOw-MUGXEZ9Vk1vEHxDoE_JBxYUqmMf2wkzfk; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, kb_csrf=mRsGINhzx-AppaG4Wpoyyw.eJ-aXkV3Ils6HQnVUcHAQYa9RrF73etfeyE3ffKI5wU; Path=/; SameSite=Strict
+Set-Cookie: __Host-kb_session=<REDACTED>; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, __Host-kb_csrf=<REDACTED>; Path=/; Secure; SameSite=Strict, kb_session=<REDACTED>; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:54 GMT; Max-Age=2591999, kb_csrf=<REDACTED>; Path=/; SameSite=Strict
 
-{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a215ce-5b72-755e-98c4-0f31814e6b2e","csrf_token":"mRsGINhzx-AppaG4Wpoyyw.eJ-aXkV3Ils6HQnVUcHAQYa9RrF73etfeyE3ffKI5wU"}
+{"verified":true,"status":"authenticated","aal_level":2,"session_id":"01a215ce-5b72-755e-98c4-0f31814e6b2e","csrf_token":"<REDACTED>"}
 ```
 
 - **First-Attempt Request Replay Preserving Typed Inputs (HTTP 200 OK):**
@@ -315,7 +315,7 @@ Set-Cookie: __Host-kb_session=vrfCZJGp5encyCC3FqeTcQ687jhRfW3ODKMVVJZ3GBk.S-1sn0
 PATCH /api/v1/admin/auth-cards/planetexpress-ldap HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: mRsGINhzx-AppaG4Wpoyyw.eJ-aXkV3Ils6HQnVUcHAQYa9RrF73etfeyE3ffKI5wU
+X-Csrf-Token: <REDACTED>
 
 {"display_name":"Planet Express LDAPS Enterprise","public_config":{"kind":"LDAP","url":"ldaps://127.0.0.1:10636","transport_mode":"ldaps","base_dn":"dc=planetexpress,dc=com","ca_cert_pem":"-----BEGIN CERTIFICATE-----\nMIIC0DCCAbigAwIBAgIBATANBgkqhkiG9w0BAQsFADAhMR8wHQYDVQQDDBZLYW5i\nYW4gV29ya291dCBSb290IENBMB4XDTI2MTEyNjAyMDI1M1oXDTI2MTIwMzAzMDI1\nM1owITEfMB0GA1UEAwwWS2FuYmFuIFdvcmtvdXQgUm9vdCBDQTCCASIwDQYJKoZI\nhvcNAQEBBQADggEPADCCAQoCggEBALdC1/8iw3GAD9SyZLjBKvtQtvsURQHl8x0z\n2Znr5G5eNEfcNpyXUdSV+CZD7pmAWMXzLM/bZfVMg9t/pGt+Frrdqv/1AdxYGaHW\nt93W32n1NDyrwLuHx6plYct//cZyXqsxo+RLqx4Q2YbAYUUEe+d9f7zxAdOG1Gox\ns0itrx67eauLjMJD3X0/BIQsgL7WmncmKxKIpsup5W4lZi8e83ly/5fScGNReKCH\nWY7cfZNdmLRAnodrjKvNF6e7wPT+2vQcG8VH/39MJUUJPThAaTNaUyD78hH7WF5j\nbBZjJX8DxbwNgMzw30qCAeXhZ93TDtvckZe9UOuBGypSThJYhKkCAwEAAaMTMBEw\nDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEANw+WpgAFphYrHQeS\nP/5GMgKcAY/HrfVyxg8ofJcPUJLr3gCkVpzaXK8/D/oN7rHOnNnXo5ojvG9m/47z\nVLjwKKcdCJhkFqaYmsNimA+ac/If0Yi9ywsRqb5q43PIbFPrRQko19LUbc2jsFhg\n5pX03jSNUyjFUkMlQPBcRSD0xdeBdOZjpO4sUgE2JguG4OH/76yrJ3X3BCbubTKc\nALsK1Ubt9VPvDLcmIpWWEt+mxuuGAmk8V9OT2BMFPk14Fu73lsD1+gXB7QFmTtLV\nVwj/G7KqwhysRmNBDHe67UnWUP+c8owl/Igjh84gj56MrFDES4wqq67OZE+nXW5e\nl7k0BQ==\n-----END CERTIFICATE-----\n","spki_sha256_pins":["ccd5ab3c8a309659c8dbb48d7e0302dcebbed3cf99e96c5954e1fbc96ffd0557"],"service_bind_dn":"cn=admin,dc=planetexpress,dc=com","user_search_filter":"(&(objectClass=user)(sAMAccountName={username}))","subject_attribute":"entryUUID","email_attribute":"mail","display_name_attribute":"displayName","group_dn_map":{"cn=delivery-subteam,ou=groups,dc=planetexpress,dc=com":"Delivery Subteam","cn=bureaucrats-parent,ou=groups,dc=planetexpress,dc=com":"Bureaucrats Parent"}}}
 
@@ -332,9 +332,9 @@ Content-Type: application/json
 POST /api/v1/admin/auth-cards HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: mRsGINhzx-AppaG4Wpoyyw.eJ-aXkV3Ils6HQnVUcHAQYa9RrF73etfeyE3ffKI5wU
+X-Csrf-Token: <REDACTED>
 
-{"provider_kind":"OIDC","slug":"test-oidc","display_name":"Test OIDC IdP","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"OIDC","issuer":"https://127.0.0.1:18081","client_id":"kanban-test","client_auth":"client_secret_basic","scopes":["openid","profile","email"],"allowed_algs":["RS256"]},"secret":"kanban-test-secret-12345"}
+{"provider_kind":"OIDC","slug":"test-oidc","display_name":"Test OIDC IdP","is_enabled":true,"auto_provision_users":true,"public_config":{"kind":"OIDC","issuer":"https://127.0.0.1:18081","client_id":"kanban-test","client_auth":"client_secret_basic","scopes":["openid","profile","email"],"allowed_algs":["RS256"]},"secret":"<REDACTED>"}
 
 HTTP/1.1 201 Created
 Content-Type: application/json
@@ -349,7 +349,7 @@ Host: 127.0.0.1:18408
 
 HTTP/1.1 302 Found
 Location: /
-Set-Cookie: __Host-kb_oidc=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure, kb_oidc=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax, __Host-kb_session=Fh9qY6K6t5j9gjuSpfnD5tfu382ylhutvC9EesBjsHA.TOUkLaduSWH2-ks1WByZotke1EcVeUQSP3AYJVS3T6Y; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:55 GMT; Max-Age=2591999, __Host-kb_csrf=VkEzLOEasVgiVjLIq1cfbQ.YcpplJSfMEQWnjX_AYmQcT1IEQ60CN0TPUWrOMCVUuw; Path=/; Secure; SameSite=Strict, kb_session=Fh9qY6K6t5j9gjuSpfnD5tfu382ylhutvC9EesBjsHA.TOUkLaduSWH2-ks1WByZotke1EcVeUQSP3AYJVS3T6Y; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:55 GMT; Max-Age=2591999, kb_csrf=VkEzLOEasVgiVjLIq1cfbQ.YcpplJSfMEQWnjX_AYmQcT1IEQ60CN0TPUWrOMCVUuw; Path=/; SameSite=Strict
+Set-Cookie: __Host-kb_oidc=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure, kb_oidc=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax, __Host-kb_session=<REDACTED>; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:55 GMT; Max-Age=2591999, __Host-kb_csrf=<REDACTED>; Path=/; Secure; SameSite=Strict, kb_session=<REDACTED>; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:55 GMT; Max-Age=2591999, kb_csrf=<REDACTED>; Path=/; SameSite=Strict
 ```
 
 - **Unverified Email Claim Block Callback (HTTP 403 EMAIL_NOT_VERIFIED):**
@@ -370,7 +370,7 @@ Content-Type: application/problem+json
 POST /api/v1/admin/rbac/roles HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: mRsGINhzx-AppaG4Wpoyyw.eJ-aXkV3Ils6HQnVUcHAQYa9RrF73etfeyE3ffKI5wU
+X-Csrf-Token: <REDACTED>
 
 {"name":"Quality Auditor Lead","slug":"quality-auditor-lead","color_hex":"#10b981","description":"Read-only auditor with workspace and issue visibility"}
 
@@ -385,7 +385,7 @@ Content-Type: application/json
 PUT /api/v1/admin/rbac/roles/febc1134-d5d4-47a2-aa30-33904ed49eec/permissions HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: mRsGINhzx-AppaG4Wpoyyw.eJ-aXkV3Ils6HQnVUcHAQYa9RrF73etfeyE3ffKI5wU
+X-Csrf-Token: <REDACTED>
 
 {"permissions":["issue:view","issue:comment"]}
 
@@ -400,7 +400,7 @@ Content-Type: application/json
 POST /api/v1/admin/principals/01931000-0003-7000-8000-000000000001/role-labels HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: mRsGINhzx-AppaG4Wpoyyw.eJ-aXkV3Ils6HQnVUcHAQYa9RrF73etfeyE3ffKI5wU
+X-Csrf-Token: <REDACTED>
 
 {"role_id":"febc1134-d5d4-47a2-aa30-33904ed49eec"}
 
@@ -415,7 +415,7 @@ Content-Type: application/json
 POST /api/v1/projects/KAN/issues HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: mRsGINhzx-AppaG4Wpoyyw.eJ-aXkV3Ils6HQnVUcHAQYa9RrF73etfeyE3ffKI5wU
+X-Csrf-Token: <REDACTED>
 
 {"summary":"Audit RBAC Capabilities","description_markdown":"Test RBAC capabilities"}
 
@@ -431,22 +431,22 @@ Location: /api/v1/issues/KAN-1
 POST /api/v1/auth/local/login HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: BNHyh_uf6s6G-rd3JAz9Rw.fC1bBeW4_sPnydtBxQIsmu_2xblTlvAovzZOAtcYmFU
+X-Csrf-Token: <REDACTED>
 
-{"username":"fry","password":"frypassword"}
+{"username":"fry","password":"<REDACTED>"}
 
 HTTP/1.1 200 OK
 Content-Type: application/json
-Set-Cookie: __Host-kb_session=7AEkh053JvgbgXhydmi2gPp5qz_hXE6hPw2kvRFJJXg.5vd5S0m45-XJ2Q_LwGxxQjeU8sGRks85E51GzDKikeM; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:55 GMT; Max-Age=2591999, __Host-kb_csrf=wdlZKdzx_YTzetjzgTsU7Q.7wSTa81Cef3PAyTihFPvnGZH8uVkBg70zBJIAkTLYv4; Path=/; Secure; SameSite=Strict, kb_session=7AEkh053JvgbgXhydmi2gPp5qz_hXE6hPw2kvRFJJXg.5vd5S0m45-XJ2Q_LwGxxQjeU8sGRks85E51GzDKikeM; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:55 GMT; Max-Age=2591999, kb_csrf=wdlZKdzx_YTzetjzgTsU7Q.7wSTa81Cef3PAyTihFPvnGZH8uVkBg70zBJIAkTLYv4; Path=/; SameSite=Strict
+Set-Cookie: __Host-kb_session=<REDACTED>; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:55 GMT; Max-Age=2591999, __Host-kb_csrf=<REDACTED>; Path=/; Secure; SameSite=Strict, kb_session=<REDACTED>; Path=/; HttpOnly; SameSite=Lax; Expires=Sat, 26 Dec 2026 03:02:55 GMT; Max-Age=2591999, kb_csrf=<REDACTED>; Path=/; SameSite=Strict
 
-{"authenticated":true,"status":"authenticated","challenge_id":"08f89d2a-22be-4517-a24b-59246662ebd2","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"08f89d2a-22be-4517-a24b-59246662ebd2","aal_level":1,"mfa_pending":false,"csrf_token":"wdlZKdzx_YTzetjzgTsU7Q.7wSTa81Cef3PAyTihFPvnGZH8uVkBg70zBJIAkTLYv4"}
+{"authenticated":true,"status":"authenticated","challenge_id":"08f89d2a-22be-4517-a24b-59246662ebd2","methods":["webauthn","totp","recovery"],"preferred_method":"totp","session_id":"08f89d2a-22be-4517-a24b-59246662ebd2","aal_level":1,"mfa_pending":false,"csrf_token":"<REDACTED>"}
 ```
 
 - **Read Own Profile (Granted, HTTP 200 OK):**
 ```http
 GET /api/v1/auth/me HTTP/1.1
 Host: 127.0.0.1:18408
-X-Csrf-Token: wdlZKdzx_YTzetjzgTsU7Q.7wSTa81Cef3PAyTihFPvnGZH8uVkBg70zBJIAkTLYv4
+X-Csrf-Token: <REDACTED>
 
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -458,7 +458,7 @@ Content-Type: application/json
 ```http
 GET /api/v1/issues/KAN-1 HTTP/1.1
 Host: 127.0.0.1:18408
-X-Csrf-Token: wdlZKdzx_YTzetjzgTsU7Q.7wSTa81Cef3PAyTihFPvnGZH8uVkBg70zBJIAkTLYv4
+X-Csrf-Token: <REDACTED>
 
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -471,7 +471,7 @@ Content-Type: application/json
 POST /api/v1/issues/KAN-1/comments HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: wdlZKdzx_YTzetjzgTsU7Q.7wSTa81Cef3PAyTihFPvnGZH8uVkBg70zBJIAkTLYv4
+X-Csrf-Token: <REDACTED>
 
 {"body_markdown":"Audited and verified by Fry with issue:comment permission."}
 
@@ -486,7 +486,7 @@ Location: /projects/KAN/issues/KAN-1#comment-01a215ce-5ddf-7763-849b-4782f9cc791
 ```http
 GET /api/v1/issues/KAN-1/delete-preview HTTP/1.1
 Host: 127.0.0.1:18408
-X-Csrf-Token: wdlZKdzx_YTzetjzgTsU7Q.7wSTa81Cef3PAyTihFPvnGZH8uVkBg70zBJIAkTLYv4
+X-Csrf-Token: <REDACTED>
 
 HTTP/1.1 403 Forbidden
 Content-Type: application/problem+json
@@ -498,7 +498,7 @@ Content-Type: application/problem+json
 ```http
 DELETE /api/v1/issues/KAN-1 HTTP/1.1
 Host: 127.0.0.1:18408
-X-Csrf-Token: wdlZKdzx_YTzetjzgTsU7Q.7wSTa81Cef3PAyTihFPvnGZH8uVkBg70zBJIAkTLYv4
+X-Csrf-Token: <REDACTED>
 Kb-Blast-Hash: 0000000000000000000000000000000000000000000000000000000000000000
 
 HTTP/1.1 403 Forbidden
@@ -512,7 +512,7 @@ Content-Type: application/problem+json
 POST /api/v1/admin/rbac/roles HTTP/1.1
 Host: 127.0.0.1:18408
 Content-Type: application/json
-X-Csrf-Token: wdlZKdzx_YTzetjzgTsU7Q.7wSTa81Cef3PAyTihFPvnGZH8uVkBg70zBJIAkTLYv4
+X-Csrf-Token: <REDACTED>
 
 {"name":"Rogue Role","slug":"rogue-role"}
 

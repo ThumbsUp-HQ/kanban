@@ -42,7 +42,7 @@ Timestamp (UTC): 2026-11-20T04:14:00Z
   Problem Verdict: PASS
 
 [Check 2d] Private-LAN validate_base_url acceptance (zero network probes to LAN host)
-  validate_base_url('http://192.168.1.101:11434') -> http://192.168.1.101:11434
+  validate_base_url('http://<TEST_HOST>:11434') -> http://<TEST_HOST>:11434
   POST /api/v1/admin/ai/providers (save-only, immediately deleted) -> 201
   Problem Verdict: PASS
 
@@ -255,8 +255,8 @@ POST provider http://169.254.169.254 -> 422 {"type":"urn:kanban:problem:INVALID_
 POST provider http://api.openai.com -> 422 {"type":"urn:kanban:problem:INVALID_BASE_URL","title":"Validation Error","status":422,"code":"INVALID_BASE_URL","detail":"base_url must use HTTPS unless targeting loopback (127.0.0.1, ::1, localhost) or private LAN","request_id":"3e9c8d0cee19413586d623c120f56891"}
 POST probe-models http://169.254.169.254 -> 200 {"ok":false,"latency_ms":0.0,"models":[],"model_count":0,"error_code":"INVALID_BASE_URL","message":"base_url must not target link-local, multicast, or metadata address '169.254.169.254'"}
 POST probe-models http://api.openai.com -> 200 {"ok":false,"latency_ms":0.0,"models":[],"model_count":0,"error_code":"INVALID_BASE_URL","message":"base_url must use HTTPS unless targeting loopback (127.0.0.1, ::1, localhost) or private LAN"}
-validate_base_url('http://192.168.1.101:11434') -> http://192.168.1.101:11434
-POST provider http://192.168.1.101:11434 (save-only) -> 201 {"id":"3bc82b14-8f20-4ee3-bf1f-b215fb6d7057","provider_kind":"ollama","display_name":"LAN Validation Check","base_url":"http://192.168.1.101:11434","model_allowlist":["qwen2.5-coder:7b"],"residency_tier":"local_only","priority":100,"settings":{},"api_key_set":false,"is_enabled":true,"project_id":null}
+validate_base_url('http://<TEST_HOST>:11434') -> http://<TEST_HOST>:11434
+POST provider http://<TEST_HOST>:11434 (save-only) -> 201 {"id":"3bc82b14-8f20-4ee3-bf1f-b215fb6d7057","provider_kind":"ollama","display_name":"LAN Validation Check","base_url":"http://<TEST_HOST>:11434","model_allowlist":["qwen2.5-coder:7b"],"residency_tier":"local_only","priority":100,"settings":{},"api_key_set":false,"is_enabled":true,"project_id":null}
 DELETE LAN validation provider 3bc82b14-8f20-4ee3-bf1f-b215fb6d7057 -> 204 
 GET /api/v1/admin/workspace-settings -> 200 {"workspace_id":"01a1f723-ee6f-7b3f-9b98-0ce3f849774c","name":"Kanban QA","slug":"kanban","display_name":"Default Workspace","default_project_visibility":"private","session_idle_timeout_min":60,"session_absolute_timeout_min":720,"trash_retention_days":30,"mcp_key_max_ttl_days":90,"air_gap_mode":false,"updated_at":"2026-11-20T04:08:09.583663Z"}
 Draft probe ollama_draft: probe=200 {"ok":true,"latency_ms":31.3,"models":["qwen2.5-coder:7b","llama3.2:3b","deepseek-r1:14b"],"model_count":3,"error_code":null,"message":"Successfully connected to Ollama (3 models available)"} | test=200 {"ok":true,"latency_ms":25.73,"models":["qwen2.5-coder:7b","llama3.2:3b","deepseek-r1:14b"],"model_count":3,"error_code":null,"message":"Successfully connected to Ollama (3 models available)"}
