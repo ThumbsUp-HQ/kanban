@@ -103,6 +103,7 @@ function PriorityIcon({ level, label, testId }: { level: PriorityLevel; label: s
       aria-label={label}
       data-testid={testId}
       data-priority-icon={level}
+      draggable={false}
     >
       <svg
         width="12"
@@ -189,6 +190,7 @@ export function BoardCard({
   onVetoLockCleared,
 }: BoardCardProps): JSX.Element {
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const didDragRef = useRef(false);
   const queryClient = useContext(QueryClientContext);
   const isGatePending = issue.gate_status === 'pending' || Boolean(issue.pending_gate);
   const isReworkTripped = Boolean(issue.rework_tripped_at);
@@ -272,6 +274,12 @@ export function BoardCard({
   };
 
   const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>): void => {
+    if (e.defaultPrevented || didDragRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      didDragRef.current = false;
+      return;
+    }
     // Normal left-click without modifier keys toggles peek drawer in-page
     if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
       e.preventDefault();
@@ -332,6 +340,9 @@ export function BoardCard({
       element: el,
       canDrag: () => !isGatePending && !isScrollingRef.current,
       getInitialData: () => getCardDragData(issue),
+      onDragStart: () => {
+        didDragRef.current = true;
+      },
     });
 
     const cleanupDropTarget = dropTargetFactory({
@@ -400,6 +411,10 @@ export function BoardCard({
   };
 
   const handleCardClick = (e: React.MouseEvent<HTMLDivElement>): void => {
+    if (e.defaultPrevented || didDragRef.current) {
+      didDragRef.current = false;
+      return;
+    }
     const target = e.target as HTMLElement | null;
     if (
       target?.closest(
@@ -507,6 +522,12 @@ export function BoardCard({
       data-drop-target={dropEdge ?? undefined}
       data-touch-lifted={isTouchLifted ? 'true' : undefined}
       onKeyDown={handleKeyDown}
+      onPointerDown={() => {
+        didDragRef.current = false;
+      }}
+      onDragStart={() => {
+        didDragRef.current = true;
+      }}
       onClick={handleCardClick}
       onAnimationEnd={handleAnimationEnd}
       aria-label={`${issue.key} ${issue.summary}`.trim()}
@@ -540,6 +561,7 @@ export function BoardCard({
           href={canonicalHref}
           className="board-card-key mono"
           data-testid={`board-card-key-${issue.key}`}
+          draggable={false}
           onClick={handleAnchorClick}
         >
           {issue.key}
@@ -634,6 +656,7 @@ export function BoardCard({
         href={canonicalHref}
         className="board-card-summary-link"
         data-testid={`board-card-summary-${issue.key}`}
+        draggable={false}
         onClick={handleAnchorClick}
       >
         <div className="board-card-summary">{issue.summary}</div>

@@ -3484,4 +3484,278 @@ describe('IssueSurface', () => {
       expect(stateRailValueBlock).toContain('flex-wrap: wrap;');
     });
   });
+
+  describe('Peek Drawer Outside-Click Dismiss (KAN-985)', () => {
+    beforeEach(() => {
+      // Earlier test suites spy on reactRouter.useNavigate without restoring it.
+      vi.restoreAllMocks();
+    });
+
+    it('dismisses drawer on bare whitespace click (jsdom) without stealing focus back to opener', async () => {
+      vi.spyOn(apiClient, 'get').mockResolvedValue(validIssue);
+      const openerBtn = document.createElement('button');
+      openerBtn.id = 'trigger-card';
+      document.body.appendChild(openerBtn);
+      setOpenerElement(openerBtn);
+
+      const otherBtn = document.createElement('button');
+      otherBtn.id = 'other-control';
+      document.body.appendChild(otherBtn);
+
+      const { Harness } = createTestHarness(['/projects/KAN/issues?peek=KAN-142']);
+      const { container } = render(<Harness />);
+
+      await waitFor(() => {
+        expect(container.querySelector('section.surface--drawer')).not.toBeNull();
+      });
+
+      otherBtn.focus();
+      fireEvent.click(otherBtn);
+
+      await waitFor(() => {
+        expect(container.querySelector('section')).toBeNull();
+      });
+      // Must NOT steal focus back to openerBtn
+      expect(document.activeElement).toBe(otherBtn);
+
+      document.body.removeChild(openerBtn);
+      document.body.removeChild(otherBtn);
+    });
+
+    it('dismisses idempotently on primary pointerdown + click outside with <6px movement', async () => {
+      vi.spyOn(apiClient, 'get').mockResolvedValue(validIssue);
+      const onClose = vi.fn();
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+      const { container } = render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
+            <div data-testid="canvas-whitespace">Whitespace</div>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-142" projectKey="KAN" onClose={onClose} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('section.surface--drawer')).not.toBeNull();
+      });
+
+      const whitespace = screen.getByTestId('canvas-whitespace');
+      fireEvent.pointerDown(whitespace, { clientX: 100, clientY: 100, button: 0, isPrimary: true, pointerId: 1 });
+      fireEvent.click(whitespace, { clientX: 103, clientY: 102, button: 0, pointerId: 1 });
+      // Second click is ignored idempotently
+      fireEvent.click(whitespace, { clientX: 103, clientY: 102, button: 0, pointerId: 1 });
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('does NOT dismiss when clicking inside drawer, portals, alertdialog, toast, cards, or rows', async () => {
+      vi.spyOn(apiClient, 'get').mockResolvedValue(validIssue);
+      const onClose = vi.fn();
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+      const { container } = render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
+            <div id="kb-hint-root"><span data-testid="guard-hint">Hint</span></div>
+            <div role="dialog"><span data-testid="guard-dialog">Dialog</span></div>
+            <div role="alertdialog"><span data-testid="guard-alert">Alert</span></div>
+            <div role="menu"><span data-testid="guard-menu">Menu</span></div>
+            <div role="listbox"><span data-testid="guard-listbox">Listbox</span></div>
+            <div className="kb-modal-backdrop"><span data-testid="guard-modal">Modal</span></div>
+            <div className="veto-clear-modal-backdrop"><span data-testid="guard-veto">Veto</span></div>
+            <div className="kb-command-palette"><span data-testid="guard-cmd">Cmd</span></div>
+            <div className="kb-toast"><span data-testid="guard-toast">Toast</span></div>
+            <div className="board-card"><span data-testid="guard-card">Card</span></div>
+            <div data-issue-key="KAN-999"><span data-testid="guard-issue-key">Key</span></div>
+            <div className="list-view-row"><span data-testid="guard-list-row">List</span></div>
+            <div className="table-view-row"><span data-testid="guard-table-row">Table</span></div>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-142" projectKey="KAN" onClose={onClose} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('section.surface--drawer')).not.toBeNull();
+      });
+
+      // Click inside drawer
+      const drawer = container.querySelector('section.surface--drawer');
+      if (!drawer) throw new Error('missing drawer');
+      fireEvent.pointerDown(drawer, { clientX: 50, clientY: 50, button: 0, isPrimary: true, pointerId: 1 });
+      fireEvent.click(drawer, { clientX: 50, clientY: 50, button: 0, pointerId: 1 });
+
+      // Click every negative guard target
+      const guardIds = [
+        'guard-hint',
+        'guard-dialog',
+        'guard-alert',
+        'guard-menu',
+        'guard-listbox',
+        'guard-modal',
+        'guard-veto',
+        'guard-cmd',
+        'guard-toast',
+        'guard-card',
+        'guard-issue-key',
+        'guard-list-row',
+        'guard-table-row',
+      ];
+      for (const id of guardIds) {
+        const el = screen.getByTestId(id);
+        fireEvent.pointerDown(el, { clientX: 10, clientY: 10, button: 0, isPrimary: true, pointerId: 1 });
+        fireEvent.click(el, { clientX: 10, clientY: 10, button: 0, pointerId: 1 });
+      }
+
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('does NOT dismiss on detached node, pointerdown-inside/click-outside, >=6px drag, non-primary input, or drawer text selection', async () => {
+      vi.spyOn(apiClient, 'get').mockResolvedValue(validIssue);
+      const onClose = vi.fn();
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+      const { container } = render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
+            <div data-testid="ws">Whitespace</div>
+            <div role="menu"><span data-testid="menu-item">Item</span></div>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-142" projectKey="KAN" onClose={onClose} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('section.surface--drawer')).not.toBeNull();
+      });
+
+      const ws = screen.getByTestId('ws');
+      const menuItem = screen.getByTestId('menu-item');
+      const drawer = container.querySelector('section.surface--drawer');
+      if (!drawer) throw new Error('missing drawer');
+
+      // 1. Detached DOM node
+      const detached = document.createElement('button');
+      ws.appendChild(detached);
+      const detachedEv = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+      ws.removeChild(detached);
+      Object.defineProperty(detachedEv, 'target', { value: detached });
+      document.dispatchEvent(detachedEv);
+
+      // 2. pointerdown inside guard, click outside guard (portal unmounted)
+      fireEvent.pointerDown(menuItem, { clientX: 10, clientY: 10, button: 0, isPrimary: true, pointerId: 2 });
+      fireEvent.click(ws, { clientX: 10, clientY: 10, button: 0, pointerId: 2 });
+
+      // 3. >=6px drag movement
+      fireEvent.pointerDown(ws, { clientX: 100, clientY: 100, button: 0, isPrimary: true, pointerId: 3 });
+      fireEvent.click(ws, { clientX: 106, clientY: 100, button: 0, pointerId: 3 });
+
+      // 4. Non-primary pointer and non-primary mouse button
+      fireEvent.pointerDown(ws, { clientX: 10, clientY: 10, button: 0, isPrimary: false, pointerId: 4 });
+      fireEvent.click(ws, { clientX: 10, clientY: 10, button: 2, pointerId: 4 });
+
+      // 5. pointercancel clears origin without dismissing
+      fireEvent.pointerDown(ws, { clientX: 10, clientY: 10, button: 0, isPrimary: true, pointerId: 5 });
+      fireEvent.pointerCancel(ws, { pointerId: 5 });
+
+      // 6. Active non-empty text selection anchored inside drawer
+      const selSpy = vi.spyOn(window, 'getSelection').mockReturnValue({
+        isCollapsed: false,
+        anchorNode: drawer,
+        toString: () => 'Selected drawer text',
+      } as unknown as Selection);
+      fireEvent.click(ws, { clientX: 10, clientY: 10, button: 0 });
+      selSpy.mockRestore();
+
+      // 7. Selection changed during gesture outside drawer
+      let currentSel = '';
+      const selChangeSpy = vi.spyOn(window, 'getSelection').mockImplementation(() => ({
+        isCollapsed: currentSel.length === 0,
+        anchorNode: ws,
+        toString: () => currentSel,
+      }) as unknown as Selection);
+      fireEvent.pointerDown(ws, { clientX: 20, clientY: 20, button: 0, isPrimary: true, pointerId: 6 });
+      currentSel = 'drag-selected';
+      fireEvent.click(ws, { clientX: 21, clientY: 20, button: 0, pointerId: 6 });
+      selChangeSpy.mockRestore();
+
+      // 8. Mismatched pointerId
+      fireEvent.pointerDown(ws, { clientX: 20, clientY: 20, button: 0, isPrimary: true, pointerId: 7 });
+      const mismatchClick = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, clientX: 20, clientY: 20 });
+      Object.defineProperty(mismatchClick, 'pointerId', { value: 99 });
+      ws.dispatchEvent(mismatchClick);
+
+      expect(onClose).not.toHaveBeenCalled();
+
+      // 9. Pre-prevented click does not dismiss
+      const prevClick = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 });
+      prevClick.preventDefault();
+      ws.dispatchEvent(prevClick);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('respects unsaved description edit guard on outside click', async () => {
+      vi.spyOn(apiClient, 'get').mockResolvedValue(validIssue);
+      const onClose = vi.fn();
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
+            <div data-testid="outside-ws">Whitespace</div>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-142" projectKey="KAN" onClose={onClose} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Edit description' })).toBeDefined();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit description' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Description' }), {
+        target: { value: 'Unsaved draft edit' },
+      });
+
+      fireEvent.click(screen.getByTestId('outside-ws'));
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('stays open on whitespace click in mode="full" and mode="split"', async () => {
+      vi.spyOn(apiClient, 'get').mockResolvedValue(validIssue);
+      const onCloseFull = vi.fn();
+      const onCloseSplit = vi.fn();
+      const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+      const { unmount } = render(
+        <QueryClientProvider client={qc1}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues/KAN-142']}>
+            <div data-testid="ws-full">Whitespace</div>
+            <IssueSurfaceRoot mode="full" issueKey="KAN-142" projectKey="KAN" onClose={onCloseFull} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(screen.getByText('Harden Multi-Card OIDC & LDAPS Auth Studio')).toBeDefined();
+      });
+      fireEvent.click(screen.getByTestId('ws-full'));
+      expect(onCloseFull).not.toHaveBeenCalled();
+      unmount();
+
+      render(
+        <QueryClientProvider client={qc2}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?layout=list&peek=KAN-142']}>
+            <div data-testid="ws-split">Whitespace</div>
+            <IssueSurfaceRoot mode="split" issueKey="KAN-142" projectKey="KAN" onClose={onCloseSplit} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => {
+        expect(screen.getByText('Harden Multi-Card OIDC & LDAPS Auth Studio')).toBeDefined();
+      });
+      fireEvent.click(screen.getByTestId('ws-split'));
+      expect(onCloseSplit).not.toHaveBeenCalled();
+    });
+  });
 });

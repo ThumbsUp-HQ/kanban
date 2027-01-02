@@ -1057,4 +1057,113 @@ describe('BoardCard Component', () => {
       expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
     });
   });
+
+  describe('KAN-985 text drag and synthetic post-drag click guard', () => {
+    it('sets draggable="false" on key anchor, summary anchor, and priority icon while preserving href, modifiers, and Enter', () => {
+      const onOpenPeek = vi.fn();
+      render(
+        <BoardCard
+          issue={baseIssue}
+          stateGroup="started"
+          workspaceSlug="acme"
+          projectKey="KAN"
+          onOpenPeek={onOpenPeek}
+        />,
+      );
+
+      const keyLink = screen.getByTestId('board-card-key-KAN-142');
+      const summaryLink = screen.getByTestId('board-card-summary-KAN-142');
+      const priorityIcon = screen.getByTestId('priority-KAN-142');
+
+      expect(keyLink.getAttribute('draggable')).toBe('false');
+      expect(summaryLink.getAttribute('draggable')).toBe('false');
+      expect(priorityIcon.getAttribute('draggable')).toBe('false');
+      expect(keyLink.getAttribute('href')).toBe('/w/acme/p/KAN/issues/KAN-142');
+      expect(summaryLink.getAttribute('href')).toBe('/w/acme/p/KAN/issues/KAN-142');
+
+      // Meta+Click (Cmd+Click) is NOT prevented
+      const metaClick = new MouseEvent('click', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        metaKey: true,
+      });
+      const metaPrevent = vi.spyOn(metaClick, 'preventDefault');
+      summaryLink.dispatchEvent(metaClick);
+      expect(metaPrevent).not.toHaveBeenCalled();
+      expect(onOpenPeek).not.toHaveBeenCalled();
+
+      // Right-click (button 2) is NOT prevented
+      const rightClick = new MouseEvent('click', {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+      });
+      const rightPrevent = vi.spyOn(rightClick, 'preventDefault');
+      keyLink.dispatchEvent(rightClick);
+      expect(rightPrevent).not.toHaveBeenCalled();
+      expect(onOpenPeek).not.toHaveBeenCalled();
+
+      // Enter key still opens peek
+      fireEvent.keyDown(screen.getByTestId('board-card-KAN-142'), { key: 'Enter' });
+      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
+    });
+
+    it('does not suppress dragstart at the card root and blocks synthetic post-drag click navigation', () => {
+      const onOpenPeek = vi.fn();
+      let capturedOnDragStart: (() => void) | undefined;
+      const mockDraggable: typeof draggable = (opts) => {
+        capturedOnDragStart = opts.onDragStart
+          ? () => {
+              opts.onDragStart?.({
+                location: {} as never,
+                source: {} as never,
+              });
+            }
+          : undefined;
+        return () => {
+          /* cleanup */
+        };
+      };
+
+      render(
+        <BoardCard
+          issue={baseIssue}
+          stateGroup="started"
+          onOpenPeek={onOpenPeek}
+          draggableFactory={mockDraggable}
+        />,
+      );
+
+      const card = screen.getByTestId('board-card-KAN-142');
+      const summaryLink = screen.getByTestId('board-card-summary-KAN-142');
+
+      // 1. dragstart at root is NOT suppressed
+      const dragStartEvent = new Event('dragstart', { bubbles: true, cancelable: true });
+      card.dispatchEvent(dragStartEvent);
+      expect(dragStartEvent.defaultPrevented).toBe(false);
+
+      // Synthetic click immediately after dragstart on summary anchor is suppressed
+      fireEvent.click(summaryLink);
+      expect(onOpenPeek).not.toHaveBeenCalled();
+
+      // 2. Pragmatic DnD onDragStart also blocks synthetic post-drag click on card body
+      expect(capturedOnDragStart).toBeDefined();
+      capturedOnDragStart?.();
+      fireEvent.click(card);
+      expect(onOpenPeek).not.toHaveBeenCalled();
+
+      // 3. New pointerdown resets guard so genuine click opens peek again
+      fireEvent.pointerDown(card);
+      fireEvent.click(card);
+      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
+
+      // 4. Pre-prevented click does not toggle peek
+      onOpenPeek.mockClear();
+      const preventedClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+      preventedClick.preventDefault();
+      card.dispatchEvent(preventedClick);
+      expect(onOpenPeek).not.toHaveBeenCalled();
+    });
+  });
 });

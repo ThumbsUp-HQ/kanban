@@ -1,0 +1,14 @@
+c2771f5ad7bd36ccb9b7d37677361959665054038f60733f117f3ecc620da088  kanban/web/src/features/board/BoardCard.tsx
+ca8de9c585fd71ca7a80a013090caab6ff9a54e1a0d3f8169536aee16cbc5586  kanban/web/src/features/board/BoardCard.test.tsx
+922f9511591969619cd8076e7080fcf01a6d836970f8b548e86a0bf9f6e3b62d  kanban/web/src/features/drawer/IssueSurface.tsx
+dda31aba7dd8706dc2feea406af2c22526f1d96a680e71250a97c2d66747dbfc  kanban/web/src/features/drawer/IssueSurface.test.tsx
+d1fb1f8e3f16db81f5890dc522d2c73c430bc72ccac76ec228b7e798f0ebbb76  docs/qa/KAN-985/api-specialist-review.md
+c9d9c8fb2de10fe78a69200b737728f24576aba589f702a60ebb4e0a46d878f6  docs/qa/KAN-985/build-check.txt
+36b862431332b4d74d2669d1684cd64ae3c6c745ec624d21f71967b8731ccd0d  docs/qa/KAN-985/git-diff.patch
+ef566e06a19b1595cc96ed9dd298f00c46bbef7796de240b7ed10b5122782e26  docs/qa/KAN-985/message-to-reality-checker.md
+d19eef283791706231765fed05d100c2dece7975955c54aa32c438e39b72aa2f  docs/qa/KAN-985/unit-test-results.txt
+bef8391e7d560b9f2d490cac87a94cae87eec18dc97431a3ea8c2850a8a5aa53  docs/qa/KAN-985/screenshots/desktop-01-peek-open.png
+96a8cdbf431b2c888cb9625f841244f802e8b2ce2432f2938d6bf50dabd61e8d  docs/qa/KAN-985/screenshots/desktop-02-peek-dismissed.png
+b2c2e7581e0363b5a2eb381b28af534586aa654a008173f0355c1561a949b5e7  docs/qa/KAN-985/screenshots/desktop-03-card-drag-from-summary.png
+6322c3e5f40b7214dda2a9f7ff301dc5bbeeea597b5f40f69b0cb1caa67dcf50  docs/qa/KAN-985/screenshots/mobile-01-board.png
+3d63cca297cea984b0ce2897808b3c361ae9de83f17ae96a86c3336aaff12fc4  docs/qa/KAN-985/screenshots/mobile-02-peek-open.png
