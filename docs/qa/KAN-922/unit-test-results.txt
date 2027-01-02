@@ -1,6 +1,21 @@
-# KAN-922 Drift Refresh Unit & E2E Test Results (-v -W error, zero -W ignore, zero -k deselections)
-# Note: third-party google-genai==3.2.0 has pre-existing SyntaxWarning docstrings at types.py:18270,18308; pre-compiled .pyc before running -W error.
-Command: uv run coverage run --branch -m pytest -v -W error database/tests/test_p1_17_rls_session.py database/tests/test_sec_dbrls_011.py database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py database/tests/test_sec_dbrls_006.py kanban/tests/security/lemmas/test_witness_and_guards.py kanban/tests/agents/test_agent_definitions_api.py
+# KAN-922 R3 Isolated PG16 Test Results (-v -W error, COVERAGE_CORE=ctrace, zero -W ignore, zero -k deselections)
+Command: COVERAGE_CORE=ctrace uv run coverage run --branch -m pytest -v -W error database/tests/test_sec_dbrls_006.py database/tests/test_p1_14_rls_catalog.py database/tests/test_p1_17_models.py database/tests/test_p1_17_rls_session.py database/tests/test_sec_dbrls_011.py database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py database/tests/test_dsn_file.py kanban/tests/security/lemmas/test_witness_and_guards.py kanban/tests/agents/test_agent_definitions_api.py
+============================= 113 passed in 43.75s =============================
+EXIT=0
+# Reconciling test count: this 9-file targeted DoD run executes 113 tests (previous 6-file R2 run executed 58 tests).
+# Note: database/tests/test_p1_17_models.py AND database/tests/test_p1_17_rls_session.py BOTH exist on disk and both passed.
+# Note: database/dsn.py L468-L517 (resolve_agent_runtime_database_dsn) has 0 missed lines; catalog_inspector.py full coverage is in test_wave_c2_rls_prover_drt.py / test_p1_14_rls_policies.py.
+
+Command: uv run coverage report --include=database/session.py,database/dsn.py,database/rls/catalog_inspector.py -m
+Name                                Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------
+database/dsn.py                       364     76    134     25    78%   63-64, 68-69, 86-89, 93-95, 110-116, 142-143, 146->159, 153-155, 157-158, 228-229, 240->236, 243-254, 289-290, 292-293, 295-304, 306, 308-313, 315-316, 340-341, 367, 373-374, 380-381, 558-559, 562-564, 574, 587, 589, 593-594
+database/rls/catalog_inspector.py     377    261    146      0    22%   263-273, 284-300, 304-318, 327-345, 349-358, 373-400, 405-417, 431-441, 445-450, 460-488, 492-499, 503-515, 520-554, 559-569, 747-756, 760-764, 769-875
+database/session.py                   145      2     46      8    95%   76->exit, 89->93, 91->93, 94, 121->exit, 123->exit, 127->exit, 262
+-------------------------------------------------------------------------------
+TOTAL                                 886    339    326     33    56%
+
+--- Full Verbatim Test Output (-v -W error, Alembic upgrade INFO lines stripped) ---
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan922-3c4b3940/.venv/bin/python
 hypothesis profile 'default'
@@ -8,81 +23,122 @@ rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-8
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 58 items
+collecting ... collected 113 items
 
-database/tests/test_p1_17_rls_session.py::test_set_local_binding_and_isolation_with_pool_reuse PASSED [  1%]
-database/tests/test_p1_17_rls_session.py::test_unbound_session_guard PASSED [  3%]
-database/tests/test_p1_17_rls_session.py::test_verify_non_bypass_role PASSED [  5%]
-database/tests/test_p1_17_rls_session.py::test_rls_context_validation PASSED [  6%]
-database/tests/test_sec_dbrls_011.py::test_cat1_positive_readonly_ephemeral_single_bind_and_startup PASSED [  8%]
-database/tests/test_sec_dbrls_011.py::test_cat2_exploit_managed_disarm_repository_and_role_checks PASSED [ 10%]
-database/tests/test_sec_dbrls_011.py::test_cat3_mode_parity_mid_commit_rebind_savepoint_and_readwrite PASSED [ 12%]
-database/tests/test_sec_dbrls_011.py::test_cat4_boundaries_order_failure_cleanup_and_sync_helper PASSED [ 13%]
-database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_wire_agent_runtime_secret_role_migration_lifecycle PASSED [ 15%]
-database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_least_privilege_migrator_without_admin_option PASSED [ 17%]
-database/tests/test_sec_dbrls_006.py::test_01_authorized_agent_runtime_and_admin_access PASSED [ 18%]
-database/tests/test_sec_dbrls_006.py::test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime PASSED [ 20%]
-database/tests/test_sec_dbrls_006.py::test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_callers PASSED [ 22%]
-database/tests/test_sec_dbrls_006.py::test_03_credential_boundary_and_role_acl_parity PASSED [ 24%]
-database/tests/test_sec_dbrls_006.py::test_04_null_disabled_keyless_and_savepoint_boundaries PASSED [ 25%]
-database/tests/test_sec_dbrls_006.py::test_05_agent_runtime_session_factory_read_only_and_secret_unwrap PASSED [ 27%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_mint_assert_bound_and_all_fields PASSED [ 29%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_witness_forgery_vectors_and_no_sentinel_leak PASSED [ 31%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_witness_binding_mismatches_and_combine PASSED [ 32%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_assert_bound_latency_budget_flake_free PASSED [ 34%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_problem_help_catalog_new_codes_and_guard_helpers PASSED [ 36%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_rls_tx_epoch_lifecycle_savepoint_rebind_and_end PASSED [ 37%]
-kanban/tests/security/lemmas/test_witness_and_guards.py::test_fastapi_guards_s34_anti_enum_and_admin_audit PASSED [ 39%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_1_positive_create_cli_pipe_and_codex PASSED [ 41%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--yolo] PASSED [ 43%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--YOLO] PASSED [ 44%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--yolo=true] PASSED [ 46%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--dangerously-skip-permissions] PASSED [ 48%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--dangerously] PASSED [ 50%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--dangerously-foo] PASSED [ 51%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--full-auto] PASSED [ 53%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--allow-all-tools=1] PASSED [ 55%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_3_security_codex_sandbox_override[codex_args0] PASSED [ 56%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_3_security_codex_sandbox_override[codex_args1] PASSED [ 58%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_3_security_codex_sandbox_override[codex_args2] PASSED [ 60%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_3_security_codex_sandbox_override[codex_args3] PASSED [ 62%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_3b_security_binary_allowlist PASSED [ 63%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_4_security_arg_boundaries_and_opaque_injection PASSED [ 65%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_5_runtime_argv_assertion_catches_tampered_records PASSED [ 67%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_6_rls_member_denial_and_cross_workspace_404 PASSED [ 68%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_7_boundary_and_validation PASSED [ 70%]
-kanban/tests/agents/test_agent_definitions_api.py::test_case_8_delete_and_agent_in_use PASSED [ 72%]
-kanban/tests/agents/test_agent_definitions_api.py::test_crud_endpoints_get_list_patch PASSED [ 74%]
-kanban/tests/agents/test_agent_definitions_api.py::test_duplicate_slug_conflict_409 PASSED [ 75%]
-kanban/tests/agents/test_agent_definitions_api.py::test_workspace_slug_lookup PASSED [ 77%]
-kanban/tests/agents/test_agent_definitions_api.py::test_project_scoped_agent_lifecycle PASSED [ 79%]
-kanban/tests/agents/test_agent_definitions_api.py::test_schema_validations_on_create PASSED [ 81%]
-kanban/tests/agents/test_agent_definitions_api.py::test_schema_validations_on_patch PASSED [ 82%]
-kanban/tests/agents/test_agent_definitions_api.py::test_agent_definition_service_coverage_branches PASSED [ 84%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_cross_project_idor_and_credential_boundary PASSED [ 86%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_db_lock_free_phase_isolation PASSED [ 87%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_dependency_override_modes_and_error_paths PASSED [ 89%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_policy_ssrf_and_airgap_guards PASSED [ 91%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_key_zeroization_and_budget_reserve_settle_release PASSED [ 93%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_probe_provider_error_outcomes PASSED [ 94%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_harness_and_sandbox_guards PASSED [ 96%]
-kanban/tests/agents/test_agent_definitions_api.py::test_kan557_service_helpers_and_kek_branches PASSED [ 98%]
+database/tests/test_sec_dbrls_006.py::test_01_authorized_agent_runtime_and_admin_access PASSED [  0%]
+database/tests/test_sec_dbrls_006.py::test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime PASSED [  1%]
+database/tests/test_sec_dbrls_006.py::test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_callers PASSED [  2%]
+database/tests/test_sec_dbrls_006.py::test_03_credential_boundary_and_role_acl_parity PASSED [  3%]
+database/tests/test_sec_dbrls_006.py::test_04_null_disabled_keyless_and_savepoint_boundaries PASSED [  4%]
+database/tests/test_sec_dbrls_006.py::test_05_agent_runtime_session_factory_read_only_and_secret_unwrap PASSED [  5%]
+database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate PASSED [  6%]
+database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [  7%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED [  7%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED [  8%]
+database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [  9%]
+database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 10%]
+database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED [ 11%]
+database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED [ 12%]
+database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED [ 13%]
+database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED [ 14%]
+database/tests/test_p1_17_models.py::test_rework_breaker_bounds_model_constraints PASSED [ 15%]
+database/tests/test_p1_17_models.py::test_rework_breaker_bounds_roundtrip_and_constraints PASSED [ 15%]
+database/tests/test_p1_17_rls_session.py::test_set_local_binding_and_isolation_with_pool_reuse PASSED [ 16%]
+database/tests/test_p1_17_rls_session.py::test_unbound_session_guard PASSED [ 17%]
+database/tests/test_p1_17_rls_session.py::test_verify_non_bypass_role PASSED [ 18%]
+database/tests/test_p1_17_rls_session.py::test_rls_context_validation PASSED [ 19%]
+database/tests/test_sec_dbrls_011.py::test_cat1_positive_readonly_ephemeral_single_bind_and_startup PASSED [ 20%]
+database/tests/test_sec_dbrls_011.py::test_cat2_exploit_managed_disarm_repository_and_role_checks PASSED [ 21%]
+database/tests/test_sec_dbrls_011.py::test_cat3_mode_parity_mid_commit_rebind_savepoint_and_readwrite PASSED [ 22%]
+database/tests/test_sec_dbrls_011.py::test_cat4_boundaries_order_failure_cleanup_and_sync_helper PASSED [ 23%]
+database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_wire_agent_runtime_secret_role_migration_lifecycle PASSED [ 23%]
+database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py::test_p6_70_least_privilege_migrator_without_admin_option PASSED [ 24%]
+database/tests/test_dsn_file.py::test_read_secret_file_strips_only_trailing_newlines PASSED [ 25%]
+database/tests/test_dsn_file.py::test_read_secret_file_rejects_bad_content[-empty] PASSED [ 26%]
+database/tests/test_dsn_file.py::test_read_secret_file_rejects_bad_content[\n-empty] PASSED [ 27%]
+database/tests/test_dsn_file.py::test_read_secret_file_rejects_bad_content[\xff\xfe-UTF-8] PASSED [ 28%]
+database/tests/test_dsn_file.py::test_read_secret_file_rejects_bad_content[a\nb-single line] PASSED [ 29%]
+database/tests/test_dsn_file.py::test_read_secret_file_rejects_bad_content[a\x00b-single line] PASSED [ 30%]
+database/tests/test_dsn_file.py::test_read_secret_file_rejects_bad_content[content5-exceeds] PASSED [ 30%]
+database/tests/test_dsn_file.py::test_read_secret_file_allows_exact_limit_and_multiline_flag PASSED [ 31%]
+database/tests/test_dsn_file.py::test_read_secret_file_missing_symlink_and_directory PASSED [ 32%]
+database/tests/test_dsn_file.py::test_read_secret_file_oversize_detected_during_read PASSED [ 33%]
+database/tests/test_dsn_file.py::test_read_secret_file_read_error PASSED [ 34%]
+database/tests/test_dsn_file.py::test_tcp_dsn_none_without_host PASSED   [ 35%]
+database/tests/test_dsn_file.py::test_tcp_dsn_assembles_and_quotes_password PASSED [ 36%]
+database/tests/test_dsn_file.py::test_tcp_dsn_defaults_fallback_env_and_passwordless PASSED [ 37%]
+database/tests/test_dsn_file.py::test_tcp_dsn_rejects_bad_port[abc] PASSED [ 38%]
+database/tests/test_dsn_file.py::test_tcp_dsn_rejects_bad_port[0] PASSED [ 38%]
+database/tests/test_dsn_file.py::test_tcp_dsn_rejects_bad_port[65536] PASSED [ 39%]
+database/tests/test_dsn_file.py::test_tcp_dsn_rejects_bad_port[-1] PASSED [ 40%]
+database/tests/test_dsn_file.py::test_tcp_dsn_rejects_bad_port[\u0663] PASSED [ 41%]
+database/tests/test_dsn_file.py::test_tcp_dsn_unreadable_pointer_fails_closed_without_leak PASSED [ 42%]
+database/tests/test_dsn_file.py::test_relay_dsn_prefers_relay_file_then_db_file PASSED [ 43%]
+database/tests/test_dsn_file.py::test_relay_dsn_legacy_env_password_and_explicit_url PASSED [ 44%]
+database/tests/test_dsn_file.py::test_valkey_none_without_pointer PASSED [ 45%]
+database/tests/test_dsn_file.py::test_valkey_user_password_form_quotes_and_defaults PASSED [ 46%]
+database/tests/test_dsn_file.py::test_valkey_acl_syntax_tls_host_port_db PASSED [ 46%]
+database/tests/test_dsn_file.py::test_relay_valkey_explicit_url_wins PASSED [ 47%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_acl_without_leak[# only comment\n] PASSED [ 48%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_acl_without_leak[nocolon] PASSED [ 49%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_acl_without_leak[:pw] PASSED [ 50%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_acl_without_leak[user:] PASSED [ 51%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_acl_without_leak[user kanban on nopass] PASSED [ 52%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_acl_without_leak[user] PASSED [ 53%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_acl_without_leak[a:b\x01c] PASSED [ 53%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_connection_env[KANBAN_VALKEY_HOST-evil/host-HOST] PASSED [ 54%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_connection_env[KANBAN_VALKEY_HOST-a@b-HOST] PASSED [ 55%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_connection_env[KANBAN_VALKEY_HOST-a\x01b-HOST] PASSED [ 56%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_connection_env[KANBAN_VALKEY_PORT-x-PORT] PASSED [ 57%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_connection_env[KANBAN_VALKEY_DB-x-DB] PASSED [ 58%]
+database/tests/test_dsn_file.py::test_valkey_rejects_bad_connection_env[KANBAN_VALKEY_DB-70000-DB] PASSED [ 59%]
+database/tests/test_dsn_file.py::test_migrations_env_assembles_dsn_from_password_file PASSED [ 60%]
+database/tests/test_dsn_file.py::test_relay_dsn_falls_back_to_socket_resolution_without_host PASSED [ 61%]
+database/tests/test_dsn_file.py::test_relay_main_wires_valkey_client_from_acl_file PASSED [ 61%]
+database/tests/test_dsn_file.py::test_agent_runtime_dsn_resolution_and_fail_closed PASSED [ 62%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_mint_assert_bound_and_all_fields PASSED [ 63%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_witness_forgery_vectors_and_no_sentinel_leak PASSED [ 64%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_witness_binding_mismatches_and_combine PASSED [ 65%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_assert_bound_latency_budget_flake_free PASSED [ 66%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_problem_help_catalog_new_codes_and_guard_helpers PASSED [ 67%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_rls_tx_epoch_lifecycle_savepoint_rebind_and_end PASSED [ 68%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_fastapi_guards_s34_anti_enum_and_admin_audit PASSED [ 69%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_1_positive_create_cli_pipe_and_codex PASSED [ 69%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--yolo] PASSED [ 70%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--YOLO] PASSED [ 71%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--yolo=true] PASSED [ 72%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--dangerously-skip-permissions] PASSED [ 73%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--dangerously] PASSED [ 74%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--dangerously-foo] PASSED [ 75%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--full-auto] PASSED [ 76%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_2_security_banned_flags_table_driven[--allow-all-tools=1] PASSED [ 76%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_3_security_codex_sandbox_override[codex_args0] PASSED [ 77%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_3_security_codex_sandbox_override[codex_args1] PASSED [ 78%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_3_security_codex_sandbox_override[codex_args2] PASSED [ 79%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_3_security_codex_sandbox_override[codex_args3] PASSED [ 80%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_3b_security_binary_allowlist PASSED [ 81%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_4_security_arg_boundaries_and_opaque_injection PASSED [ 82%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_5_runtime_argv_assertion_catches_tampered_records PASSED [ 83%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_6_rls_member_denial_and_cross_workspace_404 PASSED [ 84%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_7_boundary_and_validation PASSED [ 84%]
+kanban/tests/agents/test_agent_definitions_api.py::test_case_8_delete_and_agent_in_use PASSED [ 85%]
+kanban/tests/agents/test_agent_definitions_api.py::test_crud_endpoints_get_list_patch PASSED [ 86%]
+kanban/tests/agents/test_agent_definitions_api.py::test_duplicate_slug_conflict_409 PASSED [ 87%]
+kanban/tests/agents/test_agent_definitions_api.py::test_workspace_slug_lookup PASSED [ 88%]
+kanban/tests/agents/test_agent_definitions_api.py::test_project_scoped_agent_lifecycle PASSED [ 89%]
+kanban/tests/agents/test_agent_definitions_api.py::test_schema_validations_on_create PASSED [ 90%]
+kanban/tests/agents/test_agent_definitions_api.py::test_schema_validations_on_patch PASSED [ 91%]
+kanban/tests/agents/test_agent_definitions_api.py::test_agent_definition_service_coverage_branches PASSED [ 92%]
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_cross_project_idor_and_credential_boundary PASSED [ 92%]
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_db_lock_free_phase_isolation PASSED [ 93%]
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_dependency_override_modes_and_error_paths PASSED [ 94%]
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_policy_ssrf_and_airgap_guards PASSED [ 95%]
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_key_zeroization_and_budget_reserve_settle_release PASSED [ 96%]
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_probe_provider_error_outcomes PASSED [ 97%]
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_harness_and_sandbox_guards PASSED [ 98%]
+kanban/tests/agents/test_agent_definitions_api.py::test_kan557_service_helpers_and_kek_branches PASSED [ 99%]
 kanban/tests/agents/test_agent_definitions_api.py::test_kan922_saved_provider_probe_test_connection_and_gate_worker_unwrap PASSED [100%]
 
-============================= 58 passed in 43.51s ==============================
+============================= 113 passed in 43.75s =============================
 EXIT=0
 
-Command: uv run coverage report --include=database/session.py -m
-Name                  Stmts   Miss Branch BrPart  Cover   Missing
------------------------------------------------------------------
-database/session.py     145      2     46      8    95%   76->exit, 89->93, 91->93, 94, 121->exit, 123->exit, 127->exit, 262
------------------------------------------------------------------
-TOTAL                   145      2     46      8    95%
-
-Included test suites (all passed under -v -W error):
-- database/tests/test_p1_17_rls_session.py
-- database/tests/test_sec_dbrls_011.py
-- database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py
-- database/tests/test_sec_dbrls_006.py
-- kanban/tests/security/lemmas/test_witness_and_guards.py
-- kanban/tests/agents/test_agent_definitions_api.py
