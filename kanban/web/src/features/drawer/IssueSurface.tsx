@@ -71,7 +71,7 @@ const OUTSIDE_DISMISS_GUARD_SELECTOR = [
   '[role="menu"]',
   '[role="listbox"]',
   '.kb-modal-backdrop',
-  '.veto-clear-modal-backdrop',
+  '.clear-veto-modal-backdrop',
   '.kb-command-palette',
   '.kb-toast',
   '.board-card',

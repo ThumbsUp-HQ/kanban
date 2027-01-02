@@ -1,0 +1,17 @@
+SERVING dist from /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan985-r2-2b3c44c8/kanban/web/dist at http://127.0.0.1:43757
+DRAG_ATTRS_DESKTOP: {"keyDraggable":"false","summaryDraggable":"false"}
+AFTER_CLICK_URL: http://127.0.0.1:43757/projects/KAN/issues?layout=board&peek=KAN-142
+CAPTURED: desktop-light-01-drawer-open.png (1440x900 light)
+CAPTURED: desktop-light-02-drawer-dismissed.png (1440x900 light)
+CAPTURED: desktop-light-03-mid-drag.png (1440x900 light)
+POST_DRAG_DRAWER_VISIBLE: false
+CAPTURED: desktop-dark-01-drawer-open.png (1440x900 dark)
+OVERFLOW_CHECK [tablet-light-drawer-open]: scrollWidth=768 innerWidth=768
+CAPTURED: tablet-light-01-drawer-open.png (768x1024 light)
+OVERFLOW_CHECK [mobile-light-drawer-dismissed-initial]: scrollWidth=390 innerWidth=390
+OVERFLOW_CHECK [mobile-light-drawer-open]: scrollWidth=390 innerWidth=390
+CAPTURED: mobile-light-01-drawer-open.png (390x844 light)
+OVERFLOW_CHECK [mobile-light-drawer-dismissed]: scrollWidth=390 innerWidth=390
+CAPTURED: mobile-light-02-drawer-dismissed.png (390x844 light)
+SUMMARY: console_errors=0 page_errors=0 realtime_chips=0
+PLAYWRIGHT_EXIT=0

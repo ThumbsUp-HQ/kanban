@@ -1,14 +1,20 @@
-=== typecheck ===
+=== TYPECHECK ===
 
-> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan985-3f240b1d/kanban/web
+> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan985-r2-2b3c44c8/kanban/web
 > tsc -b --noEmit
 
 TYPECHECK_EXIT=0
-=== eslint (changed files) ===
-ESLINT_EXIT=0
-=== build ===
 
-> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan985-3f240b1d/kanban/web
+=== LINT ===
+
+> @kanban/web@0.1.0 lint /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan985-r2-2b3c44c8/kanban/web
+> eslint . --max-warnings 0
+
+LINT_EXIT=0
+
+=== BUILD ===
+
+> @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan985-r2-2b3c44c8/kanban/web
 > tsc -b && vite build
 
 vite v8.3.8 building client environment for production...
@@ -18,19 +24,21 @@ rendering chunks...
 computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-BpHj8Vn6.css            989.28 kB │ gzip:   138.17 kB
-dist/assets/index-BPcHHigI.js           3,772.59 kB │ gzip: 1,035.02 kB
+dist/assets/index-CftePwna.css            991.55 kB │ gzip:   138.50 kB
+dist/assets/index-CA69PQH7.js           3,776.23 kB │ gzip: 1,036.06 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.64s
+✓ built in 1.52s
 BUILD_EXIT=0
-=== check_no_dashes ===
+
+=== CHECK_NO_DASHES ===
 Using CPython 3.12.7
 Creating virtual environment at: .venv
-Installed 124 packages in 27ms
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan985-3f240b1d/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Installed 124 packages in 42ms
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan985-r2-2b3c44c8/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 DASHES_EXIT=0
+OVERALL_EXIT=0
