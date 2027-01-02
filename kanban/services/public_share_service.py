@@ -79,6 +79,8 @@ from kanban.api.v1.schemas.public_share import (
     MAX_PUBLIC_CUSTOM_FIELD_STRING_LEN,
     MAX_PUBLIC_CUSTOM_FIELD_VALUE_BYTES,
     MAX_PUBLIC_ISSUE_CUSTOM_FIELDS_BYTES,
+    PUBLIC_DISPLAY_CF_DICT_KEYS,
+    PUBLIC_USER_CF_DICT_KEYS,
     PublicCustomFieldPrimitive,
     PublicCustomFieldValueType,
     PublicShareAdminListResponse,
@@ -920,29 +922,8 @@ _PRINCIPAL_DICT_MARKERS: Final[frozenset[str]] = frozenset(
 _PRINCIPAL_KIND_VALUES: Final[frozenset[str]] = frozenset(
     {"member", "external", "user", "principal", "assignee"}
 )
-_PUBLIC_USER_DICT_KEYS: Final[frozenset[str]] = frozenset(
-    {"display_name", "name", "kind", "initials", "color_token"}
-)
-_PUBLIC_DISPLAY_DICT_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "value",
-        "label",
-        "color_token",
-        "color_hex",
-        "color",
-        "name",
-        "title",
-        "href",
-        "url",
-        "text",
-        "status",
-        "kind",
-        "emoji",
-        "icon",
-        "display_name",
-        "initials",
-    }
-)
+_PUBLIC_USER_DICT_KEYS: Final[frozenset[str]] = PUBLIC_USER_CF_DICT_KEYS
+_PUBLIC_DISPLAY_DICT_KEYS: Final[frozenset[str]] = PUBLIC_DISPLAY_CF_DICT_KEYS
 _RE_HTTP_ATTACHMENT_URL: Final[re.Pattern[str]] = re.compile(
     r"https?://[^\s<>\"')\]`]+", re.IGNORECASE
 )
