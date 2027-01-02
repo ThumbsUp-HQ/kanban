@@ -40,6 +40,23 @@ describe('CfdAreaChart (KAN-945)', () => {
     );
   });
 
+  it('omits the started-state WIP breakdown note when states is empty or has a single started state', () => {
+    // Intended behavior: breakdown note only appears when 2+ started-group states aggregate into Active WIP Count.
+    const { rerender } = render(<CfdAreaChart points={SAMPLE_POINTS} states={[]} />);
+    expect(screen.queryByTestId('cfd-started-breakdown-note')).toBeNull();
+
+    rerender(
+      <CfdAreaChart
+        points={SAMPLE_POINTS}
+        states={[
+          { id: 's1', name: 'In Progress', state_group: 'started', color_hex: '#f59e0b', sort_order: 1 },
+          { id: 's2', name: 'Done', state_group: 'completed', color_hex: '#10b981', sort_order: 2 },
+        ]}
+      />,
+    );
+    expect(screen.queryByTestId('cfd-started-breakdown-note')).toBeNull();
+  });
+
   it('backs semantic CFD state legend pills with --state-*-{fg,bg,border} tokens in FlowAnalyticsPage.css', () => {
     const cssPath = path.resolve(__dirname, '../FlowAnalyticsPage.css');
     const css = fs.readFileSync(cssPath, 'utf8');

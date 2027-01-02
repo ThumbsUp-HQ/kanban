@@ -1,18 +1,15 @@
 
-> @kanban/web@0.1.0 test
-> vitest run --run --coverage --coverage.include=src/features/analytics/charts/CfdAreaChart.tsx --coverage.include=src/features/analytics/FlowAnalyticsPage.tsx src/features/analytics/__tests__/FlowAnalyticsPage.test.tsx src/features/a11y/analyticsContrastAudit.test.tsx
-
-
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan953-72e86d16/kanban/web
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan953-1421d4cc/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/a11y/analyticsContrastAudit.test.tsx (9 tests) 284ms
- ✓ src/features/analytics/__tests__/FlowAnalyticsPage.test.tsx (18 tests) 1570ms
+ ✓ src/features/analytics/charts/CfdAreaChart.test.tsx (4 tests) 99ms
+ ✓ src/features/a11y/analyticsContrastAudit.test.tsx (9 tests) 149ms
+ ✓ src/features/analytics/__tests__/FlowAnalyticsPage.test.tsx (18 tests) 930ms
 
- Test Files  2 passed (2)
-      Tests  27 passed (27)
-   Start at  12:27:49
-   Duration  4.21s (environment 44%, tests 33%, import 13%, transform 7%, worker 3%)
+ Test Files  3 passed (3)
+      Tests  31 passed (31)
+   Start at  05:27:09
+   Duration  2.51s (environment 45%, tests 28%, transform 13%, import 11%, worker 3%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------

@@ -16,8 +16,9 @@
   - Legend dots use `.kb-cfd-dot-{backlog,unstarted,started,completed}` referencing the exact same tokens.
 
 ## `kanban/web/src/features/analytics/FlowAnalyticsPage.css`
-- Added `.kb-cfd-legend-dot`, `.kb-cfd-badge-{completed,started,unstarted,backlog}`, `.kb-cfd-dot-{completed,started,unstarted,backlog}`, and `.kb-cfd-wip-note` (lines 252-304).
+- Added `.kb-cfd-legend-dot`, `.kb-cfd-dot-{completed,started,unstarted,backlog}`, and `.kb-cfd-wip-note`, paired with `.kb-state-legend-pill--{completed,started,unstarted,backlog}` (KAN-945 semantic pills).
 - All swatches resolve directly to `--state-{completed,started,unstarted,backlog}-fg` tokens so Light and Dark themes match the SVG paths identically.
 
-## `kanban/web/src/features/analytics/__tests__/FlowAnalyticsPage.test.tsx`
-- Added 3 unit tests covering opaque fills/legend swatches, multi-month `maxTotal > 100` Y/X ticks + started-state breakdown note, and `maxTotal === 0` + small/large/single-month/10-month tick edge cases.
+## `kanban/web/src/features/analytics/__tests__/FlowAnalyticsPage.test.tsx` & `kanban/web/src/features/analytics/charts/CfdAreaChart.test.tsx`
+- `FlowAnalyticsPage.test.tsx`: 3 unit tests covering opaque fills/legend swatches, multi-month `maxTotal > 100` Y/X ticks + started-state breakdown note, and `maxTotal === 0` + small/large/single-month/10-month tick edge cases.
+- `CfdAreaChart.test.tsx`: 4 unit tests covering semantic legend pills, CSS token backing, loading/empty/table toggle states, and negative-path assertion that `cfd-started-breakdown-note` is absent for `states=[]` and a single started state.
