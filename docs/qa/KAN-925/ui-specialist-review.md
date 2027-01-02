@@ -21,3 +21,11 @@ Round-2 UI Specialist Review (KAN-925):
 ## Wave 3 UI/UX Specialist Re-Audit (81385cb6d)
 
 APPROVED - IssueOverflowMenu.test.tsx removes stray dead assertion, adds 'VIEWER literal' to fail-closed matrix, and verifies archived VIEWER with permissive editable_fields omits Copy, Archive/Unarchive, and Delete while keeping fullscreen toggle.
+
+## Round-4 UI/UX Re-Audit (1a934774c)
+
+Verdict: **APPROVED**
+
+- `PropertiesRail.tsx:139-142` redundant ternary cleanly simplified (`B || (!A && C)`) preserving fail-closed gating.
+- `PropertiesRail.test.tsx` `KAN-925 Fail-Closed VIEWER Rail` asserts zero enabled inputs, zero `+ Add Parent`/`Add label`, read-only metadata for `['VIEW', 'COMMENT']` and `capabilities: undefined`.
+- `LinkGraphAction.tsx:201-387` and `ParentLabelsRows.tsx` verified and cited; `100/100` Vitest (`EXIT=0`), `24/24` manifest entries incl. all 3 required test files.
