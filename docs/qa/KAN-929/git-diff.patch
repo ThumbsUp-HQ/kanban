@@ -1,11 +1,5 @@
-commit 24c3aff6a2b5b8ab5d2e10b55a8d91ded763613b
-Author: Adam Outler <adamoutler@gmail.com>
-Date:   Tue Dec 29 19:30:45 2026 -0500
-
-    fix(ui): WCAG AA Cycles/Modules status pills, Active pill, date wrap, and inline styles (KAN-929)
-
 diff --git a/kanban/web/src/app/AppShell.css b/kanban/web/src/app/AppShell.css
-index 95833f619..4e54ff4f5 100644
+index 95833f619..bd4b76f44 100644
 --- a/kanban/web/src/app/AppShell.css
 +++ b/kanban/web/src/app/AppShell.css
 @@ -53,7 +53,7 @@
@@ -17,7 +11,198 @@ index 95833f619..4e54ff4f5 100644
    flex-wrap: wrap;
    max-width: 100%;
  }
-@@ -711,7 +711,9 @@
+@@ -340,8 +340,9 @@
+ 
+ .kb-workspace-projects-grid {
+   display: grid;
+-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
++  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+   gap: 16px;
++  align-items: start;
+ }
+ 
+ .kb-project-card {
+@@ -350,7 +351,7 @@
+   color: var(--fg-primary);
+   border: 1px solid var(--border-subtle, #333842);
+   border-radius: 8px;
+-  padding: 18px;
++  padding: 16px;
+   display: flex;
+   flex-direction: column;
+   justify-content: space-between;
+@@ -491,9 +492,10 @@
+ 
+ .kb-project-card-header {
+   display: flex;
+-  align-items: flex-start;
++  flex-wrap: wrap;
++  align-items: center;
+   justify-content: space-between;
+-  gap: 10px;
++  gap: 8px 10px;
+   margin-bottom: 8px;
+ }
+ 
+@@ -502,7 +504,7 @@
+   align-items: center;
+   gap: 10px;
+   min-width: 0;
+-  flex: 1 1 auto;
++  flex: 1 1 170px;
+ }
+ 
+ .kb-project-card-title {
+@@ -513,6 +515,7 @@
+   color: var(--fg-primary);
+   min-width: 0;
+   overflow-wrap: break-word;
++  word-break: normal;
+ }
+ 
+ .kb-project-card-stretched-link {
+@@ -546,33 +549,52 @@
+ .kb-project-card-desc {
+   margin: 0;
+   font-size: 13px;
++  line-height: 1.45;
+   color: var(--fg-secondary, #cbd5e1);
++  display: -webkit-box;
++  -webkit-box-orient: vertical;
++  -webkit-line-clamp: 3;
++  overflow: hidden;
++  overflow-wrap: break-word;
++}
++
++.kb-project-card-code {
++  font-family: var(--font-mono, ui-monospace, monospace);
++  font-size: 0.875em;
++  padding: 1px 4px;
++  border-radius: 4px;
++  background: var(--bg-hover);
++  border: 1px solid var(--border-subtle);
++  color: var(--fg-primary);
+ }
+ 
+ .kb-project-card-links {
+   display: flex;
+   flex-wrap: wrap;
+-  gap: 8px;
++  align-items: center;
++  gap: 6px;
++  margin-inline: -6px;
+ }
+ 
+ .kb-project-card-primary-link,
+ .kb-project-card-secondary-link {
+   position: relative;
+   z-index: 2;
+-  padding: 4px 8px;
++  padding: 3px 6px;
+   border-radius: var(--radius-sm);
++  font-size: 12px;
++  line-height: 1.3;
++  white-space: nowrap;
+   text-decoration: none;
+   transition: background-color 0.15s ease;
+ }
+ 
+ .kb-project-card-primary-link {
+-  font-size: 12px;
+   font-weight: 600;
+   color: var(--badge-fg, #2563eb);
+ }
+ 
+ .kb-project-card-secondary-link {
+-  font-size: 12px;
+   color: var(--fg-secondary, #cbd5e1);
+ }
+ 
+@@ -589,10 +611,24 @@
+     align-items: center;
+   }
+ 
++  .kb-project-card-header {
++    flex-direction: column;
++    align-items: stretch;
++    gap: 8px;
++  }
++
++  .kb-project-card-identity {
++    flex: none;
++    width: 100%;
++  }
++
+   .kb-project-card-header-actions {
+-    flex-direction: column-reverse;
+-    align-items: flex-end;
+-    gap: 6px;
++    flex-direction: row;
++    flex-wrap: wrap;
++    align-items: center;
++    justify-content: space-between;
++    width: 100%;
++    gap: 8px;
+   }
+ 
+   .kb-project-card-drag-handle {
+@@ -629,6 +665,11 @@
+   max-width: 960px;
+ }
+ 
++[data-testid="project-cycles-view"],
++[data-testid="project-modules-view"] {
++  max-width: 1200px;
++}
++
+ .kb-workspace-section-header {
+   margin-bottom: var(--space-4, 16px);
+ }
+@@ -670,27 +711,36 @@
+ 
+ .kb-modules-advanced-fields {
+   width: 100%;
+-  margin: var(--space-2, 8px) 0;
+-  border: 1px solid var(--border-subtle);
+-  border-radius: var(--radius-sm, 4px);
+-  padding: var(--space-2, 8px) var(--space-3, 12px);
+-  background: var(--bg-surface);
++  margin: var(--space-2, 8px) 0 0;
++  border: none;
++  border-radius: 0;
++  padding: 0;
++  background: transparent;
+ }
+ 
+ .kb-modules-advanced-fields summary {
+   cursor: pointer;
++  display: inline-flex;
++  align-items: center;
++  gap: 4px;
+   font-size: 13px;
+   font-weight: 500;
+-  color: var(--fg-muted);
++  color: var(--accent-text, var(--fg-secondary));
++  list-style: none;
+   user-select: none;
+ }
+ 
++.kb-modules-advanced-fields summary::-webkit-details-marker {
++  display: none;
++}
++
+ .kb-modules-advanced-fields summary:hover {
+   color: var(--fg-primary);
++  text-decoration: underline;
+ }
+ 
+ .kb-modules-advanced-fields[open] {
+-  padding-bottom: var(--space-3, 12px);
++  padding-bottom: var(--space-2, 8px);
+ }
+ 
+ .kb-modules-advanced-row {
+@@ -711,7 +761,9 @@
    margin: var(--space-2, 8px) 0 var(--space-3, 12px) 0;
  }
  
@@ -28,7 +213,7 @@ index 95833f619..4e54ff4f5 100644
    display: flex;
    gap: 12px;
    align-items: flex-end;
-@@ -771,9 +773,12 @@
+@@ -771,9 +823,12 @@
  }
  
  .kb-btn-primary:disabled {
@@ -43,7 +228,7 @@ index 95833f619..4e54ff4f5 100644
  }
  
  .kb-btn-secondary {
-@@ -821,39 +826,46 @@
+@@ -821,39 +876,46 @@
    padding: 2px 8px;
    border-radius: 9999px;
    line-height: 1.4;
@@ -106,7 +291,7 @@ index 95833f619..4e54ff4f5 100644
  }
  
  .kb-modal-backdrop {
-@@ -893,19 +905,43 @@
+@@ -893,19 +955,59 @@
    margin-top: 20px;
  }
  
@@ -132,6 +317,22 @@ index 95833f619..4e54ff4f5 100644
    gap: 8px;
  }
  
++.kb-cycle-actions .kb-btn-danger,
++.kb-module-actions .kb-btn-danger {
++  background: transparent;
++  color: var(--danger-fg);
++  border-color: transparent;
++}
++
++.kb-cycle-actions .kb-btn-danger:hover:not(:disabled),
++.kb-cycle-actions .kb-btn-danger:focus-visible:not(:disabled),
++.kb-module-actions .kb-btn-danger:hover:not(:disabled),
++.kb-module-actions .kb-btn-danger:focus-visible:not(:disabled) {
++  background: var(--danger-bg);
++  color: var(--danger-fg);
++  border-color: transparent;
++}
++
 +.kb-inline-action-link {
 +  margin-right: 8px;
 +  font-size: 13px;
@@ -150,7 +351,7 @@ index 95833f619..4e54ff4f5 100644
  }
  
  .kb-cycles-list,
-@@ -923,6 +959,8 @@
+@@ -923,17 +1025,41 @@
    display: flex;
    align-items: center;
    justify-content: space-between;
@@ -159,7 +360,30 @@ index 95833f619..4e54ff4f5 100644
    background: var(--bg-surface);
    border: 1px solid var(--border-subtle);
    border-radius: var(--radius-md, 6px);
-@@ -933,7 +971,9 @@
+   padding: 12px 16px;
+ }
+ 
++.kb-module-item {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) auto;
++  align-items: center;
++}
++
++.kb-module-actions {
++  justify-content: flex-end;
++}
++
++@media (max-width: 767px) {
++  .kb-module-item {
++    grid-template-columns: minmax(0, 1fr);
++  }
++
++  .kb-module-actions {
++    justify-content: flex-start;
++  }
++}
++
+ .kb-cycle-info,
  .kb-module-info {
    display: flex;
    align-items: center;
@@ -169,7 +393,7 @@ index 95833f619..4e54ff4f5 100644
  }
  
  .kb-cycle-status-badge,
-@@ -946,11 +986,6 @@
+@@ -946,11 +1072,6 @@
    text-transform: uppercase;
  }
  
@@ -181,7 +405,7 @@ index 95833f619..4e54ff4f5 100644
  .kb-module-desc {
    margin: 0;
    font-size: 13px;
-@@ -1075,7 +1110,9 @@
+@@ -1075,7 +1196,9 @@
      box-sizing: border-box;
      overflow-x: hidden;
    }
@@ -193,10 +417,52 @@ index 95833f619..4e54ff4f5 100644
      align-items: stretch;
    }
 diff --git a/kanban/web/src/app/routes.tsx b/kanban/web/src/app/routes.tsx
-index 39d41f9f9..a3f24187d 100644
+index 39d41f9f9..45c886fcb 100644
 --- a/kanban/web/src/app/routes.tsx
 +++ b/kanban/web/src/app/routes.tsx
-@@ -1420,7 +1420,7 @@ function ProjectCyclesViewInner({
+@@ -633,6 +633,13 @@ function WorkspaceHomeInner({
+         p.capabilities.includes('ADMIN') ||
+         p.is_project_admin,
+     );
++  const hasProjectAdmin = displayProjects.some(
++    (p) =>
++      p.is_project_admin === true ||
++      p.capabilities?.includes('ADMIN') === true ||
++      p.capabilities?.includes('PROJECT_ADMIN') === true,
++  );
++  const canConfigureAutomation = !isViewer && (canCreateProject || hasProjectAdmin);
+   const primaryKey = displayProjects[0]?.identifier ?? '';
+   const effectiveCast = resolveEffectiveCastConfig(onboardingPrefs);
+   const activeLevelMeta =
+@@ -716,17 +723,19 @@ function WorkspaceHomeInner({
+               {overrideCount > 0 ? ` (${String(overrideCount)} custom)` : ''}
+             </span>
+             <span className="kb-workspace-onboarding-strip__hint">
+-              Tell your agent &quot;point me at the llms.txt at anytime to reconfigure&quot;.
++              Tell your agent &quot;point me at /llms.txt at any time to reconfigure&quot;.
+             </span>
+           </div>
+           <div className="kb-workspace-onboarding-strip__actions">
+-            <Link
+-              to={configureOnboardingTo}
+-              className="kb-workspace-onboarding-strip__link"
+-              data-testid="workspace-home-configure-onboarding-link"
+-            >
+-              Configure Automation Level -&gt;
+-            </Link>
++            {canConfigureAutomation && (
++              <Link
++                to={configureOnboardingTo}
++                className="kb-workspace-onboarding-strip__link"
++                data-testid="workspace-home-configure-onboarding-link"
++              >
++                Configure Automation Level -&gt;
++              </Link>
++            )}
+             <button
+               type="button"
+               className="kb-workspace-onboarding-strip__dismiss"
+@@ -1420,7 +1429,7 @@ function ProjectCyclesViewInner({
                </div>
              )}
              <form onSubmit={handleEditSubmit}>
@@ -205,7 +471,7 @@ index 39d41f9f9..a3f24187d 100644
                  <span className="kb-form-label">Cycle Name</span>
                  <input
                    type="text"
-@@ -1431,7 +1431,7 @@ function ProjectCyclesViewInner({
+@@ -1431,7 +1440,7 @@ function ProjectCyclesViewInner({
                    required
                  />
                </div>
@@ -214,7 +480,7 @@ index 39d41f9f9..a3f24187d 100644
                  <span className="kb-form-label">Start Date</span>
                  <input
                    type="date"
-@@ -1441,7 +1441,7 @@ function ProjectCyclesViewInner({
+@@ -1441,7 +1450,7 @@ function ProjectCyclesViewInner({
                    onChange={(e) => { setEditStartDate(e.target.value); }}
                  />
                </div>
@@ -223,7 +489,7 @@ index 39d41f9f9..a3f24187d 100644
                  <span className="kb-form-label">End Date</span>
                  <input
                    type="date"
-@@ -1479,7 +1479,7 @@ function ProjectCyclesViewInner({
+@@ -1479,7 +1488,7 @@ function ProjectCyclesViewInner({
          <div className="kb-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="complete-cycle-modal-title">
            <div className="kb-modal" data-testid="complete-cycle-modal">
              <h2 id="complete-cycle-modal-title">Complete Cycle ({completingCycle.name})</h2>
@@ -232,7 +498,7 @@ index 39d41f9f9..a3f24187d 100644
                Select a target cycle to roll over any unfinished issues, or send them to the backlog.
              </p>
              {completeErrorMsg && (
-@@ -1488,7 +1488,7 @@ function ProjectCyclesViewInner({
+@@ -1488,7 +1497,7 @@ function ProjectCyclesViewInner({
                </div>
              )}
              <form onSubmit={handleCompleteSubmit}>
@@ -241,7 +507,7 @@ index 39d41f9f9..a3f24187d 100644
                  <span className="kb-form-label">Rollover Unfinished Issues To</span>
                  <select
                    className="kb-form-input"
-@@ -1557,7 +1557,7 @@ function ProjectCyclesViewInner({
+@@ -1557,7 +1566,7 @@ function ProjectCyclesViewInner({
                    </span>
                  </div>
                  <div className="kb-cycle-actions">
@@ -250,7 +516,16 @@ index 39d41f9f9..a3f24187d 100644
                      Filter work items &rarr;
                    </Link>
                    <button
-@@ -1945,7 +1945,7 @@ function ProjectModulesViewInner({
+@@ -1882,7 +1891,7 @@ function ProjectModulesViewInner({
+               </select>
+             </div>
+             <details className="kb-modules-advanced-fields">
+-              <summary>Optional Dates & Description</summary>
++              <summary>+ Add dates &amp; description (optional)</summary>
+               <div className="kb-form-row kb-modules-advanced-row">
+                 <div className="kb-form-field">
+                   <label htmlFor="new-module-start-input" className="kb-form-label">Start Date</label>
+@@ -1945,7 +1954,7 @@ function ProjectModulesViewInner({
                </div>
              )}
              <form onSubmit={handleEditSubmit}>
@@ -259,7 +534,7 @@ index 39d41f9f9..a3f24187d 100644
                  <span className="kb-form-label">Module Name</span>
                  <input
                    type="text"
-@@ -1956,7 +1956,7 @@ function ProjectModulesViewInner({
+@@ -1956,7 +1965,7 @@ function ProjectModulesViewInner({
                    required
                  />
                </div>
@@ -268,7 +543,7 @@ index 39d41f9f9..a3f24187d 100644
                  <span className="kb-form-label">Status</span>
                  <select
                    className="kb-form-input"
-@@ -1972,7 +1972,7 @@ function ProjectModulesViewInner({
+@@ -1972,7 +1981,7 @@ function ProjectModulesViewInner({
                    <option value="cancelled">Cancelled</option>
                  </select>
                </div>
@@ -277,7 +552,7 @@ index 39d41f9f9..a3f24187d 100644
                  <span className="kb-form-label">Start Date</span>
                  <input
                    type="date"
-@@ -1982,7 +1982,7 @@ function ProjectModulesViewInner({
+@@ -1982,7 +1991,7 @@ function ProjectModulesViewInner({
                    onChange={(e) => { setEditStartDate(e.target.value); }}
                  />
                </div>
@@ -286,7 +561,7 @@ index 39d41f9f9..a3f24187d 100644
                  <span className="kb-form-label">Target Date</span>
                  <input
                    type="date"
-@@ -1992,7 +1992,7 @@ function ProjectModulesViewInner({
+@@ -1992,7 +2001,7 @@ function ProjectModulesViewInner({
                    onChange={(e) => { setEditTargetDate(e.target.value); }}
                  />
                </div>
@@ -295,7 +570,7 @@ index 39d41f9f9..a3f24187d 100644
                  <span className="kb-form-label">Description</span>
                  <input
                    type="text"
-@@ -2055,7 +2055,7 @@ function ProjectModulesViewInner({
+@@ -2055,7 +2064,7 @@ function ProjectModulesViewInner({
                    )}
                  </div>
                  <div className="kb-module-actions">
@@ -304,8 +579,17 @@ index 39d41f9f9..a3f24187d 100644
                      View module work items &rarr;
                    </Link>
                    {canCreate && (
+@@ -2202,7 +2211,7 @@ export function FullScreenIssueRoute(): JSX.Element {
+     if (issueKey) {
+       const prevTitle = document.title;
+       const cleanSummary = issue?.summary ? stripLeadingThumb(issue.summary) : '';
+-      document.title = cleanSummary ? `${issueKey} - ${cleanSummary}` : issueKey;
++      document.title = formatDocumentTitle(cleanSummary ? [issueKey, cleanSummary] : [issueKey]);
+       return () => {
+         document.title = prevTitle;
+       };
 diff --git a/kanban/web/src/app/routesDeepCoverage.test.tsx b/kanban/web/src/app/routesDeepCoverage.test.tsx
-index a5459b770..8f1a06e47 100644
+index a5459b770..04429e932 100644
 --- a/kanban/web/src/app/routesDeepCoverage.test.tsx
 +++ b/kanban/web/src/app/routesDeepCoverage.test.tsx
 @@ -219,6 +219,13 @@ describe('routesDeepCoverage', () => {
@@ -344,8 +628,109 @@ index a5459b770..8f1a06e47 100644
  
        // 1. Create with invalid date order (start_date > target_date)
        fireEvent.change(screen.getByTestId('new-module-name-input'), { target: { value: 'Billing' } });
+@@ -1047,7 +1062,7 @@ describe('routesDeepCoverage', () => {
+         </QueryClientProvider>,
+       );
+       await waitFor(() => {
+-        expect(document.title).toBe('KAN-999 - Deep Issue Detail');
++        expect(document.title).toBe('KAN-999 - Deep Issue Detail - 👍kanban');
+       });
+     });
+ 
+@@ -1127,6 +1142,91 @@ describe('routesDeepCoverage', () => {
+         expect(screen.queryByTestId('not-found-view')).toBeNull();
+       });
+     });
++
++    it('KAN-952: renders Modules borderless disclosure and verifies ghost-danger Delete contrast in Light and Dark themes', async () => {
++      const { readFileSync } = await import('node:fs');
++      const { resolve } = await import('node:path');
++
++      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      vi.spyOn(window, 'fetch').mockImplementation((input) => {
++        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
++        if (url.includes('/modules')) {
++          return Promise.resolve(
++            jsonResponse([
++              {
++                id: 'mod-1',
++                project_id: 'p-1',
++                name: 'Core Platform',
++                status: 'planned',
++                start_date: '2026-06-01',
++                target_date: '2026-06-30',
++                description_markdown: 'Platform module',
++              },
++            ]),
++          );
++        }
++        return Promise.resolve(jsonResponse([]));
++      });
++
++      const { container } = render(
++        <QueryClientProvider client={qc}>
++          <ThemeProvider>
++            <MemoryRouter initialEntries={['/projects/KAN/modules']}>
++              <Routes>
++                <Route
++                  path="/projects/:projectKey/modules"
++                  element={<ProjectModulesView capabilities={['VIEW', 'CREATE', 'EDIT', 'DELETE']} />}
++                />
++              </Routes>
++            </MemoryRouter>
++          </ThemeProvider>
++        </QueryClientProvider>,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('module-item-mod-1')).toBeTruthy();
++      });
++
++      const details = container.querySelector<HTMLDetailsElement>('details.kb-modules-advanced-fields');
++      expect(details).not.toBeNull();
++      expect(details?.open).toBe(false);
++      expect(details?.querySelector('summary')?.textContent.trim()).toBe('+ Add dates & description (optional)');
++
++      const appShellCss = readFileSync(resolve(process.cwd(), 'src/app/AppShell.css'), 'utf-8');
++      expect(appShellCss).toMatch(/\.kb-modules-advanced-fields\s*\{[^}]*border:\s*none;/s);
++      expect(appShellCss).toMatch(/\.kb-modules-advanced-fields\s*\{[^}]*background:\s*transparent;/s);
++      expect(appShellCss).toMatch(/\[data-testid="project-cycles-view"\],\s*\[data-testid="project-modules-view"\]\s*\{[^}]*max-width:\s*1200px;/s);
++      expect(appShellCss).toMatch(/\.kb-module-item\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto;/s);
++      expect(appShellCss).toMatch(/\.kb-cycle-actions\s+\.kb-btn-danger,\s*\.kb-module-actions\s+\.kb-btn-danger\s*\{[^}]*background:\s*transparent;[^}]*color:\s*var\(--danger-fg\);[^}]*border-color:\s*transparent;/s);
++      expect(appShellCss).toMatch(/\.kb-module-actions\s+\.kb-btn-danger:hover:not\(:disabled\)[^{]*\{[^}]*background:\s*var\(--danger-bg\);/s);
++
++      const themeCss = readFileSync(resolve(process.cwd(), 'src/styles/theme.css'), 'utf-8');
++      const lightBlock = /:root\s*\{([\s\S]*?)\n\}/.exec(themeCss)?.[1] ?? '';
++      const darkBlock = /\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/.exec(themeCss)?.[1] ?? '';
++      const readToken = (block: string, token: string): string => {
++        const match = new RegExp(`${token}:\\s*(#[0-9a-fA-F]{6})`).exec(block);
++        expect(match, `Missing hex token ${token}`).not.toBeNull();
++        return match?.[1] ?? '#000000';
++      };
++      const luminance = (hex: string): number => {
++        const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
++        const lin = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
++        return 0.2126 * (lin[0] ?? 0) + 0.7152 * (lin[1] ?? 0) + 0.0722 * (lin[2] ?? 0);
++      };
++      const contrast = (fg: string, bg: string): number => {
++        const l1 = luminance(fg);
++        const l2 = luminance(bg);
++        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
++      };
++
++      for (const block of [lightBlock, darkBlock]) {
++        const card = readToken(block, '--surface-card');
++        const dangerFg = readToken(block, '--danger-fg');
++        const dangerBg = readToken(block, '--danger-bg');
++        expect(contrast(dangerFg, card)).toBeGreaterThanOrEqual(4.5);
++        expect(contrast(dangerFg, dangerBg)).toBeGreaterThanOrEqual(4.5);
++      }
++    });
+   });
+ });
+ 
 diff --git a/kanban/web/src/app/routesEdgeCoverage.test.tsx b/kanban/web/src/app/routesEdgeCoverage.test.tsx
-index c6f1c8318..f16d7e022 100644
+index c6f1c8318..6ee3fad4d 100644
 --- a/kanban/web/src/app/routesEdgeCoverage.test.tsx
 +++ b/kanban/web/src/app/routesEdgeCoverage.test.tsx
 @@ -148,6 +148,7 @@ describe('ProjectCyclesView and ProjectModulesView status and date error branche
@@ -388,11 +773,532 @@ index c6f1c8318..f16d7e022 100644
  
      // Invert edit target date
      fireEvent.click(screen.getByTestId('edit-module-btn-m-1'));
+@@ -333,6 +345,61 @@ describe('ProjectCyclesView and ProjectModulesView status and date error branche
+     fireEvent.click(screen.getByTestId('delete-module-btn-m-1'));
+   });
+ 
++  it('covers ProjectModulesView null status fallback, non-Error mutation rejections, and edit guards', async () => {
++    vi.spyOn(clientModule, 'apiFetch').mockImplementation((method: string, url: string) => {
++      if (method === 'GET' && url.includes('/modules')) {
++        return Promise.resolve({
++          items: [{ id: 'm-nostatus', name: 'Module Without Status' }],
++        } as never);
++      }
++      if (method === 'POST' && url.includes('/modules')) {
++        // Intentional non-Error rejection to cover fallback error message branch
++        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
++        return Promise.reject('raw string create failure');
++      }
++      if (method === 'PATCH' && url.includes('/modules/')) {
++        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
++        return Promise.reject('raw string update failure');
++      }
++      if (method === 'DELETE' && url.includes('/modules/')) {
++        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
++        return Promise.reject('raw string delete failure');
++      }
++      return Promise.resolve({} as never);
++    });
++
++    wrapWithClient(
++      <ProjectModulesView capabilities={['ADMIN', 'EDIT', 'PROJECT_ADMIN']} />,
++      ['/projects/KAN/modules'],
++    );
++
++    await waitFor(() => {
++      expect(screen.getByText('Module Without Status')).toBeDefined();
++    });
++    expect(screen.getByTestId('module-status-m-nostatus').className).toContain('kb-status-pill--planned');
++
++    // Non-Error create rejection fallback message
++    fireEvent.change(screen.getByTestId('new-module-name-input'), { target: { value: 'New Mod' } });
++    fireEvent.click(screen.getByTestId('create-module-btn'));
++    await waitFor(() => {
++      expect(screen.getByText('Failed to create module')).toBeDefined();
++    });
++
++    // Open edit modal on module with undefined status, verify non-Error update rejection
++    fireEvent.click(screen.getByTestId('edit-module-btn-m-nostatus'));
++    fireEvent.click(screen.getByTestId('save-edit-module-btn'));
++    await waitFor(() => {
++      expect(screen.getByText('Failed to update module')).toBeDefined();
++    });
++    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
++
++    // Non-Error delete rejection fallback message
++    fireEvent.click(screen.getByTestId('delete-module-btn-m-nostatus'));
++    await waitFor(() => {
++      expect(screen.getByText('Failed to delete module')).toBeDefined();
++    });
++  });
++
+   it('publishes draft with live matching state_id and module_ids and handles fallbacks', async () => {
+     saveDraft({
+       id: 'draft-match-test',
+diff --git a/kanban/web/src/features/custom-fields/custom-fields.css b/kanban/web/src/features/custom-fields/custom-fields.css
+index e27e1ee01..f084c752d 100644
+--- a/kanban/web/src/features/custom-fields/custom-fields.css
++++ b/kanban/web/src/features/custom-fields/custom-fields.css
+@@ -790,8 +790,8 @@
+ }
+ 
+ .custom-field-status-chip--approved {
+-  background-color: #ecfdf5;
+-  color: #047857;
++  background-color: var(--bg-success-subtle);
++  color: var(--text-success);
+ }
+ 
+ .custom-field-status-chip--pending,
+@@ -1010,7 +1010,7 @@
+   margin-top: 16px;
+   padding: 12px 16px;
+   background-color: var(--bg-secondary, rgba(2, 132, 199, 0.08));
+-  border: 1px solid var(--accent-primary, #0284c7);
++  border: 1px solid var(--accent-primary);
+   border-radius: var(--radius-md, 6px);
+   color: var(--fg-primary, #111827);
+   font-size: 13px;
+@@ -1396,9 +1396,9 @@ pre.custom-field-test-logs,
+ }
+ 
+ .preset-gallery-filter-btn--active {
+-  background-color: var(--fg-primary);
+-  color: var(--bg-surface);
+-  border-color: var(--fg-primary);
++  background-color: var(--accent-primary);
++  color: var(--accent-primary-fg);
++  border-color: var(--accent-primary);
+ }
+ 
+ /* Undo Strip */
+diff --git a/kanban/web/src/features/drawer/IssueSurface.css b/kanban/web/src/features/drawer/IssueSurface.css
+index fb252eea9..9e953dbf4 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.css
++++ b/kanban/web/src/features/drawer/IssueSurface.css
+@@ -4,6 +4,9 @@
+   right: 0;
+   bottom: 0;
+   width: var(--drawer-w); /* min(960px, 68vw): 960px @1440, 696px @1024 */
++  min-width: 0;
++  overflow-x: hidden;
++  box-sizing: border-box;
+   background: var(--bg-surface);
+   border-left: 1px solid var(--border-subtle);
+   container-type: inline-size;
+@@ -45,6 +48,8 @@
+ .surface__body {
+   display: grid;
+   grid-template-columns: minmax(0, 640px) 320px;
++  min-width: 0;
++  overflow-x: hidden;
+   overflow-y: auto;
+   flex: 1 1 auto;
+ }
+@@ -60,6 +65,9 @@
+   row-gap: var(--section-gap); /* 32px */
+   font-size: var(--text-body);
+   line-height: var(--leading-prose); /* 15px / 25.95px */
++  min-width: 0;
++  overflow-x: hidden;
++  box-sizing: border-box;
+ }
+ 
+ .surface__prose-inner {
+@@ -67,6 +75,7 @@
+   flex-direction: column;
+   row-gap: var(--section-gap);
+   width: 100%;
++  min-width: 0;
+ }
+ 
+ .surface--full .surface__prose-inner {
+@@ -77,6 +86,35 @@
+ .surface__rail {
+   padding: var(--space-6);
+   border-left: 1px solid var(--border-subtle);
++  min-width: 0;
++  overflow-x: hidden;
++  box-sizing: border-box;
++}
++
++:is(.surface--drawer, .surface--full, .surface--split) .comment-card__header {
++  flex-wrap: wrap;
++  gap: var(--space-2, 8px);
++  min-width: 0;
++}
++
++:is(.surface--drawer, .surface--full, .surface--split) .comment-card__author-info {
++  flex-wrap: wrap;
++  min-width: 0;
++  row-gap: 2px;
++}
++
++:is(.surface--drawer, .surface--full, .surface--split) .comment-card__header-actions {
++  flex-wrap: wrap;
++  gap: 4px;
++  min-width: 0;
++  max-width: 100%;
++  margin-left: auto;
++}
++
++:is(.surface--drawer, .surface--full, .surface--split) .comment-card__delete-confirm {
++  flex-wrap: wrap;
++  gap: var(--space-2, 8px);
++  min-width: 0;
+ }
+ 
+ .surface--drawer,
+@@ -254,8 +292,13 @@
+   .surface--drawer .surface__body,
+   .surface--full .surface__body {
+     grid-template-columns: minmax(0, 1fr);
++    grid-auto-rows: max-content;
+   }
+   .surface__rail {
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
+     border-left: 0;
+     border-top: 1px solid var(--border-subtle);
+   }
+@@ -285,13 +328,64 @@
+   .surface--full .surface__body,
+   .surface--split .surface__body {
+     grid-template-columns: minmax(0, 1fr);
++    grid-auto-rows: max-content;
+   }
+   .surface__rail {
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
+     border-left: 0;
+     border-top: 1px solid var(--border-subtle);
+   }
+ }
+ 
++.surface__body,
++.surface__main,
++.surface__rail {
++  scrollbar-width: thin;
++  scrollbar-color: var(--border-strong) transparent;
++}
++
++.surface__body::-webkit-scrollbar,
++.surface__main::-webkit-scrollbar,
++.surface__rail::-webkit-scrollbar {
++  width: 8px;
++  height: 8px;
++}
++
++.surface__body::-webkit-scrollbar-track,
++.surface__main::-webkit-scrollbar-track,
++.surface__rail::-webkit-scrollbar-track {
++  background: var(--surface-well);
++}
++
++.surface__body::-webkit-scrollbar-thumb,
++.surface__main::-webkit-scrollbar-thumb,
++.surface__rail::-webkit-scrollbar-thumb {
++  background: var(--border-strong);
++  border-radius: var(--radius-full, 9999px);
++}
++
++@media (max-width: 1279px), (max-height: 540px) {
++  .surface--split {
++    position: fixed;
++    top: var(--topbar-h, 52px);
++    left: 0;
++    right: 0;
++    bottom: 0;
++    width: 100vw;
++    max-width: 100%;
++    height: calc(100dvh - var(--topbar-h, 52px));
++    min-height: calc(100dvh - var(--topbar-h, 52px));
++    z-index: 100;
++    border-left: none;
++    border-top: none;
++    box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.2);
++    padding-bottom: max(env(safe-area-inset-bottom, 0px), env(keyboard-inset-height, 0px), var(--keyboard-inset-height, 0px));
++  }
++}
++
+ /* ==========================================================================
+    3-Pane Split View Docked Surface (KANBA-174)
+    ========================================================================== */
+@@ -324,22 +418,54 @@
+   word-break: normal;
+ }
+ 
+-@container issue-surface (max-width: 600px) {
++@container issue-surface (max-width: 679px) {
+   .surface--split .surface__body {
+-    grid-template-columns: 1fr;
++    grid-template-columns: minmax(0, 1fr);
+   }
+   .surface--split .surface__rail {
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
+     border-left: none;
+     border-top: 1px solid var(--border-subtle, #333842);
+     padding: var(--space-4, 16px);
+   }
++  .split-body-grid {
++    grid-template-columns: minmax(0, 1fr);
++    height: auto;
++    min-height: 100%;
++  }
++  .split-main-col {
++    min-width: 0;
++    overflow-y: visible;
++  }
++  .split-right-column {
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
++    border-left: none;
++    border-top: 1px solid var(--border-subtle, #333842);
++    overflow-y: visible;
++  }
+ }
+ 
+-@media (max-width: 1024px) {
++@media (min-width: 768px) and (max-width: 1279px) {
++  .surface--split .split-main-col {
++    min-width: 360px;
++  }
++}
++
++@media (max-width: 1279px) {
+   .surface--split .surface__body {
+-    grid-template-columns: 1fr;
++    grid-template-columns: minmax(0, 1fr);
+   }
+   .surface--split .surface__rail {
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
+     border-left: none;
+     border-top: 1px solid var(--border-subtle, #333842);
+     padding: var(--space-4, 16px);
+@@ -388,18 +514,22 @@
+ }
+ 
+ .surface__rail .prop-row[data-prop="state"] .prop-row__value {
++  flex-wrap: wrap;
+   gap: 6px;
+   min-width: 0;
+-  overflow: visible;
++  overflow: hidden;
+ }
+ 
+-.surface__rail .prop-row[data-prop="state"] .prop-row__select {
+-  min-width: 130px;
++.surface__rail .prop-row[data-prop="state"] .prop-row__select,
++.surface__rail #prop-state-select,
++.surface__rail #prop-cycle-select {
++  min-width: 0;
+   max-width: 100%;
+-  width: auto;
+-  flex: 1 1 auto;
++  width: 100%;
++  flex: 1 1 96px;
+   padding: 2px 6px;
+   box-sizing: border-box;
++  text-overflow: ellipsis;
+ }
+ .issue-header__new-tab-link {
+   display: inline-flex;
+@@ -491,11 +621,11 @@
+ .conflict-banner__overwrite-btn {
+   background: var(--warn-bg, #eab308);
+   color: var(--warn-fg, #1e293b);
+-  border: 1px solid var(--border-warning, #ca8a04);
++  border: 1px solid var(--border-warning);
+ }
+ 
+ .conflict-banner__overwrite-btn:hover {
+-  background: var(--border-warning, #ca8a04);
++  background: var(--border-warning);
+ }
+ 
+ .conflict-banner__discard-btn {
+@@ -983,23 +1113,50 @@
+ .surface__body--split {
+   display: block;
+   overflow-y: auto;
++  scrollbar-width: thin;
++  scrollbar-color: var(--border-strong) var(--surface-well);
+   flex: 1 1 auto;
+ }
+ 
++.surface__body--split::-webkit-scrollbar {
++  width: 8px;
++  height: 8px;
++}
++
++.surface__body--split::-webkit-scrollbar-track {
++  background: var(--surface-well);
++}
++
++.surface__body--split::-webkit-scrollbar-thumb {
++  background: var(--border-strong);
++  border-radius: var(--radius-full, 9999px);
++}
++
+ .split-body-grid {
+   display: grid;
+   grid-template-columns: minmax(0, 1fr) 280px;
+   height: 100%;
+ }
+ 
+-@media (max-width: 900px) {
++@media (max-width: 1279px) {
+   .split-body-grid {
+-    grid-template-columns: 1fr;
++    grid-template-columns: minmax(0, 1fr);
+     height: auto;
+     min-height: 100%;
+   }
+ 
+   .split-main-col {
++    min-width: 0;
++    overflow-y: visible;
++  }
++
++  .split-right-column {
++    width: 100%;
++    min-width: 0;
++    max-width: 100%;
++    box-sizing: border-box;
++    border-left: none;
++    border-top: 1px solid var(--border-subtle, #333842);
+     overflow-y: visible;
+   }
+ }
+@@ -1046,6 +1203,7 @@
+ 
+ .split-main-col {
+   padding: var(--space-4, 16px);
++  min-width: 0;
+   overflow-y: auto;
+ }
+ 
+@@ -1134,6 +1292,103 @@
+   }
+ }
+ 
++/* KAN-984: Rework circuit breaker tripped & warning banners */
++.surface__rework-tripped-banner {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-3, 12px);
++  margin: var(--space-3, 12px) 0;
++  padding: var(--space-3, 12px) var(--space-4, 16px);
++  border-radius: var(--radius-md, 8px);
++  border: 1px solid var(--callout-danger-border, #fecdd3);
++  background: var(--danger-bg, #fff1f2);
++  color: var(--danger-fg, #881337);
++  font-size: 0.875rem;
++  line-height: 1.45;
++}
++
++[data-theme='dark'] .surface__rework-tripped-banner {
++  background: rgba(190, 18, 60, 0.2);
++  border-color: rgba(251, 113, 133, 0.5);
++  color: #ffe4e6;
++}
++
++.rework-tripped-banner__message {
++  display: flex;
++  align-items: center;
++  gap: var(--space-2, 8px);
++  flex: 1;
++  min-width: 220px;
++}
++
++.rework-tripped-banner__icon {
++  font-size: 1rem;
++  flex-shrink: 0;
++}
++
++.rework-tripped-banner__error {
++  width: 100%;
++  font-size: 0.8125rem;
++  font-weight: 600;
++  color: var(--danger-fg, #9f1239);
++}
++
++.rework-tripped-banner__reset-btn {
++  padding: var(--space-2, 8px) var(--space-3, 12px);
++  border-radius: var(--radius-sm, 6px);
++  border: 1px solid #9f1239;
++  background: #be123c;
++  color: #ffffff;
++  font-size: 0.8125rem;
++  font-weight: 600;
++  cursor: pointer;
++  white-space: nowrap;
++}
++
++.rework-tripped-banner__reset-btn:hover {
++  filter: brightness(0.92);
++}
++
++[data-theme='dark'] .rework-tripped-banner__reset-btn {
++  border-color: #fb7185;
++  background: #be123c;
++  color: #ffffff;
++}
++
++.surface__rework-warning-banner {
++  display: flex;
++  align-items: center;
++  gap: var(--space-2, 8px);
++  margin: var(--space-3, 12px) 0;
++  padding: var(--space-2, 8px) var(--space-4, 16px);
++  border-radius: var(--radius-md, 8px);
++  border: 1px solid var(--callout-warning-border, #fde68a);
++  background: var(--warn-bg, #fef3c7);
++  color: var(--warn-fg, #78350f);
++  font-size: 0.875rem;
++  line-height: 1.45;
++}
++
++[data-theme='dark'] .surface__rework-warning-banner {
++  background: rgba(217, 119, 6, 0.22);
++  border-color: rgba(251, 191, 36, 0.45);
++  color: #fef3c7;
++}
++
++.rework-warning-banner__icon {
++  font-size: 1rem;
++  flex-shrink: 0;
++}
++
++@media (max-width: 767px), (pointer: coarse) {
++  .rework-tripped-banner__reset-btn {
++    min-height: var(--tap-min, 44px);
++    min-width: var(--tap-min, 44px);
++  }
++}
++
+ 
+ 
+ 
 diff --git a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
-index 7b43c5c60..76dd36ff0 100644
+index 7b43c5c60..9d3a3ebc2 100644
 --- a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
 +++ b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
-@@ -258,4 +258,83 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
+@@ -258,4 +258,368 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
        );
      }
    });
@@ -474,115 +1380,6 @@ index 7b43c5c60..76dd36ff0 100644
 +    expect(cyclesStart).toBeGreaterThan(-1);
 +    expect(modulesEnd).toBeGreaterThan(cyclesStart);
 +    expect(routesTsx.slice(cyclesStart, modulesEnd)).not.toContain('style={{');
-+  });
- });
-
-# --- KAN-929-fix remediation delta (against main) ---
-diff --git a/kanban/web/src/app/routesEdgeCoverage.test.tsx b/kanban/web/src/app/routesEdgeCoverage.test.tsx
-index f16d7e022..6ee3fad4d 100644
---- a/kanban/web/src/app/routesEdgeCoverage.test.tsx
-+++ b/kanban/web/src/app/routesEdgeCoverage.test.tsx
-@@ -345,6 +345,61 @@ describe('ProjectCyclesView and ProjectModulesView status and date error branche
-     fireEvent.click(screen.getByTestId('delete-module-btn-m-1'));
-   });
- 
-+  it('covers ProjectModulesView null status fallback, non-Error mutation rejections, and edit guards', async () => {
-+    vi.spyOn(clientModule, 'apiFetch').mockImplementation((method: string, url: string) => {
-+      if (method === 'GET' && url.includes('/modules')) {
-+        return Promise.resolve({
-+          items: [{ id: 'm-nostatus', name: 'Module Without Status' }],
-+        } as never);
-+      }
-+      if (method === 'POST' && url.includes('/modules')) {
-+        // Intentional non-Error rejection to cover fallback error message branch
-+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-+        return Promise.reject('raw string create failure');
-+      }
-+      if (method === 'PATCH' && url.includes('/modules/')) {
-+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-+        return Promise.reject('raw string update failure');
-+      }
-+      if (method === 'DELETE' && url.includes('/modules/')) {
-+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
-+        return Promise.reject('raw string delete failure');
-+      }
-+      return Promise.resolve({} as never);
-+    });
-+
-+    wrapWithClient(
-+      <ProjectModulesView capabilities={['ADMIN', 'EDIT', 'PROJECT_ADMIN']} />,
-+      ['/projects/KAN/modules'],
-+    );
-+
-+    await waitFor(() => {
-+      expect(screen.getByText('Module Without Status')).toBeDefined();
-+    });
-+    expect(screen.getByTestId('module-status-m-nostatus').className).toContain('kb-status-pill--planned');
-+
-+    // Non-Error create rejection fallback message
-+    fireEvent.change(screen.getByTestId('new-module-name-input'), { target: { value: 'New Mod' } });
-+    fireEvent.click(screen.getByTestId('create-module-btn'));
-+    await waitFor(() => {
-+      expect(screen.getByText('Failed to create module')).toBeDefined();
-+    });
-+
-+    // Open edit modal on module with undefined status, verify non-Error update rejection
-+    fireEvent.click(screen.getByTestId('edit-module-btn-m-nostatus'));
-+    fireEvent.click(screen.getByTestId('save-edit-module-btn'));
-+    await waitFor(() => {
-+      expect(screen.getByText('Failed to update module')).toBeDefined();
-+    });
-+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-+
-+    // Non-Error delete rejection fallback message
-+    fireEvent.click(screen.getByTestId('delete-module-btn-m-nostatus'));
-+    await waitFor(() => {
-+      expect(screen.getByText('Failed to delete module')).toBeDefined();
-+    });
-+  });
-+
-   it('publishes draft with live matching state_id and module_ids and handles fallbacks', async () => {
-     saveDraft({
-       id: 'draft-match-test',
-diff --git a/kanban/web/src/features/custom-fields/custom-fields.css b/kanban/web/src/features/custom-fields/custom-fields.css
-index 8c770bb0a..f084c752d 100644
---- a/kanban/web/src/features/custom-fields/custom-fields.css
-+++ b/kanban/web/src/features/custom-fields/custom-fields.css
-@@ -1010,7 +1010,7 @@
-   margin-top: 16px;
-   padding: 12px 16px;
-   background-color: var(--bg-secondary, rgba(2, 132, 199, 0.08));
--  border: 1px solid var(--accent-primary, #0284c7);
-+  border: 1px solid var(--accent-primary);
-   border-radius: var(--radius-md, 6px);
-   color: var(--fg-primary, #111827);
-   font-size: 13px;
-diff --git a/kanban/web/src/features/drawer/IssueSurface.css b/kanban/web/src/features/drawer/IssueSurface.css
-index 9a9a5bed9..eb78e2094 100644
---- a/kanban/web/src/features/drawer/IssueSurface.css
-+++ b/kanban/web/src/features/drawer/IssueSurface.css
-@@ -621,11 +621,11 @@
- .conflict-banner__overwrite-btn {
-   background: var(--warn-bg, #eab308);
-   color: var(--warn-fg, #1e293b);
--  border: 1px solid var(--border-warning, #ca8a04);
-+  border: 1px solid var(--border-warning);
- }
- 
- .conflict-banner__overwrite-btn:hover {
--  background: var(--border-warning, #ca8a04);
-+  background: var(--border-warning);
- }
- 
- .conflict-banner__discard-btn {
-diff --git a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
-index e505eb4d6..72c5f036b 100644
---- a/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
-+++ b/kanban/web/src/styles/__tests__/cssTokensAudit.test.ts
-@@ -336,6 +336,156 @@ describe('CSS Tokens & Contrast Audit Gate (KANBA-190)', () => {
-     expect(cyclesStart).toBeGreaterThan(-1);
-     expect(modulesEnd).toBeGreaterThan(cyclesStart);
-     expect(routesTsx.slice(cyclesStart, modulesEnd)).not.toContain('style={{');
 +
 +    // Widen banned-hex guard across ALL app stylesheets under kanban/web/src/
 +    const bannedGlobalHits: string[] = [];
@@ -733,6 +1530,140 @@ index e505eb4d6..72c5f036b 100644
 +        ).toBeGreaterThanOrEqual(4.5);
 +      }
 +    }
-   });
- 
-   it('verifies KAN-931 StateBadge color-mix contrast, Custom Fields semantic active pills, and theme.css dark parity', () => {
++  });
++
++  it('verifies KAN-931 StateBadge color-mix contrast, Custom Fields semantic active pills, and theme.css dark parity', () => {
++    const stateBadgeCss = fs.readFileSync(
++      path.join(SRC_DIR, 'components/state/StateBadge.css'),
++      'utf8',
++    );
++    const customStateBlock =
++      /\.state-badge--custom\s*\{([^}]*)\}/.exec(stateBadgeCss)?.[1] ?? '';
++    expect(customStateBlock).toContain(
++      'color: color-mix(in srgb, var(--state-custom-fg) 65%, var(--fg-primary));',
++    );
++    expect(stateBadgeCss).toMatch(
++      /\[data-theme=["']dark["']\]\s+\.state-badge--custom\s*\{[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 65%, var\(--fg-primary\)\)[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 45%, transparent\)[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 16%, transparent\)/s,
++    );
++    expect(stateBadgeCss).toMatch(
++      /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\)\s+\.state-badge--custom\s*\{[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 65%, var\(--fg-primary\)\)[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 45%, transparent\)[^}]*color-mix\(in srgb, var\(--state-custom-fg\) 16%, transparent\)/s,
++    );
++
++    const customFieldsCss = fs.readFileSync(
++      path.join(SRC_DIR, 'features/custom-fields/custom-fields.css'),
++      'utf8',
++    );
++    const approvedChipBlock =
++      /\.custom-field-status-chip--approved\s*\{([^}]*)\}/.exec(customFieldsCss)?.[1] ?? '';
++    expect(approvedChipBlock).toContain('background-color: var(--bg-success-subtle);');
++    expect(approvedChipBlock).toContain('color: var(--text-success);');
++    expect(approvedChipBlock).not.toContain('#ecfdf5');
++
++    const activeFilterBlock =
++      /\.preset-gallery-filter-btn--active\s*\{([^}]*)\}/.exec(customFieldsCss)?.[1] ?? '';
++    expect(activeFilterBlock).toContain('background-color: var(--accent-primary);');
++    expect(activeFilterBlock).toContain('color: var(--accent-primary-fg);');
++    expect(activeFilterBlock).toContain('border-color: var(--accent-primary);');
++    expect(activeFilterBlock).not.toContain('var(--fg-primary)');
++    expect(activeFilterBlock).not.toContain('var(--bg-surface)');
++
++    const presetGalleryTsx = fs.readFileSync(
++      path.join(SRC_DIR, 'features/custom-fields/PresetGallery.tsx'),
++      'utf8',
++    );
++    expect(presetGalleryTsx).not.toContain('style={{');
++
++    const themeCss = fs.readFileSync(path.join(STYLES_DIR, 'theme.css'), 'utf8');
++    const systemDarkMatch =
++      /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme=["']light["']\]\)\s*\{([^}]*)\}/.exec(
++        themeCss,
++      );
++    expect(systemDarkMatch).toBeTruthy();
++    const systemDarkBody = (systemDarkMatch?.[1] ?? '').replace(/\/\*[\s\S]*?\*\//g, '');
++    const seen = new Set<string>();
++    const duplicates: string[] = [];
++    for (const m of systemDarkBody.matchAll(/(--[a-z0-9-]+)\s*:/g)) {
++      const prop = m[1];
++      if (!prop) continue;
++      if (seen.has(prop)) duplicates.push(prop);
++      else seen.add(prop);
++    }
++    expect(duplicates).toEqual([]);
++  });
++
++  it('verifies KAN-939 ProjectSettingsPage.css scoped dark inputs, zero !important, semantic danger/warning tokens, mobile save-bar padding, and no duplicate .kb-visually-hidden', () => {
++    const projCss = fs.readFileSync(
++      path.join(SRC_DIR, 'features/settings/ProjectSettingsPage.css'),
++      'utf8',
++    );
++    const baseCss = fs.readFileSync(path.join(STYLES_DIR, 'base.css'), 'utf8');
++
++    // No !important declarations anywhere in ProjectSettingsPage.css
++    expect(projCss).not.toMatch(/!important/i);
++
++    // Unscoped dark element selectors are forbidden; must be prefixed with .kb-settings-container
++    expect(projCss).not.toMatch(/\[data-theme=["']dark["']\]\s+(?:input\[type=["'](?:text|number)["']\]|select)\b/);
++    expect(projCss).not.toMatch(/:root:not\(\[data-theme=["']light["']\]\)\s+(?:input\[type=["'](?:text|number)["']\]|select)\b/);
++    expect(projCss).toContain('[data-theme="dark"] .kb-settings-container input[type="text"]');
++    expect(projCss).toContain('[data-theme="dark"] .kb-settings-container input[type="number"]');
++    expect(projCss).toContain('[data-theme="dark"] .kb-settings-container select');
++    expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-container input[type="text"]');
++    expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-container input[type="number"]');
++    expect(projCss).toContain(':root:not([data-theme="light"]) .kb-settings-container select');
++
++    // Raw Danger/Trash dark hexes replaced with canonical semantic tokens
++    for (const bannedHex of ['#2a0b12', '#16181d', '#1f232b', '#261604', '#fda4af', '#fef08a', '#fecdd3']) {
++      expect(projCss.toLowerCase(), `ProjectSettingsPage.css must not hardcode ${bannedHex}`).not.toContain(bannedHex);
++    }
++    expect(projCss).toContain('var(--callout-danger-bg)');
++    expect(projCss).toContain('var(--callout-danger-border)');
++    expect(projCss).toContain('var(--callout-danger-fg)');
++    expect(projCss).toContain('var(--callout-warning-bg)');
++    expect(projCss).toContain('var(--callout-warning-border)');
++    expect(projCss).toContain('var(--callout-warning-fg)');
++    expect(projCss).toContain('var(--surface-card)');
++    expect(projCss).toContain('var(--surface-well)');
++
++    // Duplicate .kb-visually-hidden removed from ProjectSettingsPage.css and aliased in base.css
++    expect(projCss).not.toMatch(/^\.kb-visually-hidden\s*\{/m);
++    expect(baseCss).toContain('.kb-visually-hidden');
++
++    // Mobile <=767px bottom clearance for sticky Save bar
++    expect(projCss).toContain(
++      'padding-bottom: calc(var(--save-bar-h, 72px) + var(--space-4) + env(safe-area-inset-bottom, 0px));',
++    );
++    const mobile640Match = /@media\s*\(max-width:\s*640px\)\s*\{\s*\.kb-settings-container\s*\{([^}]*)\}/.exec(projCss);
++    expect(mobile640Match).toBeTruthy();
++    expect(mobile640Match?.[1] ?? '').not.toMatch(/(^|\s)padding\s*:/);
++  });
++
++  it('verifies KAN-941 coarse-pointer 44x44px hit rules, desktop search min-width: 240px, and mobile filter collapse', () => {
++    const baseCss = fs.readFileSync(path.join(STYLES_DIR, 'base.css'), 'utf8');
++    expect(baseCss).toContain('@media (pointer: coarse)');
++    for (const selector of [
++      '.emoji-hint',
++      '.kb-notif-bell-btn',
++      '.kb-home-primary-btn',
++      '.kb-home-secondary-btn',
++      '.auth-checkbox-label',
++      '.auth-agent-footer-copy-btn',
++    ]) {
++      expect(baseCss, `base.css must include ${selector} in coarse-pointer rules`).toContain(selector);
++    }
++    expect(baseCss).toContain('min-width: var(--tap-min, 44px)');
++    expect(baseCss).toContain('min-height: var(--tap-min, 44px)');
++
++    const filterBulkCss = fs.readFileSync(path.join(SRC_DIR, 'features/views/filterBulk.css'), 'utf8');
++    expect(filterBulkCss).toMatch(/@media\s*\(min-width:\s*768px\)\s*\{[\s\S]*?min-width:\s*240px;/);
++    expect(filterBulkCss).toContain('.filter-mobile-toggle');
++    expect(filterBulkCss).toContain('.filter-controls-group:not(.filter-controls-group--mobile-expanded)');
++
++    const navCss = fs.readFileSync(path.join(SRC_DIR, 'features/views/IssueNavigatorBar.css'), 'utf8');
++    expect(navCss).toMatch(/@media\s*\(min-width:\s*768px\)\s*\{[\s\S]*?min-width:\s*240px;/);
++
++    const docsCenterTsx = fs.readFileSync(path.join(SRC_DIR, 'features/docs-center/DocsCenterPage.tsx'), 'utf8');
++    expect(docsCenterTsx).toContain('const docsSearchId = useId();');
++    expect(docsCenterTsx).toContain('id={docsSearchId}');
++    expect(docsCenterTsx).toContain('name="docs_search"');
++  });
+ });
