@@ -1,10 +1,11 @@
 # KAN-982 Forensic Verification Packet
 
 - **Ticket:** `KAN-982` (`[SEC-RESRC-003] Harden testdb_up.sh Sockets/Auth, Demo SQL SECURITY DEFINER, and Workout Companions`)
-- **Branch:** `fix/kan982-r2` (branched from local `main` at `519c54030`)
+- **Branch:** `fix/kan982-r3` (branched from `main` at `ef280aff3`)
+- **Commit 1 (repo-wide mypy unblock):** `b6d0a44e9` (`fix(types): satisfy strict mypy in docs/tickets/publish_to_board.py` - fixes the 5 strict mypy errors at lines 255, 257, 258, 299, and 320 so repo-wide `uv run mypy --no-incremental` exits `0` with zero exclusions; `scripts/tests/test_publish_to_board.py` passes `10 passed in 0.58s`).
 - **UI Specialist Review:** `N/A - Non-UI Ticket` (`docs/qa/KAN-982/ui-specialist-review.md`)
 - **Screenshots:** `docs/qa/KAN-982/screenshots/` does not exist (non-UI ticket; zero UI files modified).
-- **Full Patch:** `docs/qa/KAN-982/git-diff.patch` (base `540723fd1`, excludes `docs/qa/`)
+- **Full Patch:** `docs/qa/KAN-982/git-diff.patch` (base `540723fd1`, strictly scoped to KAN-982 target files; excludes `docs/tickets/publish_to_board.py` and `docs/qa/KAN-982/`)
 
 ## Summary of Hardening Changes & Verified Code Evidence
 
@@ -160,7 +161,14 @@ if (
 
 ## Verification Artifacts
 
-- `docs/qa/KAN-982/unit-test-results.txt`: verbatim isolated `testdb_up.sh` (`SOCK_STAT=1000:126:700`, `TESTDB_UP_EXIT_CODE=0`), `pytest database/tests/test_p1_14_rls_catalog.py scripts/tests/test_workout_companions_security.py -q -W error` (`24 passed in 12.47s`, `PYTEST_EXIT_CODE=0`), and `testdb_down.sh` (`TESTDB_DOWN_EXIT_CODE=0`, `OVERALL_EXIT_CODE=0`).
-- `docs/qa/KAN-982/build-check.txt`: verbatim `bash -n` (0), `shellcheck` via `koalaman/shellcheck:stable` for both scripts (0), `node --check` (0), `ruff check .` (0), `ruff format --check .` (0), `python -m scripts.check_no_dashes --all` (0), and `mypy` (1: 5 pre-existing errors exclusively in unrelated `docs/tickets/publish_to_board.py`; 0 errors in any KAN-982 file).
+- `docs/qa/KAN-982/unit-test-results.txt`: verbatim isolated `testdb_up.sh` (`SOCK_STAT=1000:126:700`, `TESTDB_UP_EXIT_CODE=0`), `pytest database/tests/test_p1_14_rls_catalog.py scripts/tests/test_workout_companions_security.py -q -W error` with explicit minimal coverage config overriding `pyproject.toml`'s `[tool.coverage.run]` omit list (`24 passed in 10.54s`, `PYTEST_EXIT_CODE=0`), and `testdb_down.sh` (`TESTDB_DOWN_EXIT_CODE=0`, `OVERALL_EXIT_CODE=0`).
+- **Exact Coverage Scope (Honest Breakdown):**
+  - `pyproject.toml` `[tool.coverage.run]` omits `scripts/kan413_*.py`, `scripts/*_companion*.py`, and `scripts/slice1_*.py`, which is why the earlier run printed `No data was collected`. Using an explicit minimal coverage config (`branch=true`, `concurrency=greenlet,thread`, `relative_files=true`, no omit) collects real rows for all three imported Python modules under test:
+    - `scripts/kan413_workout_runner.py`: `465 stmts, 385 miss, 28 branch, 1 partial -> 17%` (live E2E workout runner harness; unit tests cover key/dir/command/stdin/teardown security helpers)
+    - `scripts/oidc_jwks_companion.py`: `259 stmts, 15 miss, 72 branch, 3 partial -> 95%`
+    - `scripts/slice1_live_companions.py`: `450 stmts, 191 miss, 120 branch, 9 partial -> 55%` (live companion server harness; unit tests cover redirect allowlist and security helpers)
+    - **Combined TOTAL across those 3 Python companion/harness modules:** `1174 stmts, 591 miss, 220 branch, 13 partial -> 51%` (not claimed as `>=95%` overall because two modules are live E2E workout harnesses).
+  - Non-Python KAN-982 targets (`scripts/testdb_up.sh`, `scripts/testdb_down.sh`, `docker-compose.test.yml`, `examples/sparkle/seed_rls_demo.sql`, `scripts/capture_kan413_screenshots.mjs`) are verified via static/live tests, `bash -n`, `shellcheck`, and `node --check` rather than Python coverage.
+- `docs/qa/KAN-982/build-check.txt`: verbatim `bash -n` (0), `shellcheck` via `koalaman/shellcheck:stable` for both scripts (0), `node --check` (0), `uv run ruff check .` (0), `uv run ruff format --check .` (0), `uv run mypy --no-incremental` (0: `Success: no issues found in 1963 source files`, with zero exclusions after Commit 1 fixed `docs/tickets/publish_to_board.py`), `uv run python -m scripts.check_no_dashes --all` (0), and `uv run python scripts/ci/secret_scan_gate.py --staged` (0) -> `OVERALL_EXIT_CODE=0`.
 - `docs/qa/KAN-982/changed-files-manifest.txt`: recomputed last and verified with `sha256sum -c`.
 - **Non-Destructive Attestation:** All tests ran strictly against local hermetic Docker/ephemeral fixtures; `k.hackedyour.info`, `192.168.1.101`, and `inferrence1` were never touched.

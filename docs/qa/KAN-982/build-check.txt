@@ -10,25 +10,24 @@ EXIT_CODE=0
 $ node --check scripts/capture_kan413_screenshots.mjs
 EXIT_CODE=0
 
-$ ruff check .
+$ uv run ruff check .
 All checks passed!
 EXIT_CODE=0
 
-$ ruff format --check .
-5088 files already formatted
+$ uv run ruff format --check .
+5097 files already formatted
 EXIT_CODE=0
 
-$ mypy
-docs/tickets/publish_to_board.py:255: error: Missing type arguments for generic type "dict"  [type-arg]
-docs/tickets/publish_to_board.py:257: error: Missing type arguments for generic type "dict"  [type-arg]
-docs/tickets/publish_to_board.py:258: error: Missing type arguments for generic type "dict"  [type-arg]
-docs/tickets/publish_to_board.py:299: error: Missing type arguments for generic type "dict"  [type-arg]
-docs/tickets/publish_to_board.py:320: error: Unused "type: ignore" comment  [unused-ignore]
-Found 5 errors in 1 file (checked 1962 source files)
-EXIT_CODE=1
-
-$ python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan982-ac2d38ed/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+$ uv run mypy --no-incremental
+Success: no issues found in 1963 source files
 EXIT_CODE=0
 
-OVERALL_EXIT_CODE=1
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan982-r3-d7b2f824/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT_CODE=0
+
+$ uv run python scripts/ci/secret_scan_gate.py --staged
+SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
+EXIT_CODE=0
+
+OVERALL_EXIT_CODE=0
