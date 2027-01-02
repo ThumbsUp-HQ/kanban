@@ -592,12 +592,19 @@ describe('PropertiesRail', () => {
 
     render(<PropertiesRail issue={mockIssue} />);
 
-    // Trigger state change failure
     const stateSelect = screen.getByLabelText<HTMLSelectElement>('State');
+    const moduleSelect = screen.getByLabelText('Modules');
+    const cycleSelect = screen.getByLabelText<HTMLSelectElement>('Cycle');
+    await waitFor(() => {
+      expect(stateSelect.querySelector('option[value="s-done"]')).not.toBeNull();
+      expect(moduleSelect.querySelector('option[value="mod-1"]')).not.toBeNull();
+      expect(cycleSelect.querySelector('option[value="cyc-1"]')).not.toBeNull();
+    });
+
+    // Trigger state change failure
     fireEvent.change(stateSelect, { target: { value: 's-done' } });
 
     // Trigger module update failure
-    const moduleSelect = screen.getByLabelText('Modules');
     fireEvent.change(moduleSelect, { target: { value: 'mod-1' } });
 
     await waitFor(() => {
@@ -612,7 +619,6 @@ describe('PropertiesRail', () => {
     } as unknown as IssueDetail);
 
     // Update cycle
-    const cycleSelect = screen.getByLabelText<HTMLSelectElement>('Cycle');
     fireEvent.change(cycleSelect, { target: { value: 'cyc-1' } });
 
     await waitFor(() => {
