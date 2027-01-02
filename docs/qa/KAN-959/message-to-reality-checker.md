@@ -2,14 +2,24 @@
 
 Ticket: `KAN-959` - Fix Attestation Gate CI Short-Circuit, Unverified Rekor `integratedTime`, and Empty `oidc_rules` Fail-Open.
 
-## Primary Source Excerpts (Read First)
+## Primary Source Excerpts (Read First - Pass Exact `start_line`/`end_line` to `repo_read_file`)
 
-- `docs/qa/KAN-959/primary-source-excerpts.md` (`L1-L271`) - Verbatim line-numbered excerpts from `kanban/workflows/attestation_gate.py`:
-  - `_evaluate_forgejo_response` (`kanban/workflows/attestation_gate.py:L578-L691`, excerpt `L5-L123`)
-  - `_parse_rekor_integrated_time` (`kanban/workflows/attestation_gate.py:L1219-L1236`, excerpt `L124-L146`)
-  - `_resolve_bundle_check_time` (`kanban/workflows/attestation_gate.py:L1239-L1251`, excerpt `L147-L164`)
-  - `_matches_oidc_identities` (`kanban/workflows/attestation_gate.py:L1254-L1272`, excerpt `L165-L188`)
-  - `_validate_in_toto_statement` (`kanban/workflows/attestation_gate.py:L1451-L1529`, excerpt `L189-L271`)
+Read `docs/qa/KAN-959/primary-source-excerpts.md` (`L1-L462`) with explicit `start_line`/`end_line` slices so zero compression occurs:
+
+- **Top Priority Turn-1 Slice (`start_line=1, end_line=140`)** - anchored regexes + userinfo/port rejection + GitHub sibling fan-out:
+  - `_RE_GITHUB_ACTIONS_RUN`, `_RE_GITHUB_CHECK_RUN`, `_RE_GITLAB_PIPELINE` (`\A...\Z`-anchored): `kanban/workflows/attestation_gate.py:L68-L76` (`primary-source-excerpts.md:L5-L18`)
+  - `_parse_validated_port` (URL userinfo and port rejection): `kanban/workflows/attestation_gate.py:L171-L188` (`primary-source-excerpts.md:L19-L41`)
+  - `_evaluate_github_check_runs` (all-sibling fan-out): `kanban/workflows/attestation_gate.py:L346-L429` (`primary-source-excerpts.md:L42-L130`)
+- **Second Slice (`start_line=131, end_line=314`)** - GitHub dispatcher + Forgejo context dedup and empty-list rejection:
+  - `_evaluate_github_response`: `kanban/workflows/attestation_gate.py:L432-L491` (`primary-source-excerpts.md:L131-L195`)
+  - `_evaluate_forgejo_response`: `kanban/workflows/attestation_gate.py:L578-L691` (`primary-source-excerpts.md:L196-L314`)
+- **Third Slice (`start_line=315, end_line=462`)** - Rekor, OIDC, and SLSA checks:
+  - `_parse_rekor_integrated_time`: `kanban/workflows/attestation_gate.py:L1219-L1236` (`primary-source-excerpts.md:L315-L337`)
+  - `_resolve_bundle_check_time`: `kanban/workflows/attestation_gate.py:L1239-L1251` (`primary-source-excerpts.md:L338-L355`)
+  - `_matches_oidc_identities`: `kanban/workflows/attestation_gate.py:L1254-L1272` (`primary-source-excerpts.md:L356-L379`)
+  - `_validate_in_toto_statement`: `kanban/workflows/attestation_gate.py:L1451-L1529` (`primary-source-excerpts.md:L380-L462`)
+
+You can also read the direct source ranges in `kanban/workflows/attestation_gate.py` with `repo_read_file(path="kanban/workflows/attestation_gate.py", start_line=..., end_line=...)` using those exact bounds (`68-76`, `171-188`, `346-429`, `432-491`, `578-691`, `1219-1236`, `1239-1251`, `1254-1272`, `1451-1529`).
 
 ## Summary of Hardening Changes
 
@@ -52,7 +62,7 @@ Ticket: `KAN-959` - Fix Attestation Gate CI Short-Circuit, Unverified Rekor `int
 | `kanban/workflows/attestation_gate.py` | `L1265-L1325` | Rekor time + fail-closed `_matches_oidc_identities` |
 | `kanban/workflows/attestation_gate.py` | `L1425-L1475` | `_find_matching_subject` (allowlisted `sha256`/`sha512`, exact 128-hex check) |
 | `kanban/issues/proof.py` | `L101-L140` | `_validate_ci_url_chars`, `validate_ci_run_url` hardening |
-| `docs/qa/KAN-959/primary-source-excerpts.md` | `L1-L271` | Verbatim line-numbered excerpts of the 5 core functions in `kanban/workflows/attestation_gate.py` |
+| `docs/qa/KAN-959/primary-source-excerpts.md` | `L1-L462` | Verbatim line-numbered excerpts (anchored regexes, URL port/userinfo guard, GitHub/Forgejo evaluators, Rekor, OIDC, SLSA) |
 | `docs/qa/KAN-959/unit-test-results.txt` | full log | `-W error` pytest output (63 passed) and branch coverage (`proof.py` >=95%, `attestation_gate.py` >=95%) with literal `EXIT_CODE=0` |
 | `docs/qa/KAN-959/build-check.txt` | full log | `ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes` with literal `EXIT_CODE=0` per command |
 | `docs/qa/KAN-959/changed-files-manifest.txt` | full list | SHA-256 manifest covering source files, BOTH test files (`test_attestation_gate.py`, `test_proof.py`), and all QA artifacts |

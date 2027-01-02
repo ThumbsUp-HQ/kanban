@@ -1,8 +1,8 @@
 41b335704bd7953bc9df33962585e85abd0d0320b23b3e8821284434975f876b  docs/qa/KAN-959/api-specialist-review.md
 c07971811762c3f837e17bdda53e8fd5bb22a74a8d68c351cd3e20b503faf3b5  docs/qa/KAN-959/build-check.txt
 46b8cede10c0d6747aeca377da5f883b082d1988ab061192eb2b83bd101d04a9  docs/qa/KAN-959/git-diff.patch
-5f45007b53006172c02efa41c5fcc0f629fe3a9448d7af64ae871bb06d21a324  docs/qa/KAN-959/message-to-reality-checker.md
-9f0fd3c291f32cf0a934e56d905a7403f4d2dd832a88552e444c3e17b80667c7  docs/qa/KAN-959/primary-source-excerpts.md
+4d099199cd83f11e46c0d732149b55b27257f70a6c165f02a6334630e4f8c440  docs/qa/KAN-959/message-to-reality-checker.md
+8b7153f4a666ef55105de732c1258350b136dd7b5a9af9fa11d4d0b019333cc5  docs/qa/KAN-959/primary-source-excerpts.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-959/ui-specialist-review.md
 f740fba0f27bc1f4052a326aa003779e57a74a3be1b183519819b26981fe0037  docs/qa/KAN-959/unit-test-results.txt
 91e81a4aa205486efd6f87c6d870355152fefb95e8fe6427840e88b8216d0a02  kanban/issues/proof.py
