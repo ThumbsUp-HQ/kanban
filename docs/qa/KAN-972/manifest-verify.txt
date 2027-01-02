@@ -1,0 +1,19 @@
+.forgejo/workflows/ci.yml: OK
+.forgejo/workflows/release.yml: OK
+.github/actionlint.yaml: OK
+docs/CI.md: OK
+docs/qa/KAN-972/api-specialist-review.md: OK
+docs/qa/KAN-972/build-check.txt: OK
+docs/qa/KAN-972/git-diff.patch: OK
+docs/qa/KAN-972/message-to-reality-checker.md: OK
+docs/qa/KAN-972/primary-source-excerpts.md: OK
+docs/qa/KAN-972/ui-specialist-review.md: OK
+docs/qa/KAN-972/unit-test-results.txt: OK
+scripts/ci/local_parallel_gate.py: OK
+scripts/ci/with_ci_base.sh: OK
+scripts/tests/test_ci_workflow.py: OK
+scripts/tests/test_trivy_gate.py: OK
+scripts/tests/test_with_ci_base.py: OK
+tests/deploy/test_sec_infra_007.py: OK
+FAILED_COUNT=0
+SHA256SUM_EXIT=0

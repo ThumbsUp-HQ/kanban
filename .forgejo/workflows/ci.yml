@@ -751,7 +751,7 @@ jobs:
       - name: Prepare isolated Docker config directory
         shell: bash
         run: |
-          mkdir -p -m 0700 -- "${DOCKER_CONFIG}"
+          mkdir -p -- "${DOCKER_CONFIG}"
           chmod 0700 -- "${DOCKER_CONFIG}"
 
       - name: Set up Docker Buildx

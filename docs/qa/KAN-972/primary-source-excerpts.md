@@ -1,6 +1,6 @@
 # KAN-972 Primary Source Excerpts
 
-Generated programmatically from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3ef` (1-indexed).
+Generated programmatically from disk (1-indexed; `EXCERPT_MISMATCHES=0`).
 
 ## `.github/actionlint.yaml` (L1-L5 of 5)
 ```text
@@ -43,7 +43,18 @@ Generated programmatically from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3e
 28:     env:
 ```
 
-## `.forgejo/workflows/ci.yml` (L590-L657 of 843)
+## `.forgejo/workflows/ci.yml` (L583-L589 of 843)
+```text
+583:       - name: Upload logs to Dash
+584:         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+585:         shell: bash
+586:         env:
+587:           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+588:         run: scripts/ci/upload_dash_log.sh docker-build
+589: 
+```
+
+## `.forgejo/workflows/ci.yml` (L590-L659 of 843)
 ```text
 590:   clear-stale-ci-approval:
 591:     runs-on: ["ephemeral-pr-sandbox"]
@@ -113,6 +124,26 @@ Generated programmatically from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3e
 655:             [[ -z "${lid}" ]] && continue
 656:             [[ "${lid}" =~ ^[0-9]+$ ]] || continue
 657:             curl -sf --max-time 20 --max-redirs 0 -X DELETE -K "${curl_cfg}" "${api_base}/${lid}" >/dev/null 2>&1 || \
+658:               echo "Notice: unable to delete stale label id ${lid} (token may be read-only)"
+659:           done <<< "${stale_ids}"
+```
+
+## `.forgejo/workflows/ci.yml` (L751-L755 of 843)
+```text
+751:       - name: Prepare isolated Docker config directory
+752:         shell: bash
+753:         run: |
+754:           mkdir -p -- "${DOCKER_CONFIG}"
+755:           chmod 0700 -- "${DOCKER_CONFIG}"
+```
+
+## `.forgejo/workflows/release.yml` (L568-L572 of 771)
+```text
+568:       - name: Prepare isolated Docker config directory
+569:         shell: bash
+570:         run: |
+571:           mkdir -p -- "${DOCKER_CONFIG}"
+572:           chmod 0700 -- "${DOCKER_CONFIG}"
 ```
 
 ## `scripts/ci/with_ci_base.sh` (L65-L97 of 227)
