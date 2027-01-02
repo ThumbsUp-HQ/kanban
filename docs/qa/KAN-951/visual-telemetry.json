@@ -299,6 +299,73 @@
     }
   },
   {
+    "name": "docs-mermaid-tablet-dark-1024x768.png",
+    "route": "/docs/boards-views-and-swimlanes",
+    "viewport": {
+      "width": 1024,
+      "height": 768
+    },
+    "theme": "dark",
+    "errors": [
+      "console.error: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.",
+      "console.error: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored."
+    ],
+    "overflowX": false,
+    "scrollWidth": 1024,
+    "innerWidth": 1024,
+    "brandMarkPresent": true,
+    "metaTrack": "Boards, Sprints & Docs",
+    "metaSubtracks": 1,
+    "stackedBadgesOk": true,
+    "maxTitleLines": 3,
+    "navSampleCount": 32,
+    "navSamples": [
+      {
+        "text": "Welcome to 👍kanban Documentation",
+        "width": 219,
+        "lines": 2,
+        "badgeBelow": true
+      },
+      {
+        "text": "Getting Started with 👍kanban",
+        "width": 219,
+        "lines": 1,
+        "badgeBelow": true
+      },
+      {
+        "text": "Importing from Jira, Linear, GitHub Issues, and Plane",
+        "width": 219,
+        "lines": 2,
+        "badgeBelow": true
+      },
+      {
+        "text": "Comparing 👍kanban against the others",
+        "width": 219,
+        "lines": 2,
+        "badgeBelow": true
+      }
+    ],
+    "mermaidInfo": {
+      "viewportTag": "figure",
+      "controlsPosition": "static",
+      "controlsBg": "rgb(15, 18, 24)",
+      "controlsBorderTop": "1px",
+      "controlsInlineStyle": false,
+      "controlsBelowCanvas": true,
+      "controlsInsideViewport": true,
+      "imgInsideCanvas": true,
+      "imgLoaded": true,
+      "svgCountInViewport": 0,
+      "altBadgeTag": "figcaption",
+      "altBadgeRect": {
+        "w": 1,
+        "h": 1
+      },
+      "canvasHeight": 200,
+      "controlsHeight": 41
+    }
+  },
+  {
     "name": "docs-mermaid-mobile-light-390x844.png",
     "route": "/docs/boards-views-and-swimlanes",
     "viewport": {
