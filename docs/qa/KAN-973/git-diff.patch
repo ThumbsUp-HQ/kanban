@@ -1,15 +1,513 @@
 diff --git a/.forgejo/workflows/release.yml b/.forgejo/workflows/release.yml
-index 7d03ebfbb..4b0b3e078 100644
+index 7d03ebfbb..476b25f64 100644
 --- a/.forgejo/workflows/release.yml
 +++ b/.forgejo/workflows/release.yml
-@@ -17,6 +17,7 @@ permissions:
+@@ -17,6 +17,9 @@ permissions:
  env:
    GITHUB_EVENT_NAME: ${{ github.event_name }}
    CI_RUNNER_SANDBOX_MODE: trusted-push
 +  CI_WORKFLOW_ID: release.yml
++  GITHUB_RUN_ID: ${{ github.run_id }}
++  GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
  
  concurrency:
    group: release-${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+@@ -29,19 +32,43 @@ jobs:
+     env:
+       CI_JOB_NAME: lint-type
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+           ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+           fetch-depth: 0
+ 
+-      - name: Validate SemVer release tag
++      - name: Validate SemVer release tag and annotated cryptographic signature on main
+         shell: bash
+         env:
+           RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+         run: |
++          set -euo pipefail
+           scripts/ci/run_and_log.sh validate-tag -- \
+             python3 -m scripts.release.compute_release_tags --ref "${RELEASE_TAG_REF}" --json
++          TAG_NAME="${RELEASE_TAG_REF#refs/tags/}"
++          if [[ "$(git cat-file -t "refs/tags/${TAG_NAME}")" != "tag" ]]; then
++            echo "ERROR: release tag ${TAG_NAME} must be an annotated signed tag." >&2
++            exit 2
++          fi
++          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
++          if ! git merge-base --is-ancestor "refs/tags/${TAG_NAME}^{commit}" refs/remotes/origin/main; then
++            echo "ERROR: release tag ${TAG_NAME} is not reachable from refs/heads/main." >&2
++            exit 2
++          fi
++          scripts/ci/run_and_log.sh verify-tag-signature -- git tag -v "refs/tags/${TAG_NAME}"
+ 
+       - name: Lint, docs taxonomy anchor gate, Cosign key verification, and type checks (cached ci-base)
+         shell: bash
+@@ -67,6 +94,18 @@ jobs:
+     env:
+       CI_JOB_NAME: license-gate
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -81,9 +120,23 @@ jobs:
+             scripts/ci/with_ci_base.sh '
+               uv sync --locked --no-build-isolation &&
+               pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
+-              make license
++              make license &&
++              mkdir -p .ci-tmp/py-dep-audit &&
++              uv export --frozen --no-dev --no-emit-workspace --format=requirements-txt --no-header --no-annotate -o .ci-tmp/py-dep-audit/requirements.txt
+             '
+ 
++      - name: Python dependency vulnerability audit (OSV-Scanner)
++        shell: bash
++        run: |
++          scripts/ci/run_and_log.sh py-dep-audit -- \
++            python3 scripts/ci/python_dep_audit.py \
++              --requirements .ci-tmp/py-dep-audit/requirements.txt
++
++      - name: Cleanup py-dep-audit temporary directory
++        if: always()
++        shell: bash
++        run: rm -rf .ci-tmp/py-dep-audit
++
+       - name: Upload logs to Dash
+         if: always()
+         shell: bash
+@@ -98,6 +151,18 @@ jobs:
+       CI_JOB_NAME: py-unit-fast
+       KB_TEST_SKIP_PG_CHECK: "1"
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -111,6 +176,8 @@ jobs:
+           scripts/ci/run_and_log.sh py-unit-fast -- \
+             scripts/ci/with_ci_base.sh '
+               uv sync --locked --no-build-isolation &&
++              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
++              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${CI_JOB_NAME}" \
+               uv run --no-sync pytest -n 2 --dist=loadscope \
+                 scripts/tests \
+                 mcp/tests \
+@@ -127,7 +194,9 @@ jobs:
+                 kanban/tests/content \
+                 kanban/tests/docs \
+                 kanban/tests/sandbox \
+-                kanban/tests/util -q
++                kanban/tests/util \
++                --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
++                --cov-branch --cov-report= -q
+             '
+ 
+       - name: Upload logs to Dash
+@@ -143,6 +212,18 @@ jobs:
+     env:
+       CI_JOB_NAME: web-check-build
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -175,6 +256,18 @@ jobs:
+     env:
+       CI_JOB_NAME: web-unit
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -188,7 +281,9 @@ jobs:
+           scripts/ci/run_and_log.sh web-unit -- \
+             scripts/ci/with_ci_base.sh '
+               pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
+-              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4
++              pnpm --dir kanban/web test:unit --coverage --maxWorkers=4 &&
++              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
++              cp kanban/web/coverage/lcov.info "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/lcov.info"
+             '
+ 
+       - name: Upload logs to Dash
+@@ -204,6 +299,18 @@ jobs:
+     env:
+       CI_JOB_NAME: release-db-gate
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -221,11 +328,23 @@ jobs:
+           scripts/ci/run_and_log.sh release-db-gate -- \
+             scripts/ci/with_ci_base.sh '
+               uv sync --locked --no-build-isolation &&
++              mkdir -p "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" &&
++              COVERAGE_FILE="/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${CI_JOB_NAME}" \
+               uv run --no-sync pytest -n 2 --dist=loadscope \
+                 database/tests \
+-                kanban/tests/api \
+-                kanban/tests/mcp \
+-                tests/security -q
++                kanban/tests \
++                --ignore=kanban/tests/ci \
++                --ignore=kanban/tests/content \
++                --ignore=kanban/tests/docs \
++                --ignore=kanban/tests/sandbox \
++                --ignore=kanban/tests/util \
++                agent/tests \
++                tests/agent \
++                tests/mcp \
++                tests/workflows \
++                tests/security \
++                --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
++                --cov-branch --cov-report= -q
+             '
+ 
+       - name: Stop test database
+@@ -240,13 +359,178 @@ jobs:
+           DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
+         run: scripts/ci/upload_dash_log.sh release-db-gate
+ 
++  secret-history-gate:
++    runs-on: [inferrence1]
++    timeout-minutes: 10
++    env:
++      CI_JOB_NAME: secret-history-gate
++    steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
++          fetch-depth: 0
++
++      - name: Scan full git history for un-allowlisted secrets
++        shell: bash
++        run: |
++          scripts/ci/run_and_log.sh secret-history-gate -- \
++            python3 -I -B scripts/ci/secret_scan_gate.py \
++              --full-history \
++              --baseline "${PWD}/.secret-scan-baseline.json"
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh secret-history-gate
++
++  trivy-security-gate:
++    needs: [secret-history-gate]
++    runs-on: [inferrence1]
++    timeout-minutes: 20
++    env:
++      CI_JOB_NAME: trivy-security-gate
++    steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
++          fetch-depth: 0
++
++      - name: Set up Docker Buildx
++        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
++
++      - name: Build and verify all 4 release targets (SEC-INFRA-006 + Trivy)
++        shell: bash
++        run: |
++          set -euo pipefail
++          COMMIT_SHA="$(git rev-parse HEAD)"
++          COMMIT_COUNT="$(git rev-list --count HEAD)"
++          for target in standalone runtime-slim agent-runner sandbox; do
++            TAG="kanban:rel-${target}-${COMMIT_SHA}"
++            scripts/ci/run_and_log.sh "build-${target}" -- \
++              docker buildx build --target "${target}" --build-arg "KB_GIT_COMMIT=${COMMIT_SHA}" --build-arg "KB_GIT_COMMIT_COUNT=${COMMIT_COUNT}" -t "${TAG}" --load .
++            scripts/ci/run_and_log.sh "verify-${target}-no-secrets" -- \
++              docker run --rm --entrypoint /bin/sh "${TAG}" -c 'test ! -e /opt/kanban/deploy/secrets'
++          done
++          scripts/ci/run_and_log.sh trivy-release-gate -- \
++            python3 scripts/ci/run_trivy_gate.py \
++              --standalone-image "kanban:rel-standalone-${COMMIT_SHA}" \
++              --runtime-image "kanban:rel-runtime-slim-${COMMIT_SHA}" \
++              --image "kanban:rel-agent-runner-${COMMIT_SHA}" \
++              --image "kanban:rel-sandbox-${COMMIT_SHA}"
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh trivy-security-gate
++
++  coverage-gate:
++    needs: [py-unit-fast, release-db-gate, web-unit]
++    runs-on: [inferrence1]
++    timeout-minutes: 20
++    env:
++      CI_JOB_NAME: coverage-gate
++    steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
++      - name: Checkout repository
++        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
++        with:
++          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
++          fetch-depth: 0
++
++      - name: Combine shard coverage and enforce >=95% release gate (cached ci-base)
++        shell: bash
++        run: |
++          # shellcheck disable=SC2016
++          scripts/ci/run_and_log.sh coverage-gate -- \
++            scripts/ci/with_ci_base.sh '
++              uv sync --locked --no-build-isolation &&
++              for shard in py-unit-fast release-db-gate; do
++                test -s "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.${shard}" || { echo "Missing coverage shard: ${shard}" >&2; exit 1; }
++              done &&
++              test -s "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/lcov.info" || { echo "Missing web lcov.info" >&2; exit 1; } &&
++              rm -f .coverage &&
++              uv run --no-sync coverage combine --keep \
++                "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.py-unit-fast" \
++                "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/.coverage.release-db-gate" &&
++              uv run --no-sync coverage report --fail-under=95
++            '
++
++      - name: Cleanup shared coverage directory
++        if: always()
++        shell: bash
++        run: |
++          # shellcheck disable=SC2016
++          scripts/ci/run_and_log.sh coverage-cleanup -- \
++            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"'
++
++      - name: Upload logs to Dash
++        if: always()
++        shell: bash
++        env:
++          DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
++        run: scripts/ci/upload_dash_log.sh coverage-gate
++
+   docker-release-push:
+-    needs: [lint-type, license-gate, py-unit-fast, web-check-build, web-unit, release-db-gate]
++    needs: [lint-type, license-gate, py-unit-fast, web-check-build, web-unit, release-db-gate, secret-history-gate, trivy-security-gate, coverage-gate]
+     runs-on: [inferrence1]
+     timeout-minutes: 20
+     env:
+       CI_JOB_NAME: docker-release-push
++      DOCKER_CONFIG: ${{ github.workspace }}/.ci-tmp/docker-config
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -260,10 +544,15 @@ jobs:
+           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+           RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+         run: |
++          set -euo pipefail
++          if [[ -z "${DOCKERHUB_USERNAME:-}" ]]; then
++            echo "ERROR: DOCKERHUB_USERNAME secret must be set." >&2
++            exit 2
++          fi
+           scripts/ci/run_and_log.sh compute-tags -- \
+             python3 -m scripts.release.compute_release_tags \
+               --ref "${RELEASE_TAG_REF}" \
+-              --namespace "${DOCKERHUB_USERNAME:-adamoutler}" \
++              --namespace "${DOCKERHUB_USERNAME}" \
+               --github-output "${GITHUB_OUTPUT}"
+ 
+       - name: Compute immutable build provenance metadata
+@@ -276,6 +565,12 @@ jobs:
+             echo "build_timestamp=$(git show -s --format=%cI HEAD)"
+           } >> "${GITHUB_OUTPUT}"
+ 
++      - name: Prepare isolated Docker config directory
++        shell: bash
++        run: |
++          mkdir -p -m 0700 -- "${DOCKER_CONFIG}"
++          chmod 0700 -- "${DOCKER_CONFIG}"
++
+       - name: Set up Docker Buildx
+         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+ 
+@@ -354,9 +649,9 @@ jobs:
+         run: |
+           # shellcheck disable=SC2016
+           scripts/ci/run_and_log.sh cosign-sign-images -- bash -euo pipefail -c '
+-            NS="${DOCKERHUB_NAMESPACE:-adamoutler}"
++            test -n "${DOCKERHUB_NAMESPACE:-}" || { echo "ERROR: DOCKERHUB_USERNAME secret must be set." >&2; exit 2; }
+             for digest in "${DIGEST_STANDALONE}" "${DIGEST_RUNTIME_SLIM}" "${DIGEST_AGENT_RUNNER}" "${DIGEST_SANDBOX}"; do
+-              python3 scripts/ci/sign_with_cosign.py --require-key --image-digest "${NS}/thumbs-up-kanban@${digest}"
++              python3 scripts/ci/sign_with_cosign.py --require-key --volumes-from-self --image-digest "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${digest}"
+             done
+           '
+ 
+@@ -369,6 +664,14 @@ jobs:
+           DOCKERHUB_README_TOKEN: ${{ secrets.DOCKERHUB_README_TOKEN }}
+         run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py
+ 
++      - name: Clean up isolated Docker config directory
++        if: always()
++        shell: bash
++        run: |
++          if [[ -n "${DOCKER_CONFIG:-}" ]]; then
++            rm -rf -- "${DOCKER_CONFIG}"
++          fi
++
+       - name: Upload logs to Dash
+         if: always()
+         shell: bash
+@@ -383,6 +686,18 @@ jobs:
+     env:
+       CI_JOB_NAME: publish-github-release
+     steps:
++      - name: Validate workflow_dispatch tag before checkout
++        if: github.event_name == 'workflow_dispatch'
++        shell: bash
++        env:
++          RELEASE_TAG_REF: ${{ format('refs/tags/{0}', inputs.tag) }}
++        run: |
++          set -euo pipefail
++          if ! [[ "${RELEASE_TAG_REF}" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]; then
++            echo "ERROR: invalid release tag ref: ${RELEASE_TAG_REF}" >&2
++            exit 2
++          fi
++
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+         with:
+@@ -395,10 +710,15 @@ jobs:
+           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+           RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
+         run: |
++          set -euo pipefail
++          if [[ -z "${DOCKERHUB_USERNAME:-}" ]]; then
++            echo "ERROR: DOCKERHUB_USERNAME secret must be set." >&2
++            exit 2
++          fi
+           scripts/ci/run_and_log.sh stage-tag-plan -- \
+             python3 -m scripts.release.compute_release_tags \
+               --ref "${RELEASE_TAG_REF}" \
+-              --namespace "${DOCKERHUB_USERNAME:-adamoutler}" \
++              --namespace "${DOCKERHUB_USERNAME}" \
+               --json-out .release-plan.json
+ 
+       - name: Build deterministic SBOM, OpenAPI, Compose bundle, and SHA256SUMS.txt
 diff --git a/scripts/ci/run_and_log.sh b/scripts/ci/run_and_log.sh
 index 8b2a66636..188bfd4c0 100755
 --- a/scripts/ci/run_and_log.sh
@@ -194,10 +692,16 @@ index 8b2a66636..188bfd4c0 100755
 +fi
  exit "$rc"
 diff --git a/scripts/ci/upload_dash_log.sh b/scripts/ci/upload_dash_log.sh
-index 0c3a35c24..b488fd6ca 100755
+index 0c3a35c24..2fad0d3d7 100755
 --- a/scripts/ci/upload_dash_log.sh
 +++ b/scripts/ci/upload_dash_log.sh
-@@ -15,12 +15,98 @@
+@@ -12,15 +12,104 @@
+ #   CI_LOG_DIR      Log dir to read (default ci-logs/<job-name>).
+ #   CI_LOCK_DIR     Optional lock directory override (defaults to /locks if present,
+ #                   else docker volume `-v kanban-ci-locks:/locks` in CI, else TMPDIR).
++#   CI_IGNORE_DEFAULT_LOCKS
++#                   When set to 1, skip the default /locks check and fall back to TMPDIR
++#                   (used by tests inside CI containers where /locks exists).
  #   CI_LOCK_TIMEOUT Lock wait timeout in seconds (default: 120).
  #
  # Contract:
@@ -297,7 +801,7 @@ index 0c3a35c24..b488fd6ca 100755
  job="${1:-}"
  if ! [[ "$job" =~ ^[a-z0-9-]+$ ]]; then
    echo "upload_dash_log.sh: invalid job name (must match ^[a-z0-9-]+\$)" >&2
-@@ -52,8 +138,21 @@ if ! [[ "$workflow_id" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+@@ -52,8 +141,21 @@ if ! [[ "$workflow_id" =~ ^[a-zA-Z0-9._-]+$ ]]; then
  fi
  
  log_dir="${CI_LOG_DIR:-ci-logs/$job}"
@@ -320,7 +824,7 @@ index 0c3a35c24..b488fd6ca 100755
  if [[ "${#logs[@]}" -eq 0 ]]; then
    echo "Notice: no $log_dir/*.log files to upload"
    exit 0
-@@ -68,16 +167,83 @@ fi
+@@ -68,16 +170,83 @@ fi
  
  lock_name="dash-upload-${safe_sha}.lock"
  lock_timeout="${CI_LOCK_TIMEOUT:-120}"
@@ -408,7 +912,7 @@ index 0c3a35c24..b488fd6ca 100755
  pem_begin = "-----BEGIN "
  pem_end = "-----END "
  pem_suffix = "PRIVATE KEY" + "-----"
-@@ -85,12 +251,12 @@ pem_re = re.compile(
+@@ -85,12 +254,12 @@ pem_re = re.compile(
      pem_begin + r"[A-Z0-9 ]*" + pem_suffix + r"[\s\S]*?" + pem_end + r"[A-Z0-9 ]*" + pem_suffix
  )
  text = pem_re.sub("[REDACTED]", text)
@@ -422,7 +926,7 @@ index 0c3a35c24..b488fd6ca 100755
      "SONAR_TOKEN",
      "GITHUB_RELEASE_TOKEN",
      "GITHUB_TOKEN",
-@@ -98,127 +264,288 @@ secret_vars = (
+@@ -98,127 +267,290 @@ secret_vars = (
      "MASTER_KEK",
      "KB_AUTH_PEPPER",
      "KB_OPS_TOKEN",
@@ -766,11 +1270,15 @@ index 0c3a35c24..b488fd6ca 100755
  
  if [[ -n "${CI_LOCK_DIR:-}" ]]; then
 -  _run_with_local_flock "${CI_LOCK_DIR}"
-+  _run_with_local_flock "${CI_LOCK_DIR}" "0"
- elif [[ -d /locks ]]; then
+-elif [[ -d /locks ]]; then
 -  _run_with_local_flock "/locks"
+-elif [[ "${CI:-}" == "true" || "${CI_USE_DOCKER_LOCK:-}" == "1" ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
++  _run_with_local_flock "${CI_LOCK_DIR}" "0"
++elif [[ "${CI_USE_DOCKER_LOCK:-}" == "1" ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
++  _run_with_docker_flock
++elif [[ "${CI_IGNORE_DEFAULT_LOCKS:-}" != "1" ]] && [[ -d /locks ]]; then
 +  _run_with_local_flock "/locks" "0"
- elif [[ "${CI:-}" == "true" || "${CI_USE_DOCKER_LOCK:-}" == "1" ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
++elif [[ "${CI:-}" == "true" ]] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
    _run_with_docker_flock
  else
 -  _run_with_local_flock "${TMPDIR:-/tmp}/kanban-ci-locks"
@@ -779,7 +1287,7 @@ index 0c3a35c24..b488fd6ca 100755
  
  exit 0
 diff --git a/scripts/tests/test_run_and_log.py b/scripts/tests/test_run_and_log.py
-index 29ef5139a..b1c74f0ae 100644
+index 29ef5139a..88d45fbf6 100644
 --- a/scripts/tests/test_run_and_log.py
 +++ b/scripts/tests/test_run_and_log.py
 @@ -1,7 +1,9 @@
@@ -805,7 +1313,7 @@ index 29ef5139a..b1c74f0ae 100644
 +    job: str | None = None,
 +    log_dir: str | None = None,
 +) -> subprocess.CompletedProcess[str]:
-+    env = {"PATH": "/usr/bin:/bin", "CI_LOG_DIR": log_dir or str(tmp_path / "logs")}
++    env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "CI_LOG_DIR": log_dir or str(tmp_path / "logs")}
      if job is not None:
          env.pop("CI_LOG_DIR")
          env["CI_JOB_NAME"] = job
@@ -894,7 +1402,7 @@ index 29ef5139a..b1c74f0ae 100644
 +    os.mkfifo(logs / "fifo-log.log")
 +    assert _run(tmp_path, "fifo-log", "--", "true").returncode == 64
 diff --git a/scripts/tests/test_upload_dash_log.py b/scripts/tests/test_upload_dash_log.py
-index 637b26e7b..0ca60a266 100644
+index 637b26e7b..0d054bdf2 100644
 --- a/scripts/tests/test_upload_dash_log.py
 +++ b/scripts/tests/test_upload_dash_log.py
 @@ -2,14 +2,21 @@
@@ -985,7 +1493,7 @@ index 637b26e7b..0ca60a266 100644
  def test_scrubs_all_seven_secrets_and_multiline_pem_before_upload(
      tmp_path: Path, dash: _State
  ) -> None:
-@@ -219,3 +244,267 @@ def test_scrubs_all_seven_secrets_and_multiline_pem_before_upload(
+@@ -219,3 +244,268 @@ def test_scrubs_all_seven_secrets_and_multiline_pem_before_upload(
      assert "MIIFLTBXBgkqhkiG9w0BBQ0wSjAp" not in uploaded
      assert ("ghp_" + "Z" * 36) not in uploaded
      assert "[REDACTED]" in uploaded
@@ -1165,9 +1673,10 @@ index 637b26e7b..0ca60a266 100644
 +    _write_log(tmp_path, "step", "ok\n", "0\n")
 +    iso_tmp = tmp_path / "tmp"
 +    iso_tmp.mkdir()
++    base_env = {"TMPDIR": str(iso_tmp), "CI_IGNORE_DEFAULT_LOCKS": "1"}
 +
 +    # Fresh fallback lock dir is created 0700 and cleaned of temp files after upload.
-+    res_ok = _run(tmp_path, "lint-type", url=dash.url, extra_env={"TMPDIR": str(iso_tmp)})
++    res_ok = _run(tmp_path, "lint-type", url=dash.url, extra_env=base_env)
 +    assert res_ok.returncode == 0
 +    assert len(dash.posts) == 1
 +    fallback = iso_tmp / "kanban-ci-locks"
@@ -1180,7 +1689,7 @@ index 637b26e7b..0ca60a266 100644
 +    dash.posts.clear()
 +    for bad_mode in (0o775, 0o777):
 +        fallback.chmod(bad_mode)
-+        res_mode = _run(tmp_path, "lint-type", url=dash.url, extra_env={"TMPDIR": str(iso_tmp)})
++        res_mode = _run(tmp_path, "lint-type", url=dash.url, extra_env=base_env)
 +        assert res_mode.returncode == 0
 +    assert dash.posts == []
 +
@@ -1189,7 +1698,7 @@ index 637b26e7b..0ca60a266 100644
 +    real_lock = tmp_path / "real-lock"
 +    real_lock.mkdir(mode=0o700)
 +    fallback.symlink_to(real_lock)
-+    res_sym_dir = _run(tmp_path, "lint-type", url=dash.url, extra_env={"TMPDIR": str(iso_tmp)})
++    res_sym_dir = _run(tmp_path, "lint-type", url=dash.url, extra_env=base_env)
 +    assert res_sym_dir.returncode == 0
 +    assert dash.posts == []
 +
@@ -1200,7 +1709,7 @@ index 637b26e7b..0ca60a266 100644
 +    victim = tmp_path / "victim.lock"
 +    victim.write_text("v", encoding="utf-8")
 +    lock_file.symlink_to(victim)
-+    res_sym_file = _run(tmp_path, "lint-type", url=dash.url, extra_env={"TMPDIR": str(iso_tmp)})
++    res_sym_file = _run(tmp_path, "lint-type", url=dash.url, extra_env=base_env)
 +    assert res_sym_file.returncode == 0
 +    assert dash.posts == []
 +
@@ -1213,7 +1722,7 @@ index 637b26e7b..0ca60a266 100644
 +            tmp_path,
 +            "lint-type",
 +            url=dash.url,
-+            extra_env={"TMPDIR": str(iso_tmp), "CI_LOCK_TIMEOUT": "1"},
++            extra_env={**base_env, "CI_LOCK_TIMEOUT": "1"},
 +        )
 +    assert res_timeout.returncode == 0
 +    assert dash.posts == []
