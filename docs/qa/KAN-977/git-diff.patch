@@ -1744,7 +1744,7 @@ index 000000000..d246c8e27
 +    assert "> deploy/secrets/" not in text
 +    assert "mkdir -p deploy/secrets" not in text
 diff --git a/deploy/ci/Dockerfile.ci-base b/deploy/ci/Dockerfile.ci-base
-index a24dc0dc5..954dae392 100644
+index a24dc0dc5..01441909e 100644
 --- a/deploy/ci/Dockerfile.ci-base
 +++ b/deploy/ci/Dockerfile.ci-base
 @@ -10,6 +10,9 @@ FROM python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf22
@@ -1757,3 +1757,11 @@ index a24dc0dc5..954dae392 100644
  RUN ln -sf /usr/local/lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack && \
      corepack enable && \
      apt-get update -qq && \
+@@ -19,6 +22,7 @@ RUN ln -sf /usr/local/lib/node_modules/corepack/dist/corepack.js /usr/local/bin/
+         git \
+         gnupg \
+         make \
++        openssh-client \
+         procps && \
+     curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /etc/apt/trusted.gpg.d/apt.postgresql.org.gpg && \
+     echo "deb [signed-by=/etc/apt/trusted.gpg.d/apt.postgresql.org.gpg] http://apt.postgresql.org/pub/repos/apt/ bookworm-pgdg main" > /etc/apt/sources.list.d/pgdg.list && \

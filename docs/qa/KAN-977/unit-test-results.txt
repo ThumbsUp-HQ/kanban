@@ -1,5 +1,70 @@
-$ uv run pytest database/tests/test_migration_consistency_static.py database/tests/test_migration_scaffold_and_validator.py scripts/tests/test_ci_workflow.py -q -W error --cov=database.migrations.scaffold --cov=database.migrations.validator --cov=database.migrations.cli --cov-config=/tmp/kan977.coveragerc --cov-report=term-missing
-.............................................                            [100%]
+$ KB_TEST_SKIP_PG_CHECK=1 COVERAGE_CORE=ctrace uv run pytest database/tests/test_migration_consistency_static.py database/tests/test_migration_scaffold_and_validator.py scripts/tests/test_ci_workflow.py tests/deploy/test_dockerfile.py database/tests/test_sec_dbrls_012.py::test_cat3_env_mode_parity_static_fallback_and_comments_immunity -v -W error --cov=database.migrations.scaffold --cov=database.migrations.validator --cov=database.migrations.cli --cov-config=/tmp/kan977_cov.rc --cov-report=term-missing
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan977-f71cd46e/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan977-f71cd46e
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 56 items
+
+database/tests/test_migration_consistency_static.py::test_migrations_static_consistency_gate PASSED [  1%]
+database/tests/test_migration_consistency_static.py::test_scaffold_migration_validates_rev_id_pattern PASSED [  3%]
+database/tests/test_migration_consistency_static.py::test_scaffold_migration_generates_tenant_template PASSED [  5%]
+database/tests/test_migration_consistency_static.py::test_scaffold_migration_generates_isolated_template PASSED [  7%]
+database/tests/test_migration_consistency_static.py::test_scaffold_migration_generates_func_template PASSED [  8%]
+database/tests/test_migration_consistency_static.py::test_migration_sql_safety_rejects_literal_null_comparisons PASSED [ 10%]
+database/tests/test_migration_scaffold_and_validator.py::test_scaffold_rejects_bad_identifiers_and_enforces_length PASSED [ 12%]
+database/tests/test_migration_scaffold_and_validator.py::test_scaffold_escapes_docstring_breakout_and_quotes PASSED [ 14%]
+database/tests/test_migration_scaffold_and_validator.py::test_scaffold_rejects_bad_head_multiple_heads_existing_and_symlinks PASSED [ 16%]
+database/tests/test_migration_scaffold_and_validator.py::test_scaffold_templates_isolated_and_func_default_names PASSED [ 17%]
+database/tests/test_migration_scaffold_and_validator.py::test_validator_report_serialization_and_static_errors PASSED [ 19%]
+database/tests/test_migration_scaffold_and_validator.py::test_validator_ast_rejects_unsafe_imports_aliases_and_calls PASSED [ 21%]
+database/tests/test_migration_scaffold_and_validator.py::test_validator_lexer_handles_escapes_identifiers_and_dollar_blocks PASSED [ 23%]
+database/tests/test_migration_scaffold_and_validator.py::test_validator_sql_safety_tx_exception_and_null_rules PASSED [ 25%]
+database/tests/test_migration_scaffold_and_validator.py::test_validator_sql_safety_secdef_grants_and_exemptions PASSED [ 26%]
+database/tests/test_migration_scaffold_and_validator.py::test_validate_migrations_full_detects_rls_and_orm_drift PASSED [ 28%]
+database/tests/test_migration_scaffold_and_validator.py::test_cli_new_migration_and_check_migrations_flags PASSED [ 30%]
+database/tests/test_migration_scaffold_and_validator.py::test_dockerignore_hardening_and_required_build_files PASSED [ 32%]
+database/tests/test_migration_scaffold_and_validator.py::test_makefile_uses_env_export_and_temp_compose_staging PASSED [ 33%]
+scripts/tests/test_ci_workflow.py::test_forgejo_jobs_t0_fanout_and_unique_job_names PASSED [ 35%]
+scripts/tests/test_ci_workflow.py::test_forgejo_enforces_minimal_read_permissions PASSED [ 37%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [ 39%]
+scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [ 41%]
+scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [ 42%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 44%]
+scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 46%]
+scripts/tests/test_ci_workflow.py::test_forgejo_coverage_gate_and_docker_push_fanin PASSED [ 48%]
+scripts/tests/test_ci_workflow.py::test_forgejo_release_workflow_cosign_and_security_contract PASSED [ 50%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 51%]
+scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 53%]
+scripts/tests/test_ci_workflow.py::test_forgejo_shard_worker_bounds_and_db_isolation PASSED [ 55%]
+scripts/tests/test_ci_workflow.py::test_all_repo_test_files_mapped_to_ci_shards PASSED [ 57%]
+scripts/tests/test_ci_workflow.py::test_negative_orphan_test_file_detected PASSED [ 58%]
+scripts/tests/test_ci_workflow.py::test_github_workflows_absent_and_local_tooling_gitignored PASSED [ 60%]
+scripts/tests/test_ci_workflow.py::test_ci_scripts_declare_shared_lock_and_cov_volumes PASSED [ 62%]
+scripts/tests/test_ci_workflow.py::test_upload_dash_log_flock_serializes_concurrent_uploads PASSED [ 64%]
+scripts/tests/test_ci_workflow.py::test_with_ci_base_flock_serializes_cold_image_build PASSED [ 66%]
+scripts/tests/test_ci_workflow.py::test_combine_and_check_coverage_fail_closed_cases PASSED [ 67%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_prewarms_once_and_fails_closed PASSED [ 69%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_cli_branches_and_hook_install PASSED [ 71%]
+scripts/tests/test_ci_workflow.py::test_pg_harness_identifier_validation_and_prewarm_guards PASSED [ 73%]
+scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [ 75%]
+scripts/tests/test_ci_workflow.py::test_forgejo_license_gate_wires_python_dep_audit_and_cleanup PASSED [ 76%]
+scripts/tests/test_ci_workflow.py::test_forgejo_kan972_main_only_sandbox_sha_approval_and_trusted_gates PASSED [ 78%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_syncs_py_unit_fast_ignores_with_ci PASSED [ 80%]
+tests/deploy/test_dockerfile.py::test_dockerfile_stages_and_sha256_pinning PASSED [ 82%]
+tests/deploy/test_dockerfile.py::test_runtime_slim_and_standalone_directives PASSED [ 83%]
+tests/deploy/test_dockerfile.py::test_security_zero_secrets_and_no_remote_add PASSED [ 85%]
+tests/deploy/test_dockerfile.py::test_dockerignore_entries PASSED        [ 87%]
+tests/deploy/test_dockerfile.py::test_runtime_slim_apt_install_packages PASSED [ 89%]
+tests/deploy/test_dockerfile.py::test_get_logical_lines_continuations PASSED [ 91%]
+tests/deploy/test_dockerfile.py::test_extract_env_arg_names_variants PASSED [ 92%]
+tests/deploy/test_dockerfile.py::test_security_rules_on_synthetic_samples PASSED [ 94%]
+tests/deploy/test_dockerfile.py::test_parse_dockerfile_stages_structure PASSED [ 96%]
+tests/deploy/test_dockerfile.py::test_kanban_ctl_and_agent_in_container_path PASSED [ 98%]
+database/tests/test_sec_dbrls_012.py::test_cat3_env_mode_parity_static_fallback_and_comments_immunity PASSED [100%]
+
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
@@ -7,8 +72,8 @@ Name                               Stmts   Miss Branch BrPart  Cover   Missing
 ------------------------------------------------------------------------------
 database/migrations/cli.py            87      1     20      1    98%   247
 database/migrations/scaffold.py       95      0     20      0   100%
-database/migrations/validator.py     316      5    152     10    97%   195->209, 293, 368, 403-404, 432->452, 435, 683->682, 725->734, 735->734, 737->734
+database/migrations/validator.py     316      3    152      9    97%   195->209, 293, 368, 432->452, 435, 683->682, 725->734, 735->734, 737->734
 ------------------------------------------------------------------------------
-TOTAL                                498      6    192     11    98%
-45 passed in 10.97s
-EXIT_CODE=0
+TOTAL                                498      4    192     10    98%
+============================= 56 passed in 21.45s ==============================
+EXIT=0
