@@ -551,6 +551,41 @@ def test_kan413_workout_runner_security_helpers(
     assert stuck_proc.wait.call_count == 2
 
 
+@pytest.mark.asyncio
+async def test_kan413_run_workouts_finally_cleans_owned_temp_dir_on_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify run_workouts() finally block removes owned temp socket dir on exception."""
+    from unittest.mock import AsyncMock, patch
+
+    from scripts import kan413_workout_runner as runner
+
+    monkeypatch.delenv("KB_TEST_PGHOST", raising=False)
+    created_dirs: list[Path] = []
+    real_resolve = runner.resolve_pg_socket_dir
+
+    def _tracking_resolve() -> tuple[str, Path | None]:
+        sock, owned = real_resolve()
+        if owned is not None:
+            assert stat.S_IMODE(owned.stat().st_mode) == 0o700
+            created_dirs.append(owned)
+        return sock, owned
+
+    with (
+        patch.object(runner, "resolve_pg_socket_dir", side_effect=_tracking_resolve),
+        patch.object(
+            runner,
+            "setup_database",
+            new=AsyncMock(side_effect=RuntimeError("simulated setup failure")),
+        ),
+        pytest.raises(RuntimeError, match="simulated setup failure"),
+    ):
+        await runner.run_workouts()
+
+    assert len(created_dirs) == 1
+    assert not created_dirs[0].exists()
+
+
 # ---------------------------------------------------------------------------
 # 5. oidc_jwks_companion.py
 # ---------------------------------------------------------------------------
@@ -1044,7 +1079,15 @@ async def test_slice1_oidc_companion_oauth_and_set_verified_security() -> None:
             )
         ).status_code == 400
 
-        # Wrong PKCE verifier and non-ASCII verifier rejected.
+        # Missing, wrong, and non-ASCII PKCE verifiers rejected.
+        code_missing_pkce = await _get_code()
+        assert (
+            await client.post(
+                "/oauth/token",
+                data={"code": code_missing_pkce, "redirect_uri": redirect_uri},
+                headers=basic_hdr,
+            )
+        ).status_code == 400
         code_pkce = await _get_code()
         assert (
             await client.post(

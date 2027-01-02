@@ -1,11 +1,11 @@
 # KAN-982 Forensic Verification Packet
 
 - **Ticket:** `KAN-982` (`[SEC-RESRC-003] Harden testdb_up.sh Sockets/Auth, Demo SQL SECURITY DEFINER, and Workout Companions`)
-- **Branch:** `fix/kan982-r3` (branched from `main` at `ef280aff3`)
-- **Commit 1 (repo-wide mypy unblock):** `b6d0a44e9` (`fix(types): satisfy strict mypy in docs/tickets/publish_to_board.py` - fixes the 5 strict mypy errors at lines 255, 257, 258, 299, and 320 so repo-wide `uv run mypy --no-incremental` exits `0` with zero exclusions; `scripts/tests/test_publish_to_board.py` passes `10 passed in 0.58s`).
+- **Branch:** `fix/kan982-r3` (rebased onto `main` at `3ce577415`; Round-4 remediation)
+- **Prior mypy unblock (already merged on `main`):** `docs/tickets/publish_to_board.py` lines 255, 257, 258, 299, 320 fixed so repo-wide `uv run mypy --no-incremental` exits `0` with zero exclusions.
 - **UI Specialist Review:** `N/A - Non-UI Ticket` (`docs/qa/KAN-982/ui-specialist-review.md`)
 - **Screenshots:** `docs/qa/KAN-982/screenshots/` does not exist (non-UI ticket; zero UI files modified).
-- **Full Patch:** `docs/qa/KAN-982/git-diff.patch` (base `540723fd1`, strictly scoped to KAN-982 target files; excludes `docs/tickets/publish_to_board.py` and `docs/qa/KAN-982/`)
+- **Full Patch:** `docs/qa/KAN-982/git-diff.patch` (base `540723fd1`, strictly scoped to KAN-982 target files + `scripts/tests/test_workout_companions_security.py`; excludes `docs/tickets/publish_to_board.py` and `docs/qa/KAN-982/`)
 
 ## Summary of Hardening Changes & Verified Code Evidence
 
@@ -153,22 +153,23 @@ if (
 
 - Added negative unit tests in `scripts/tests/test_workout_companions_security.py` covering legacy 5-arg secrets, `--cookie=kb_session=abc`, `--admin-cookie=...`, `--admin-csrf=...`, `--token=...`, `--secret=...`, `--password=...`, `cookie=...`, `Authorization=Bearer ...`, `-c`, and `out=with-equals` (all exit code `2` with zero secret echoed to stderr).
 
-### 4. Workout Runner & Mock OIDC Companions
+### 4. Workout Runner & Mock OIDC Companions (Exact Security Line Pointers)
 
-- `scripts/kan413_workout_runner.py:39-97`: CSPRNG `secrets.token_bytes(32)` keys, `0o700` `mkdtemp`, `O_NOFOLLOW`/`0o600` log creation, `build_screenshot_command` omitting secrets, `build_screenshot_stdin_payload` passing JSON via stdin, and `terminate_process` with `kill()` fallback on `TimeoutExpired`.
-- `scripts/oidc_jwks_companion.py:167-210`: strict `/mint-token` kwarg allowlist and `RESERVED_JWT_CLAIMS` override protection.
-- `scripts/slice1_live_companions.py:93-128`: loopback `redirect_uri` allowlist (`ALLOWED_LOOPBACK_HOSTS`, rejecting control chars, `@` in netloc, trailing `:`, invalid ports, and fragments) plus URL-encoded query appending.
+- **`scripts/testdb_up.sh`:** CSPRNG ephemeral password (`0600`) at `:147-151`, kernel-verified `SO_PEERCRED` peer usermap (`local all all peer map=kb_test_map`) and `scram-sha-256` host auth at `:129-133`, `0700`/`0770` socket mode (zero `0777`) at `:210-218`, targeted mount resolution at `:160-205`/`:257-264`, container hardening flags at `:267-289`.
+- **`scripts/oidc_jwks_companion.py`:** `0o700` dir / `0o600` key atomic writes (`_ensure_private_dir` `:42-53`, `_write_file_atomic` `:56-74`, key modes `:110-156`), `/mint-token` allowlist & `RESERVED_JWT_CLAIMS` guard (`_validate_mint_payload` `:167-210`), constant-time `verify_mint_auth` (`:243-251`), auth enforcement (`:327-332`), and `Content-Length` integer/non-negative/`MAX_MINT_BODY_BYTES` bound (`:334-345`). Covered by `test_oidc_companion_cert_perms_and_symlink_protection` (`scripts/tests/test_workout_companions_security.py:594`) and `test_oidc_companion_https_server_auth_bounds_and_cleanup` (`:702`).
+- **`scripts/slice1_live_companions.py`:** `_write_private_text_atomic` `0o600` key mode & symlink guard (`:70-89`, cert generation `:221-225`), loopback `redirect_uri` allowlist (`_is_valid_loopback_redirect_uri` `:93-120`), `/oauth/authorize` loopback & PKCE S256 check (`:634-650`), `/oauth/token` body cap (`:664-689`), client auth (`:693-702`), single-use code replay rejection via `self.issued_codes.pop` (`:706-718`), mandatory PKCE S256 verification incl. missing/wrong/non-ASCII verifier rejection (`:735-759`), and POST-only authenticated `/set_verified` (`:791-801`). Covered by `test_slice1_helpers_certs_redirect_and_auth` (`:848`) and `test_slice1_oidc_companion_oauth_and_set_verified_security` (`:933`, updated in Round 4 with explicit missing `code_verifier` assertion).
+- **`scripts/kan413_workout_runner.py`:** CSPRNG `secrets.token_bytes(32)` keys (`:39-41`), `create_private_temp_dir` `0o700` (`:44-48`), `open_private_log_file` `O_NOFOLLOW`/`0o600` (`:51-55`), `terminate_process` with `kill()` fallback (`:58-67`), argv-free `build_screenshot_command`/`build_screenshot_stdin_payload` (`:70-85`), `resolve_pg_socket_dir` (`:88-95`), and `run_workouts()` `finally:` temp-dir/process cleanup (`:1012-1024`). Covered by `test_kan413_workout_runner_security_helpers` (`:471`) and new Round-4 test `test_kan413_run_workouts_finally_cleans_owned_temp_dir_on_exception` (`:555`).
 
 ## Verification Artifacts
 
-- `docs/qa/KAN-982/unit-test-results.txt`: verbatim isolated `testdb_up.sh` (`SOCK_STAT=1000:126:700`, `TESTDB_UP_EXIT_CODE=0`), `pytest database/tests/test_p1_14_rls_catalog.py scripts/tests/test_workout_companions_security.py -q -W error` with explicit minimal coverage config overriding `pyproject.toml`'s `[tool.coverage.run]` omit list (`24 passed in 10.54s`, `PYTEST_EXIT_CODE=0`), and `testdb_down.sh` (`TESTDB_DOWN_EXIT_CODE=0`, `OVERALL_EXIT_CODE=0`).
+- `docs/qa/KAN-982/unit-test-results.txt`: verbatim isolated `testdb_up.sh` (`TESTDB_UP_EXIT_CODE=0`), `pytest database/tests/test_p1_14_rls_catalog.py scripts/tests/test_workout_companions_security.py -q -W error` with explicit minimal coverage config overriding `pyproject.toml`'s `[tool.coverage.run]` omit list (`25 passed in 10.79s`, `PYTEST_EXIT_CODE=0`), and `testdb_down.sh` (`TESTDB_DOWN_EXIT_CODE=0`, `OVERALL_EXIT_CODE=0`).
 - **Exact Coverage Scope (Honest Breakdown):**
-  - `pyproject.toml` `[tool.coverage.run]` omits `scripts/kan413_*.py`, `scripts/*_companion*.py`, and `scripts/slice1_*.py`, which is why the earlier run printed `No data was collected`. Using an explicit minimal coverage config (`branch=true`, `concurrency=greenlet,thread`, `relative_files=true`, no omit) collects real rows for all three imported Python modules under test:
-    - `scripts/kan413_workout_runner.py`: `465 stmts, 385 miss, 28 branch, 1 partial -> 17%` (live E2E workout runner harness; unit tests cover key/dir/command/stdin/teardown security helpers)
+  - `pyproject.toml` `[tool.coverage.run]` omits `scripts/kan413_*.py`, `scripts/*_companion*.py`, and `scripts/slice1_*.py`. Using an explicit minimal coverage config (`branch=true`, `concurrency=greenlet,thread`, `relative_files=true`, no omit) collects real branch coverage for all three imported Python modules under test:
+    - `scripts/kan413_workout_runner.py`: `465 stmts, 366 miss, 28 branch, 4 partial -> 23%` (up from `17%` after adding `test_kan413_run_workouts_finally_cleans_owned_temp_dir_on_exception` exercising the `finally:` block at `:1012-1024`; remaining lines are live E2E workout runner orchestration)
     - `scripts/oidc_jwks_companion.py`: `259 stmts, 15 miss, 72 branch, 3 partial -> 95%`
-    - `scripts/slice1_live_companions.py`: `450 stmts, 191 miss, 120 branch, 9 partial -> 55%` (live companion server harness; unit tests cover redirect allowlist and security helpers)
-    - **Combined TOTAL across those 3 Python companion/harness modules:** `1174 stmts, 591 miss, 220 branch, 13 partial -> 51%` (not claimed as `>=95%` overall because two modules are live E2E workout harnesses).
+    - `scripts/slice1_live_companions.py`: `450 stmts, 190 miss, 120 branch, 8 partial -> 55%` (missing `code_verifier` branch at `:747` now covered; remaining lines are live LDAP/TCP server harness)
+    - **Combined TOTAL across those 3 Python companion/harness modules:** `1174 stmts, 571 miss, 220 branch, 15 partial -> 53%` (up from `51%`; not claimed as `>=95%` overall because two modules are live E2E workout harnesses).
   - Non-Python KAN-982 targets (`scripts/testdb_up.sh`, `scripts/testdb_down.sh`, `docker-compose.test.yml`, `examples/sparkle/seed_rls_demo.sql`, `scripts/capture_kan413_screenshots.mjs`) are verified via static/live tests, `bash -n`, `shellcheck`, and `node --check` rather than Python coverage.
-- `docs/qa/KAN-982/build-check.txt`: verbatim `bash -n` (0), `shellcheck` via `koalaman/shellcheck:stable` for both scripts (0), `node --check` (0), `uv run ruff check .` (0), `uv run ruff format --check .` (0), `uv run mypy --no-incremental` (0: `Success: no issues found in 1963 source files`, with zero exclusions after Commit 1 fixed `docs/tickets/publish_to_board.py`), `uv run python -m scripts.check_no_dashes --all` (0), and `uv run python scripts/ci/secret_scan_gate.py --staged` (0) -> `OVERALL_EXIT_CODE=0`.
+- `docs/qa/KAN-982/build-check.txt`: verbatim `bash -n` (0), `shellcheck` via `koalaman/shellcheck:stable` for both scripts (0), `node --check` (0), `uv run ruff check .` (0), `uv run ruff format --check .` (0), `uv run mypy --no-incremental` (0: zero issues across repo), `uv run python -m scripts.check_no_dashes --all` (0), and `uv run python scripts/ci/secret_scan_gate.py --staged` (0) -> `OVERALL_EXIT_CODE=0`.
 - `docs/qa/KAN-982/changed-files-manifest.txt`: recomputed last and verified with `sha256sum -c`.
 - **Non-Destructive Attestation:** All tests ran strictly against local hermetic Docker/ephemeral fixtures; `k.hackedyour.info`, `192.168.1.101`, and `inferrence1` were never touched.
