@@ -1,4 +1,4 @@
-$ uv run pytest kanban/tests/ci/test_secret_scan_gate.py scripts/tests/test_ci_workflow.py -q -W error --cov=scripts.ci.secret_scan_gate --cov-branch --cov-report=term-missing
+$ COVERAGE_CORE=ctrace uv run --no-sync pytest -p no:database.testing.pg_harness kanban/tests/ci/test_secret_scan_gate.py scripts/tests/test_ci_workflow.py -q -W error --cov=scripts.ci.secret_scan_gate --cov-branch --cov-report=term-missing
 ...........................................................              [100%]
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
@@ -8,9 +8,9 @@ Name                             Stmts   Miss Branch BrPart  Cover   Missing
 scripts/ci/secret_scan_gate.py     616     18    232     18    96%   225, 299, 410, 510-511, 595->593, 662, 665, 668, 671, 676, 703, 791, 794-795, 906-907, 971->973, 973->956, 1068, 1086
 ----------------------------------------------------------------------------
 TOTAL                              616     18    232     18    96%
-59 passed in 8.30s
-exit 0
+59 passed in 7.63s
+EXIT=0
 
 $ python3 scripts/ci/secret_scan_gate.py --full-history
 SECRET GATE PASSED (full git history): 0 un-allowlisted secrets detected.
-exit 0
+EXIT=0
