@@ -1,0 +1,24 @@
+database/dsn.py: OK
+database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql: OK
+database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql: OK
+database/rls/catalog_inspector.py: OK
+database/session.py: OK
+database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py: OK
+database/tests/test_dsn_file.py: OK
+database/tests/test_p1_14_rls_catalog.py: OK
+database/tests/test_p1_17_models.py: OK
+database/tests/test_p1_17_rls_session.py: OK
+database/tests/test_sec_dbrls_006.py: OK
+database/tests/test_sec_dbrls_011.py: OK
+docs/qa/KAN-922/api-specialist-review.md: OK
+docs/qa/KAN-922/build-check.txt: OK
+docs/qa/KAN-922/git-diff.patch: OK
+docs/qa/KAN-922/message-to-reality-checker.md: OK
+docs/qa/KAN-922/primary-source-excerpts.md: OK
+docs/qa/KAN-922/ui-specialist-review.md: OK
+docs/qa/KAN-922/unit-test-results.txt: OK
+kanban/tests/agents/test_agent_definitions_api.py: OK
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py: OK
+kanban/tests/security/lemmas/test_witness_and_guards.py: OK
+FAILED_COUNT=0
+SHA256SUM_EXIT=0

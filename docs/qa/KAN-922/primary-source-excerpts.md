@@ -1,8 +1,26 @@
 # KAN-922 Primary Source Excerpts
 
-Generated programmatically from disk (`path.read_text().splitlines()`, 1-indexed) on branch `fix/kan922-drift`.
+Generated programmatically from disk (`path.read_text().splitlines()`, 1-indexed) on branch `fix/kan922-r3`.
 
-## 1. database/session.py (L187-L238)
+## 1. database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql (L330-L334)
+```sql
+330: ALTER FUNCTION public.ai_provider_secret(UUID) OWNER TO kanban_migrator;
+331: REVOKE ALL ON FUNCTION public.ai_provider_secret(UUID)
+332:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay;
+333: GRANT EXECUTE ON FUNCTION public.ai_provider_secret(UUID)
+334:     TO kanban_agent_runtime, "agent-runtime", kanban_migrator;
+```
+
+## 2. database/migrations/sql/p6_70_wire_agent_runtime_secret_role.down.sql (L101-L105)
+```sql
+101: ALTER FUNCTION public.ai_provider_secret(UUID) OWNER TO kanban_migrator;
+102: REVOKE ALL ON FUNCTION public.ai_provider_secret(UUID)
+103:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+104: GRANT EXECUTE ON FUNCTION public.ai_provider_secret(UUID)
+105:     TO "agent-runtime", kanban_migrator;
+```
+
+## 3. database/session.py (L187-L238)
 ```python
 187:     _FORBIDDEN_INHERITED_ROLES: frozenset[str] = frozenset(
 188:         {
@@ -58,16 +76,105 @@ Generated programmatically from disk (`path.read_text().splitlines()`, 1-indexed
 238:                     raise RLSRoleViolationError(msg)
 ```
 
-## 2. database/migrations/sql/p6_70_wire_agent_runtime_secret_role.up.sql (L330-L334)
-```sql
-330: ALTER FUNCTION public.ai_provider_secret(UUID) OWNER TO kanban_migrator;
-331: REVOKE ALL ON FUNCTION public.ai_provider_secret(UUID)
-332:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay;
-333: GRANT EXECUTE ON FUNCTION public.ai_provider_secret(UUID)
-334:     TO kanban_agent_runtime, "agent-runtime", kanban_migrator;
+## 4. database/tests/test_sec_dbrls_006.py (L234-L265)
+```python
+234: async def test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime(
+235:     db_session: AsyncSession,
+236: ) -> None:
+237:     """kanban_app has no agent-runtime membership and cannot call ai_provider_secret."""
+238:     ws_id = await _create_workspace(db_session, slug=f"sec006-app-{uuid.uuid4().hex[:6]}")
+239:     admin_uid, _ = await _create_user(db_session, ws_id, display_name="Admin")
+240:     await _seed_role(db_session, ws_id, admin_uid, "WORKSPACE_ADMIN")
+241:     cfg_id = await _seed_provider_config(db_session, ws_id, with_secret=True)
+242: 
+243:     await db_session.execute(text("SET LOCAL SESSION AUTHORIZATION kanban_app"))
+244:     await _bind_gucs(db_session, principal_id=admin_uid, workspace_id=ws_id, aal_level=2)
+245: 
+246:     # 1. Direct call as kanban_app fails permission denied (SQLSTATE 42501)
+247:     with pytest.raises(DBAPIError) as exc_exec:
+248:         async with db_session.begin_nested():
+249:             await db_session.execute(
+250:                 text("SELECT * FROM ai_provider_secret(:cid)"),
+251:                 {"cid": cfg_id},
+252:             )
+253:     _assert_insufficient_privilege(exc_exec.value)
+254: 
+255:     # 2. SET ROLE "agent-runtime" as kanban_app fails permission denied (SQLSTATE 42501)
+256:     with pytest.raises(DBAPIError) as exc_role:
+257:         async with db_session.begin_nested():
+258:             await db_session.execute(text('SET LOCAL ROLE "agent-runtime"'))
+259:     _assert_insufficient_privilege(exc_role.value)
+260: 
+261:     # 3. SET ROLE kanban_agent_runtime as kanban_app fails permission denied (SQLSTATE 42501)
+262:     with pytest.raises(DBAPIError) as exc_login_role:
+263:         async with db_session.begin_nested():
+264:             await db_session.execute(text("SET LOCAL ROLE kanban_agent_runtime"))
+265:     _assert_insufficient_privilege(exc_login_role.value)
 ```
 
-## 3. database/tests/test_p1_17_rls_session.py (L328-L337)
+## 5. database/tests/test_sec_dbrls_006.py (L489-L546)
+```python
+489: async def test_05_agent_runtime_session_factory_read_only_and_secret_unwrap(
+490:     committed_db_session: AsyncSession,
+491:     pg_worker_db: AsyncEngine,
+492:     agent_runtime_session_factory: RLSSessionFactory,
+493: ) -> None:
+494:     """Dedicated kanban_agent_runtime engine enforces non-bypass, read-only, and scoped unwrap."""
+495:     ws_id = await _create_workspace(
+496:         committed_db_session, slug=f"sec006-pool-{uuid.uuid4().hex[:6]}"
+497:     )
+498:     other_ws = await _create_workspace(
+499:         committed_db_session, slug=f"sec006-other-{uuid.uuid4().hex[:6]}"
+500:     )
+501:     rt_pid = await _seed_agent_runtime_principal(committed_db_session, ws_id)
+502:     cfg_id = await _seed_provider_config(
+503:         committed_db_session, ws_id, is_enabled=True, with_secret=True
+504:     )
+505:     await committed_db_session.commit()
+506: 
+507:     # Verify non-bypass role check passes for kanban_agent_runtime
+508:     await agent_runtime_session_factory.verify_non_bypass_role()
+509: 
+510:     assert pg_worker_db is not None
+511:     rt_ctx = RLSContext(
+512:         principal_id=rt_pid,
+513:         workspace_id=ws_id,
+514:         read_only=True,
+515:         credential_workspaces=frozenset({ws_id}),
+516:     )
+517:     async with agent_runtime_session_factory.session(rt_ctx) as rt_sess:
+518:         assert await rt_sess.scalar(text("SELECT current_user")) == "kanban_agent_runtime"
+519:         assert await rt_sess.scalar(text("SHOW transaction_read_only")) == "on"
+520:         rows = (
+521:             await rt_sess.execute(
+522:                 text("SELECT * FROM public.ai_provider_secret(:cid)"), {"cid": cfg_id}
+523:             )
+524:         ).all()
+525:         assert len(rows) == 1
+526: 
+527:         with pytest.raises(DBAPIError) as exc_sel:
+528:             await rt_sess.execute(text("SELECT id FROM public.ai_provider_configs LIMIT 1"))
+529:         assert "permission denied" in str(exc_sel.value).lower()
+530: 
+531:     # Narrowing via empty credential_projects / cross-workspace returns 0 rows
+532:     narrowed_ctx = RLSContext(
+533:         principal_id=rt_pid,
+534:         workspace_id=other_ws,
+535:         read_only=True,
+536:         credential_workspaces=frozenset({other_ws}),
+537:         credential_projects=frozenset(),
+538:         credential_capability_mask=0,
+539:     )
+540:     async with agent_runtime_session_factory.session(narrowed_ctx) as rt_sess_narrow:
+541:         rows_narrow = (
+542:             await rt_sess_narrow.execute(
+543:                 text("SELECT * FROM public.ai_provider_secret(:cid)"), {"cid": cfg_id}
+544:             )
+545:         ).all()
+546:         assert rows_narrow == []
+```
+
+## 6. database/tests/test_p1_17_rls_session.py (L328-L337)
 ```python
 328:         await reader_engine.dispose()
 329: 
@@ -81,7 +188,7 @@ Generated programmatically from disk (`path.read_text().splitlines()`, 1-indexed
 337:         await agent_rt_engine.dispose()
 ```
 
-## 4. database/tests/test_sec_dbrls_011.py (L170-L195)
+## 7. database/tests/test_sec_dbrls_011.py (L170-L195)
 ```python
 170:         # Exploit 2d: verify_non_bypass_role fails closed on empty pg_roles, rolcreaterole,
 171:         # and inherited pg_auth_members roles (e.g., agent-runtime, kanban_agent_runtime)
@@ -111,59 +218,7 @@ Generated programmatically from disk (`path.read_text().splitlines()`, 1-indexed
 195:         await engine.dispose()
 ```
 
-## 5. kanban/tests/agents/test_agent_definitions_api.py (L2088-L2135)
-```python
-2088: async def test_kan922_saved_provider_probe_test_connection_and_gate_worker_unwrap(
-2089:     api_env: ApiEnv,
-2090:     make_user: Callable[..., Awaitable[SeededUser]],
-2091:     monkeypatch: pytest.MonkeyPatch,
-2092:     validation_kek_env: None,
-2093: ) -> None:
-2094:     """E2E: saved probe-models, test-connection, and GateWorkerRunner unwrap via real role."""
-2095:     del validation_kek_env
-2096:     ws_admin = await make_user("kan922_e2e_admin", workspace_role="WORKSPACE_ADMIN")
-2097:     await _as_aal2(api_env, ws_admin)
-2098: 
-2099:     wid = api_env.workspace_id
-2100:     asgi_app: Any = api_env.client._transport.app  # type: ignore[attr-defined]  # noqa: SLF001
-2101:     secret_sf = asgi_app.state.agent_runtime_session_factory
-2102:     assert secret_sf is not None
-2103: 
-2104:     # Confirm the isolated runtime pool genuinely connects as kanban_agent_runtime
-2105:     async with secret_sf.engine.connect() as rt_conn:
-2106:         rt_user = (await rt_conn.execute(text("SELECT current_user"))).scalar_one()
-2107:     assert rt_user == "kanban_agent_runtime"
-2108: 
-2109:     raw_secret = "sk-kan922-live-unwrap-test-token-987654"
-2110:     prov_resp = await api_env.client.post(
-2111:         f"/api/v1/workspaces/{wid}/ai-providers",
-2112:         json={
-2113:             "provider_kind": "openai",
-2114:             "display_name": "KAN-922 Live Unwrap OpenAI",
-2115:             "base_url": "http://10.0.0.9:8000/v1",
-2116:             "model_allowlist": ["kan922-test-model"],
-2117:             "api_key": raw_secret,
-2118:             "is_enabled": True,
-2119:         },
-2120:     )
-2121:     assert prov_resp.status_code == 201, prov_resp.text
-2122:     provider_id = uuid.UUID(prov_resp.json()["id"])
-2123: 
-2124:     ai_cfg_mod = importlib.import_module("kanban.ai_config.service")
-2125:     import httpx as real_httpx  # noqa: PLC0415
-2126: 
-2127:     real_async_client = real_httpx.AsyncClient
-2128:     captured_auth_headers: list[str] = []
-2129: 
-2130:     def _mock_handler(request: real_httpx.Request) -> real_httpx.Response:
-2131:         captured_auth_headers.append(request.headers.get("authorization", ""))
-2132:         return real_httpx.Response(
-2133:             200,
-2134:             json={"data": [{"id": "kan922-test-model"}]},
-2135:         )
-```
-
-## 6. kanban/tests/agents/test_agent_definitions_api.py (L2186-L2233)
+## 8. kanban/tests/agents/test_agent_definitions_api.py (L2186-L2233)
 ```python
 2186: async def _assert_gate_worker_unwrap_and_app_rejection(
 2187:     *,
