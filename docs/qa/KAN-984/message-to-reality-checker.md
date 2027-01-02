@@ -13,7 +13,7 @@ Call `repo_read_file` directly on these artifacts:
 - **Shared fail-closed frontend helpers (`kanban/web/src/features/gates/types.ts:236-269`):**
   - `isHydratedHumanPrincipal(me)`: returns `false` when `me == null` (fixes prior unhydrated `cachedMe === undefined` fail-open!) and when `principal_type`, `type`, or `is_agent` indicates an agent.
   - `canResetReworkBreaker(capabilities)`: returns `true` iff `Array.isArray(capabilities) && capabilities.includes('ADMIN') && capabilities.includes('EDIT') && capabilities.includes('TRANSITION')`. No `issue_permissions` bypass, no `?? ['EDIT', 'TRANSITION']` fallback.
-- **Wired everywhere:** `IssueSurface.tsx` (both banner `:1409` and `IssueHeader` `:2021`), `BoardCard.tsx` (`:231-238`), and `WorkflowStudioPage.tsx` (`:115`).
+- **Wired everywhere:** `IssueSurface.tsx` (both banner `:1407` and `IssueHeader` `:2019`), `BoardCard.tsx` (`:232-238`), and `WorkflowStudioPage.tsx` (`:117`).
 - **Tests:**
   - `IssueSurface.test.tsx`: verifies `['VIEW', 'COMMENT']`, `['VIEW', 'TRANSITION']`, `['VIEW', 'COMMENT', 'EDIT', 'TRANSITION']` (MEMBER without `ADMIN`), and unhydrated `qk.me()` (`undefined`) all **HIDE** `rework-reset-btn` and header `clear-veto-lock-btn-*`; hydrated human with `['VIEW', 'EDIT', 'TRANSITION', 'ADMIN']` **SHOWS** both.
   - `BoardCard.test.tsx`: verifies `['VIEW', 'EDIT', 'TRANSITION']` (no `ADMIN`), omitted `capabilities`, and unhydrated `cachedMe` all **HIDE** `clear-veto-lock-btn-KAN-984`; human with `ADMIN + EDIT + TRANSITION` **SHOWS** it.

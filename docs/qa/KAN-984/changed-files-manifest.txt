@@ -18,7 +18,7 @@ c9145d5769cb2e7f803234d7a962c6a8df62f00f819f06152731107672132154  kanban/web/src
 69dfdb7ca6d110bfb95c828ce5abdc3138e4c91c6dcebbd0a4d65d25f9f5dead  docs/qa/KAN-984/api-specialist-review.md
 a5c98e43ca5bd217b8959dd8fa49922e365eb926541a499e102db3edcd71e96e  docs/qa/KAN-984/build-check.txt
 a649eacf875faed00ab1650bc8e37dd56e6d411ddf49cdf73011729eea287347  docs/qa/KAN-984/git-diff.patch
-fdeed27bda60cb71c249ab2af77c770594813a3a605acdd7475c46c2407c77bb  docs/qa/KAN-984/message-to-reality-checker.md
+5ec8c3d5441f61051310c42bf381a501d13d749fa496a9ebec8be5a90c420ae7  docs/qa/KAN-984/message-to-reality-checker.md
 77f5d12fbb376ae49b066f009ddf7f36271b35fbc3e0c13ff0b60a5cfb0c291a  docs/qa/KAN-984/primary-source-excerpts.md
 d8fe1ea1e3e381908d905b83258e5d81213b0739721164a4feb41f26bc915a52  docs/qa/KAN-984/ui-specialist-review.md
 c5ae642bc61fb29f7e7d8a67e2146ff5795f907e05d4b59defed78ab3ff6e9e9  docs/qa/KAN-984/unit-test-results.txt
