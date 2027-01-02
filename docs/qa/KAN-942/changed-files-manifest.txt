@@ -9,7 +9,7 @@ db0c170b88ed90b49357d4b4c5e3838ecf2b2f64797edd7eea858540700b7355  docs/qa/KAN-94
 bb6ec7d59b62c81258c6baf9662eb93c7bf1a8aaf2a0734206087382b1d2faef  docs/qa/KAN-942/screenshots/admin-link-auditor-desktop-1440x900-light.png
 6ec37dcfc95689e13958ddccc3bb319bb1d8b3593945c8b460901c0a0e0753f3  docs/qa/KAN-942/screenshots/docs-desktop-1440x900-light.png
 23e93df0735b941b5a52224c022bb24b8806f2fa754285e44545c653fee34c47  docs/qa/KAN-942/screenshots/issue-fullscreen-desktop-1440x900-light.png
-4f831b7446bfb6799ce1f7b273d6f0f724be3d79fe91b83e0a5689913ea6a263  docs/qa/KAN-942/ui-specialist-review.md
+742a890897ee98a882018ac381b5ae5e99e7175cdd98dd0645a99354323157ba  docs/qa/KAN-942/ui-specialist-review.md
 5b22da0772eb394732bdd3057b040518841b0e3589c375afb1f09f9d492e081b  docs/qa/KAN-942/unit-test-results.txt
 d79c8388c64c226de2eaa2310ba7d742d6795630ec13d34e58ad7c6bbe0a97fb  kanban/web/src/app/AppShell.test.tsx
 5633041914cf496b1dd582f135436ad7a7793d0b7376da6ee1bd982de34c94a4  kanban/web/src/app/AppShell.tsx

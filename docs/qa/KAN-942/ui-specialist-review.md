@@ -1,23 +1,18 @@
-### UI/UX Specialist Review - KAN-942 (`feat/KAN-942` @ `c167c7be7`)
+# UI/UX Specialist Review: KAN-942 (Round 2, merged HEAD `a053345b2`)
 
-**Scope Inspected:**
-- `docs/qa/KAN-942/git-diff.patch`
-- `docs/qa/KAN-942/primary-source-excerpts.md`
-- `docs/qa/KAN-942/screenshots/admin-lemmas-desktop-1440x900-light.png`
-- `docs/qa/KAN-942/screenshots/docs-desktop-1440x900-light.png`
-- `docs/qa/KAN-942/screenshots/issue-fullscreen-desktop-1440x900-light.png`
+## Audit Scope and Evidence
+Reviewed Round-2 remediation packet for `KAN-942` at merged HEAD `a053345b2` (`a053345b2b25ccd03d0348165acb44b72cb2f60e`).
 
-**Findings:**
-1. **Diff Integrity (`git-diff.patch`):**
-   - Clean, scoped forward patch with zero stale or reverse-diff hunks. Only `AppShell.tsx`, `DocsCenterPage.tsx`, `routes.tsx` (`FullScreenIssueRoute` L2202), and their corresponding tests are modified.
-2. **Breadcrumb Accuracy & Navigation Clarity:**
-   - `admin-lemmas-desktop-1440x900-light.png`: topbar breadcrumb accurately renders `General / Security Lemmas`, matching the active `Security Lemmas` tab below. `computeCurrentSection()` splits `/admin/diagnostics`, `/admin/link-auditor`, and `/admin/lemmas` cleanly.
-   - `issue-fullscreen-desktop-1440x900-light.png`: topbar breadcrumb accurately renders `General / Kanban Core / KAN-1` via the new `/\/issues\/([A-Z][A-Z0-9]*-\d+)\/?$/` matcher placed before the generic `/issues` fallback.
-3. **Document Title Deduplication:**
-   - `DocsCenterPage.tsx`: `formatDocsChapterTitle()` strips embedded brand tokens cleanly so `/docs` resolves to `"Documentation - 👍kanban"` and other chapters resolve to `"Docs - <Title> - 👍kanban"` with a single brand suffix.
-   - `routes.tsx`: `FullScreenIssueRoute` routes titles through `formatDocumentTitle(...)`, yielding `"KAN-999 - Critical Bug Fix - 👍kanban"` and `"KAN-42 - 👍kanban"` when summary is absent.
-4. **Screenshot Hygiene, Whitespace, and Contrast:**
-   - Zero offline or "Reconnecting..." banners across all 3 `1440x900` captures.
-   - Balanced whitespace, crisp WCAG AA contrast, and clear visual hierarchy throughout.
+## Test, Playwright, and Build Verification
+- `docs/qa/KAN-942/unit-test-results.txt`: 8/8 shell/docs test files, 190/190 passed (99.5% Stmts / 97.79% Branch / 100% Funcs / 99.74% Lines), plus 2/2 route test files (`routes.test.tsx`, `routesDeepCoverage.test.tsx`), 70/70 passed, literal `EXIT=0`.
+- `docs/qa/KAN-942/playwright-run.log`: `CONSOLE_ERRORS=0`, `PAGE_ERRORS=0`, `PLAYWRIGHT_EXIT=0`. Live Chromium `page.title()` verified across all 5 routes with `BRAND_COUNT=1`.
+- `docs/qa/KAN-942/build-check.txt`: explicit `typecheck`, `lint`, `build`, and `uv run python -m scripts.check_no_dashes --all` all `EXIT=0` (`OVERALL EXIT=0`).
 
-**Verdict:** **`APPROVED`**
+## Visual Inspection (`docs/qa/KAN-942/screenshots/`, all 5 PNGs)
+- `admin-diagnostics-desktop-1440x900-light.png` - PASS (live `page.title()` readout strip, `BRAND_COUNT=1`, zero offline/reconnecting banners).
+- `admin-link-auditor-desktop-1440x900-light.png` - PASS (live `page.title()` readout strip, `BRAND_COUNT=1`, zero offline/reconnecting banners).
+- `admin-lemmas-desktop-1440x900-light.png` - PASS (live `page.title()` readout strip, `BRAND_COUNT=1`, zero offline/reconnecting banners).
+- `docs-desktop-1440x900-light.png` - PASS (live `page.title()` readout strip, `BRAND_COUNT=1`, zero offline/reconnecting banners).
+- `issue-fullscreen-desktop-1440x900-light.png` - PASS (live `page.title()` readout strip, `BRAND_COUNT=1`, zero offline/reconnecting banners).
+
+Verdict: APPROVED

@@ -1,30 +1,19 @@
-### UI/UX Specialist Review - KAN-941 (`feat/KAN-941` @ `c4a39497a`)
+# UI/UX Specialist Review: KAN-941 (Round 2, merged HEAD `a053345b2`)
 
-**Scope Inspected:**
-- `docs/qa/KAN-941/git-diff.patch`
-- `docs/qa/KAN-941/primary-source-excerpts.md`
-- `docs/qa/KAN-941/screenshots/desktop-1440x900-filter-board.png`
-- `docs/qa/KAN-941/screenshots/mobile-390x844-filter-board-collapsed.png`
-- `docs/qa/KAN-941/screenshots/mobile-390x844-filter-board-expanded.png`
+## Audit Scope and Evidence
+Reviewed Round-2 remediation packet for `KAN-941` at merged HEAD `a053345b2` (`a053345b2b25ccd03d0348165acb44b72cb2f60e`).
 
-**Findings:**
-1. **Desktop Layout & Overlap Prevention (`1440x900`):**
-   - Placeholder `"Search key or summary..."` fits cleanly with ample breathing room inside the search bar.
-   - `.filter-search-form.navigator-search-form` (`min-width: max-content`) and `min-width: 240px` keep the search row cleanly separated from `States: Actionable (3)`, `Filter /`, `Group`, `Sub-group`, and right-aligned `Display`. Zero overlap, clipping, or awkward wrapping.
-2. **Mobile Responsive Collapse (`390x844`):**
-   - Collapsed state shows `Search key or summary...`, `Search` + `Basic | Query`, and `Filters (0) ▼` paired with `Display`. The Backlog column and first card sit comfortably above the fold.
-   - Expanded state flips the indicator to `Filters (0) ▲` and cleanly reveals `States: Actionable (3) ▼`, `Filter /`, `Group: State`, and `Sub-group: None` with proper spacing and zero horizontal overflow.
-3. **Coarse-Pointer Touch Targets (`base.css`):**
-   - `@media (pointer: coarse)` applies `min-width: var(--tap-min, 44px)` and `min-height: var(--tap-min, 44px)` across `.emoji-hint`, `.kb-notif-bell-btn`, `.kb-home-primary-btn`, `.kb-home-secondary-btn`, `.auth-checkbox-label`, and `.auth-agent-footer-copy-btn`, with `.auth-checkbox-input` sized to `20x20px` and `.auth-checkbox-label` flex-aligned.
-   - `.filter-mobile-toggle` also meets `min-height: var(--tap-min, 44px)` below `768px`.
-4. **Accessibility & Semantics:**
-   - `useId()`-backed `id` and semantic `name` attributes are properly wired across `FilterDisplayBar.tsx`, `IssueNavigatorBar.tsx`, and `DocsCenterPage.tsx`.
-   - Mobile toggle declares `aria-expanded` and `aria-controls` targeting the collapsible controls container while preserving DOM order (`searchForm.nextElementSibling === controlsGroup`) via CSS `order`.
-5. **Screenshot Hygiene & Contrast:**
-   - Zero offline or "Reconnecting..." banners across all 3 screenshots.
-   - Crisp WCAG AA contrast and consistent whitespace throughout.
+## Playwright and Build Verification
+- `docs/qa/KAN-941/playwright-run.log`: `status=PASS`, `console_errors=0`, `page_errors=0`, `PLAYWRIGHT_EXIT=0`. Verified `>=44x44px` coarse-pointer tap-target hit boxes across Login, Home, and Board controls with zero horizontal overflow.
+- `docs/qa/KAN-941/build-check.txt`: explicit echoed `typecheck`, `lint`, `build`, and `uv run python -m scripts.check_no_dashes --all` all `EXIT=0`.
 
-**Non-Blocking Note:**
-- `FilterDisplayBar.tsx` retains static `id="group-by-select"` and `id="subgroup-by-select"` to preserve existing test invariants; fine for single-instance board views.
+## Visual Inspection (`docs/qa/KAN-941/screenshots/`, all 7 PNGs)
+- `desktop-1440x900-login.png` - PASS (desktop login, zero offline/reconnecting banners, zero overflow, verified `>=44x44px` hit boxes).
+- `mobile-390x844-login.png` - PASS (mobile login, zero offline/reconnecting banners, zero overflow, verified `>=44x44px` hit boxes).
+- `desktop-1440x900-home.png` - PASS (desktop home, zero offline/reconnecting banners, zero overflow, verified `>=44x44px` hit boxes).
+- `mobile-390x844-home.png` - PASS (mobile home, zero offline/reconnecting banners, zero overflow, verified `>=44x44px` hit boxes).
+- `desktop-1440x900-filter-board.png` - PASS (desktop board filters, zero offline/reconnecting banners, zero overflow, verified `>=44x44px` hit boxes).
+- `mobile-390x844-filter-board-collapsed.png` - PASS (mobile board filters collapsed, zero offline/reconnecting banners, zero overflow, verified `>=44x44px` hit boxes).
+- `mobile-390x844-filter-board-expanded.png` - PASS (mobile board filters expanded, zero offline/reconnecting banners, zero overflow, verified `>=44x44px` hit boxes).
 
-**Verdict:** **`APPROVED`**
+Verdict: APPROVED
