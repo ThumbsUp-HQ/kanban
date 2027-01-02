@@ -1,22 +1,30 @@
 diff --git a/kanban/web/src/features/board/BoardCard.test.tsx b/kanban/web/src/features/board/BoardCard.test.tsx
-index a0a48e069..0d72ecad8 100644
+index a0a48e069..b1023b1ed 100644
 --- a/kanban/web/src/features/board/BoardCard.test.tsx
 +++ b/kanban/web/src/features/board/BoardCard.test.tsx
-@@ -7,6 +7,13 @@ import {
+@@ -1,11 +1,19 @@
+-import { act, fireEvent, render, screen } from '@testing-library/react';
++import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+ import { describe, expect, it, vi } from 'vitest';
++import { apiClient } from '../../api/client.ts';
+ import {
+   draggable,
+   dropTargetForElements,
+ } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
  import { BoardCard, getCardDragData, getCardDropData } from './BoardCard.tsx';
- import type { BoardIssue, BoardPriority } from './boardApi.ts';
- 
+-import type { BoardIssue, BoardPriority } from './boardApi.ts';
++import type { BoardAssignee, BoardIssue, BoardPriority } from './boardApi.ts';
++
 +function fireAnimationEnd(el: Element, animationName: string, eventType: 'animationend' | 'webkitAnimationEnd' = 'animationend'): void {
 +  const ev = Object.assign(new Event(eventType, { bubbles: true }), {
 +    animationName,
 +  });
 +  fireEvent(el, ev);
 +}
-+
+ 
  const baseIssue: BoardIssue = {
    id: 'iss-1',
-   key: 'KAN-142',
-@@ -87,6 +94,11 @@ describe('BoardCard Component', () => {
+@@ -87,6 +95,11 @@ describe('BoardCard Component', () => {
      );
  
      const card = screen.getByTestId('board-card-KAN-142');
@@ -28,7 +36,7 @@ index a0a48e069..0d72ecad8 100644
  
      fireEvent.keyDown(card, { key: 'Enter' });
      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
-@@ -454,11 +466,15 @@ describe('BoardCard Component', () => {
+@@ -454,11 +467,15 @@ describe('BoardCard Component', () => {
        expect(card.getAttribute('data-flip-direction')).toBe('forward');
  
        // Child animationEnd bubbling does NOT clear flipping prematurely
@@ -47,7 +55,7 @@ index a0a48e069..0d72ecad8 100644
        expect(card.className).not.toContain('board-card--flipping');
        expect(card.getAttribute('data-flip-direction')).toBeNull();
  
-@@ -467,14 +483,14 @@ describe('BoardCard Component', () => {
+@@ -467,14 +484,14 @@ describe('BoardCard Component', () => {
        fireEvent.click(keyLink);
        expect(onOpenPeek).toHaveBeenCalledTimes(1);
        expect(card.className).toContain('board-card--flipping-forward');
@@ -64,7 +72,7 @@ index a0a48e069..0d72ecad8 100644
        expect(card.className).not.toContain('board-card--flipping');
  
        // 3. Enter and Space keydown
-@@ -482,7 +498,7 @@ describe('BoardCard Component', () => {
+@@ -482,7 +499,7 @@ describe('BoardCard Component', () => {
        fireEvent.keyDown(card, { key: 'Enter' });
        expect(onOpenPeek).toHaveBeenCalledTimes(1);
        expect(card.className).toContain('board-card--flipping-forward');
@@ -73,7 +81,7 @@ index a0a48e069..0d72ecad8 100644
        expect(card.className).not.toContain('board-card--flipping');
  
        onOpenPeek.mockClear();
-@@ -490,7 +506,7 @@ describe('BoardCard Component', () => {
+@@ -490,7 +507,7 @@ describe('BoardCard Component', () => {
        expect(onOpenPeek).toHaveBeenCalledTimes(1);
        expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
        expect(card.className).toContain('board-card--flipping-forward');
@@ -82,7 +90,7 @@ index a0a48e069..0d72ecad8 100644
        expect(card.className).not.toContain('board-card--flipping');
      });
  
-@@ -518,7 +534,7 @@ describe('BoardCard Component', () => {
+@@ -518,7 +535,7 @@ describe('BoardCard Component', () => {
        expect(card.className).toContain('board-card--flipping-reverse');
        expect(card.getAttribute('data-flip-direction')).toBe('reverse');
        expect(document.activeElement).toBe(card);
@@ -91,7 +99,7 @@ index a0a48e069..0d72ecad8 100644
        expect(card.className).not.toContain('board-card--flipping-reverse');
        expect(card.getAttribute('data-flip-direction')).toBeNull();
  
-@@ -528,27 +544,27 @@ describe('BoardCard Component', () => {
+@@ -528,27 +545,27 @@ describe('BoardCard Component', () => {
        expect(onOpenPeek).toHaveBeenCalledWith(null);
        expect(card.className).toContain('board-card--flipping-reverse');
        expect(document.activeElement).toBe(card);
@@ -123,7 +131,7 @@ index a0a48e069..0d72ecad8 100644
      });
  
      it('clears peek URL with suppressAutoPeek when active card is clicked without onOpenPeek (KAN-581)', () => {
-@@ -659,4 +675,127 @@ describe('BoardCard Component', () => {
+@@ -659,4 +676,541 @@ describe('BoardCard Component', () => {
        expect(card.getAttribute('aria-current')).toBeNull();
      });
    });
@@ -250,12 +258,442 @@ index a0a48e069..0d72ecad8 100644
 +      expect(card.className).not.toContain('board-card--flipping-forward');
 +    });
 +  });
++
++  describe('KAN-926 handle normalization and unified agent display', () => {
++    it('normalizes @alex_rivera, @@double_at, and plain_user handles without double-@ prefix', () => {
++      const normalizedIssue: BoardIssue = {
++        ...baseIssue,
++        key: 'KAN-926',
++        assignees: [
++          { id: 'u-alex', handle: '@alex_rivera' },
++          { id: 'u-double', handle: '@@double_at' },
++          { id: 'u-plain', handle: 'plain_user' },
++          { id: 'u-empty-at', handle: '   @@   ' },
++          { id: 'u-empty-at-name', handle: '   @@   ', display_name: 'Recovered Name' },
++        ],
++      };
++
++      const { container } = render(<BoardCard issue={normalizedIssue} stateGroup="started" />);
++
++      expect(screen.getByText('@alex_rivera')).toBeDefined();
++      expect(screen.getByText('@double_at')).toBeDefined();
++      expect(screen.getByText('@plain_user')).toBeDefined();
++      expect(screen.getByText('@user')).toBeDefined();
++      expect(screen.getByText('@Recovered Name')).toBeDefined();
++      expect(container.textContent).not.toContain('@@');
++    });
++
++    it('renders AGENT display_name with normalized @handle tooltip and zero @@', () => {
++      const agentIssue: BoardIssue = {
++        ...baseIssue,
++        key: 'KAN-926A',
++        assignees: [
++          {
++            id: 'a-qa',
++            is_agent: true,
++            display_name: 'QA Sentinel Bot',
++            handle: '@qasentinelbot',
++          },
++          {
++            id: 'a-only-handle',
++            is_agent: true,
++            handle: '@@bot_only',
++          },
++          {
++            id: 'a-same-handle',
++            is_agent: true,
++            name: '@bot_same',
++            handle: '@bot_same',
++          },
++          {
++            id: 'a-typed-agent',
++            type: 'AGENT',
++            display_name: 'Typed Sentinel',
++            handle: '@@typed_sentinel',
++          } as BoardAssignee,
++        ],
++      };
++
++      const { container } = render(<BoardCard issue={agentIssue} stateGroup="started" />);
++
++      const qaChipText = screen.getByText('QA Sentinel Bot');
++      expect(qaChipText).toBeDefined();
++      expect(qaChipText.closest('.board-card-chip')?.getAttribute('title')).toBe(
++        'QA Sentinel Bot (@qasentinelbot)',
++      );
++      expect(screen.getByText('@bot_only')).toBeDefined();
++      expect(screen.getByText('@bot_same')).toBeDefined();
++      const typedChipText = screen.getByText('Typed Sentinel');
++      expect(typedChipText.closest('.board-card-chip')?.getAttribute('title')).toBe(
++        'Typed Sentinel (@typed_sentinel)',
++      );
++      expect(container.textContent).not.toContain('@@');
++    });
++
++    it('applies valid custom state accent color and supports touch reorder popover actions', () => {
++      const onStateTransition = vi.fn();
++      const onKeyboardMove = vi.fn();
++      const accentedIssue: BoardIssue = {
++        ...baseIssue,
++        state: {
++          id: 'state-started',
++          name: 'In Progress',
++          group: 'started',
++          color_hex: '#12AB34',
++        },
++      };
++
++      render(
++        <BoardCard
++          issue={accentedIssue}
++          stateGroup="started"
++          onStateTransition={onStateTransition}
++          onKeyboardMove={onKeyboardMove}
++          projectStates={[
++            { id: 'state-todo', name: 'To Do', group: 'unstarted', sort_order: 1 },
++            { id: 'state-started', name: 'In Progress', group: 'started', sort_order: 2 },
++          ]}
++        />,
++      );
++
++      const card = screen.getByTestId('board-card-KAN-142');
++      expect(card.style.getPropertyValue('--card-state-accent')).toBe('#12AB34');
++
++      // Open touch popover via quick move button
++      fireEvent.click(screen.getByTestId('board-card-touch-action-KAN-142'));
++      expect(screen.getByTestId('touch-reorder-popover')).toBeDefined();
++
++      // Close via close button
++      fireEvent.click(screen.getByTestId('touch-reorder-close-btn'));
++      expect(screen.queryByTestId('touch-reorder-popover')).toBeNull();
++
++      // Reopen and select a state (triggers onSelectState and onApplyMove)
++      fireEvent.click(screen.getByTestId('board-card-touch-action-KAN-142'));
++      const todoBtn = screen.getByRole('radio', { name: /To Do/i });
++      fireEvent.click(todoBtn);
++      expect(onStateTransition).toHaveBeenCalledWith('KAN-142', 'state-todo');
++      expect(onKeyboardMove).toHaveBeenCalledWith(accentedIssue, 'down');
++
++      // Exercise issue-level aging WIP fields and default projectStates fallback in touch popover
++      const agingIssue: BoardIssue = {
++        ...baseIssue,
++        age_in_current_state_hours: 72,
++        column_p85_age_hours: 24,
++      };
++      render(
++        <BoardCard
++          issue={agingIssue}
++          stateGroup="started"
++          onStateTransition={onStateTransition}
++          onKeyboardMove={onKeyboardMove}
++        />,
++      );
++      expect(screen.getByTestId('aging-wip-KAN-142')).toBeDefined();
++      const touchBtns = screen.getAllByTestId('board-card-touch-action-KAN-142');
++      const secondTouchBtn = touchBtns[1];
++      if (!secondTouchBtn) throw new Error('Missing second touch action button');
++      fireEvent.click(secondTouchBtn);
++      fireEvent.click(screen.getByTestId('touch-rank-top'));
++      fireEvent.click(screen.getByTestId('touch-reorder-apply-btn'));
++      expect(onKeyboardMove).toHaveBeenCalledWith(agingIssue, 'up');
++
++      // Exercise aging warning without hours and state popover fallback branches
++      render(
++        <BoardCard
++          issue={{
++            id: 'iss-bare',
++            key: 'KAN-BARE',
++            summary: 'Bare card',
++            state_id: 'state-started',
++            board_rank: '0000000000000003',
++          }}
++          stateGroup="started"
++          isAgingWarning={true}
++          liveActivity={{
++            sweepSeq: null,
++            sweepPhase: null,
++            tint: 'update',
++            pillLabel: 'Updated',
++            arrived: false,
++            isTtlActive: false,
++          }}
++        />,
++      );
++      expect(screen.getByTestId('aging-wip-KAN-BARE').textContent).toContain('Aging WIP');
++      expect(screen.getByTestId('board-card-live-pill-KAN-BARE').textContent).toBe('Updated');
++      fireEvent.click(screen.getByTestId('board-card-state-btn-KAN-BARE'));
++    });
++
++    it('renders monochrome currentColor SVG priority icons without OS emoji color bleed (KAN-928)', () => {
++      const levels: { slug: string; label: string }[] = [
++        { slug: 'urgent', label: 'Urgent' },
++        { slug: 'high', label: 'High' },
++        { slug: 'medium', label: 'Medium' },
++        { slug: 'low', label: 'Low' },
++      ];
++
++      for (const lvl of levels) {
++        const { unmount } = render(
++          <BoardCard
++            issue={{
++              ...baseIssue,
++              key: `KAN-P-${lvl.slug}`,
++              priority: { id: `p-${lvl.slug}`, label: lvl.label, slug: lvl.slug },
++            }}
++            stateGroup="started"
++          />,
++        );
++
++        const icon = screen.getByTestId(`priority-KAN-P-${lvl.slug}`);
++        expect(icon.getAttribute('data-priority-icon')).toBe(lvl.slug);
++        const svg = icon.querySelector('svg');
++        expect(svg).not.toBeNull();
++        expect(svg?.getAttribute('stroke')).toBe('currentColor');
++        expect(icon.textContent).toBe('');
++        const pill = screen.getByTestId(`priority-pill-KAN-P-${lvl.slug}`);
++        expect(pill.classList.contains(`board-card-priority-pill--${lvl.slug}`)).toBe(true);
++        expect(pill.getAttribute('title')).toBe(`Priority: ${lvl.label}`);
++        unmount();
++      }
++    });
++
++    it('renders tripped veto lock pill, stops card click bubbling, and gates Clear Veto Lock on human admins (KAN-984)', () => {
++      const onOpenPeek = vi.fn();
++      const trippedIssue: BoardIssue = {
++        ...baseIssue,
++        key: 'KAN-984',
++        rework_tripped_at: '2026-12-31T00:00:00Z',
++        rework_rejection_streak: 3,
++        rework_max_attempts: 3,
++        rework_remaining_attempts: 0,
++        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
++      };
++
++      const { rerender } = render(
++        <BoardCard
++          issue={trippedIssue}
++          stateGroup="started"
++          isHumanUser={false}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++
++      const pill = screen.getByTestId('gate-tripped-KAN-984');
++      fireEvent.click(pill);
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // Agent user must NOT see Clear Veto Lock button
++      fireEvent.focus(pill);
++      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
++
++      // Read-only viewer must NOT see Clear Veto Lock button
++      rerender(
++        <BoardCard
++          issue={{ ...trippedIssue, capabilities: ['VIEW'] }}
++          stateGroup="started"
++          isHumanUser={true}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
++      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
++
++      // Human admin sees Clear Veto Lock button and opens ClearVetoLockModal without opening peek
++      rerender(
++        <BoardCard
++          issue={trippedIssue}
++          stateGroup="started"
++          isHumanUser={true}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
++      fireEvent.click(screen.getByTestId('clear-veto-lock-btn-KAN-984'));
++      expect(screen.getByTestId('clear-veto-lock-modal')).toBeDefined();
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // Escape closes modal
++      fireEvent.keyDown(screen.getByTestId('clear-veto-lock-modal'), { key: 'Escape' });
++      expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
++    });
++
++    it('submits POST reset-rework-breaker and clears lock when confirming Clear Veto Lock modal (KAN-984)', async () => {
++      const onVetoLockCleared = vi.fn();
++      const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({ status: 'reset' });
++      const trippedIssue: BoardIssue = {
++        ...baseIssue,
++        key: 'KAN-984',
++        rework_tripped_at: '2026-12-31T00:00:00Z',
++        rework_rejection_streak: 3,
++        rework_max_attempts: 3,
++        rework_remaining_attempts: 0,
++        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
++      };
++
++      render(
++        <BoardCard
++          issue={trippedIssue}
++          stateGroup="started"
++          isHumanUser={true}
++          onVetoLockCleared={onVetoLockCleared}
++        />,
++      );
++
++      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
++      fireEvent.click(screen.getByTestId('clear-veto-lock-btn-KAN-984'));
++      expect(screen.getByTestId('clear-veto-lock-modal')).toBeDefined();
++
++      fireEvent.change(screen.getByTestId('clear-veto-lock-note-input'), {
++        target: { value: 'Root cause resolved' },
++      });
++      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
++
++      await waitFor(() => {
++        expect(postSpy).toHaveBeenCalledWith(
++          '/api/v1/issues/{issue_key}/reset-rework-breaker',
++          expect.objectContaining({
++            params: { issue_key: 'KAN-984' },
++            body: { note: 'Root cause resolved' },
++          }),
++        );
++        expect(onVetoLockCleared).toHaveBeenCalledWith('KAN-984');
++        expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
++      });
++
++      postSpy.mockRestore();
++    });
++  });
++
++  describe('KAN-985 text drag and synthetic post-drag click guard', () => {
++    it('sets draggable="false" on key anchor, summary anchor, and priority icon while preserving href, modifiers, and Enter', () => {
++      const onOpenPeek = vi.fn();
++      render(
++        <BoardCard
++          issue={baseIssue}
++          stateGroup="started"
++          workspaceSlug="acme"
++          projectKey="KAN"
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++
++      const keyLink = screen.getByTestId('board-card-key-KAN-142');
++      const summaryLink = screen.getByTestId('board-card-summary-KAN-142');
++      const priorityIcon = screen.getByTestId('priority-KAN-142');
++
++      expect(keyLink.getAttribute('draggable')).toBe('false');
++      expect(summaryLink.getAttribute('draggable')).toBe('false');
++      expect(priorityIcon.getAttribute('draggable')).toBe('false');
++      expect(keyLink.getAttribute('href')).toBe('/w/acme/p/KAN/issues/KAN-142');
++      expect(summaryLink.getAttribute('href')).toBe('/w/acme/p/KAN/issues/KAN-142');
++
++      // Meta+Click (Cmd+Click) is NOT prevented
++      const metaClick = new MouseEvent('click', {
++        bubbles: true,
++        cancelable: true,
++        button: 0,
++        metaKey: true,
++      });
++      const metaPrevent = vi.spyOn(metaClick, 'preventDefault');
++      summaryLink.dispatchEvent(metaClick);
++      expect(metaPrevent).not.toHaveBeenCalled();
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // Right-click (button 2) is NOT prevented
++      const rightClick = new MouseEvent('click', {
++        bubbles: true,
++        cancelable: true,
++        button: 2,
++      });
++      const rightPrevent = vi.spyOn(rightClick, 'preventDefault');
++      keyLink.dispatchEvent(rightClick);
++      expect(rightPrevent).not.toHaveBeenCalled();
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // Enter key still opens peek
++      fireEvent.keyDown(screen.getByTestId('board-card-KAN-142'), { key: 'Enter' });
++      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
++    });
++
++    it('does not suppress dragstart at the card root and blocks synthetic post-drag click navigation', () => {
++      const onOpenPeek = vi.fn();
++      let capturedOnDragStart: (() => void) | undefined;
++      const mockDraggable: typeof draggable = (opts) => {
++        capturedOnDragStart = opts.onDragStart
++          ? () => {
++              opts.onDragStart?.({
++                location: {} as never,
++                source: {} as never,
++              });
++            }
++          : undefined;
++        return () => {
++          /* cleanup */
++        };
++      };
++
++      render(
++        <BoardCard
++          issue={baseIssue}
++          stateGroup="started"
++          onOpenPeek={onOpenPeek}
++          draggableFactory={mockDraggable}
++        />,
++      );
++
++      const card = screen.getByTestId('board-card-KAN-142');
++      const summaryLink = screen.getByTestId('board-card-summary-KAN-142');
++
++      // 1. dragstart at root is NOT suppressed
++      const dragStartEvent = new Event('dragstart', { bubbles: true, cancelable: true });
++      card.dispatchEvent(dragStartEvent);
++      expect(dragStartEvent.defaultPrevented).toBe(false);
++
++      // Synthetic click immediately after dragstart on summary anchor is suppressed
++      fireEvent.click(summaryLink);
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // 2. Pragmatic DnD onDragStart also blocks synthetic post-drag click on card body
++      expect(capturedOnDragStart).toBeDefined();
++      capturedOnDragStart?.();
++      fireEvent.click(card);
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // 3. New pointerdown resets guard so genuine click opens peek again
++      fireEvent.pointerDown(card);
++      fireEvent.click(card);
++      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
++
++      // 4. Pre-prevented click does not toggle peek
++      onOpenPeek.mockClear();
++      const preventedClick = new MouseEvent('click', { bubbles: true, cancelable: true });
++      preventedClick.preventDefault();
++      card.dispatchEvent(preventedClick);
++      expect(onOpenPeek).not.toHaveBeenCalled();
++    });
++  });
  });
 diff --git a/kanban/web/src/features/board/BoardCard.tsx b/kanban/web/src/features/board/BoardCard.tsx
-index 2388ab4aa..82de0c3ea 100644
+index 2388ab4aa..368937e32 100644
 --- a/kanban/web/src/features/board/BoardCard.tsx
 +++ b/kanban/web/src/features/board/BoardCard.tsx
-@@ -13,6 +13,7 @@ import { useTouchDragSensor } from '../views/useTouchDragSensor.ts';
+@@ -1,18 +1,21 @@
+-import React, { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
++import React, { useContext, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
++import { QueryClientContext } from '@tanstack/react-query';
+ import {
+   draggable,
+   dropTargetForElements,
+ } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+ import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
+ import { UserAvatar } from '../../components/user/UserAvatar.tsx';
+-import type { EmojiKey } from '../../components/emoji/emojiRegistry.ts';
+ import { GateStatusPill } from '../gates/GateStatusPill.tsx';
++import { ClearVetoLockModal } from '../gates/ClearVetoLockModal.tsx';
++import { qk } from '../../api/queryKeys.ts';
+ import { setOpenerElement } from '../drawer/IssueKeyLink.tsx';
+ import { QuickFieldPopover } from '../views/QuickFieldPopover.tsx';
+ import { useTouchDragSensor } from '../views/useTouchDragSensor.ts';
  import { TouchReorderPopover } from '../views/TouchReorderPopover.tsx';
  import type { IssueItem } from '../views/viewsApi.ts';
  import type { BoardAssignee, BoardIssue, BoardPriority, BoardWorkflowState, StateGroup } from './boardApi.ts';
@@ -263,27 +701,157 @@ index 2388ab4aa..82de0c3ea 100644
  
  export interface BoardCardProps {
    issue: BoardIssue;
-@@ -35,6 +36,9 @@ export interface BoardCardProps {
+@@ -35,6 +38,11 @@ export interface BoardCardProps {
    columnP85AgeHours?: number | undefined;
    ageInCurrentStateHours?: number | undefined;
    isAgingWarning?: boolean | undefined;
 +  liveActivity?: CardLiveVisualState | undefined;
 +  onSweepComplete?: ((issueKey: string, seq: number) => void) | undefined;
 +  onArrivalComplete?: ((issueKey: string) => void) | undefined;
++  isHumanUser?: boolean | undefined;
++  onVetoLockCleared?: ((issueKey: string) => void) | undefined;
  }
  
  export function getCardDragData(issue: BoardIssue) {
-@@ -117,6 +121,9 @@ export function BoardCard({
+@@ -76,21 +84,79 @@ function checkIsOverdue(rawDate: string): boolean {
+   return time < Date.now();
+ }
+ 
+-function getPriorityEmojiKind(priority: BoardPriority | null | undefined): EmojiKey | null {
++type PriorityLevel = 'urgent' | 'high' | 'medium' | 'low';
++
++function getPriorityLevel(priority: BoardPriority | null | undefined): PriorityLevel | null {
+   if (!priority) return null;
+   const slug = (priority.slug || priority.label).toLowerCase();
+-  if (slug.includes('urgent')) return 'priorityUrgent';
+-  if (slug.includes('high')) return 'priorityHigh';
+-  if (slug.includes('low')) return 'priorityLow';
+-  return 'priorityMedium';
++  if (slug.includes('urgent')) return 'urgent';
++  if (slug.includes('high')) return 'high';
++  if (slug.includes('low')) return 'low';
++  return 'medium';
++}
++
++function PriorityIcon({ level, label, testId }: { level: PriorityLevel; label: string; testId: string }): JSX.Element {
++  return (
++    <span
++      className="board-card-priority-icon"
++      role="img"
++      aria-label={label}
++      data-testid={testId}
++      data-priority-icon={level}
++      draggable={false}
++    >
++      <svg
++        width="12"
++        height="12"
++        viewBox="0 0 12 12"
++        fill="none"
++        stroke="currentColor"
++        strokeWidth="1.6"
++        strokeLinecap="round"
++        strokeLinejoin="round"
++        aria-hidden="true"
++      >
++        {level === 'urgent' && (
++          <>
++            <path d="M6 1.5L10.5 9.75H1.5L6 1.5Z" />
++            <path d="M6 4.75V7" />
++            <circle cx="6" cy="8.4" r="0.35" fill="currentColor" stroke="none" />
++          </>
++        )}
++        {level === 'high' && (
++          <>
++            <path d="M3 6.25L6 3.25L9 6.25" />
++            <path d="M3 9.5L6 6.5L9 9.5" />
++          </>
++        )}
++        {level === 'medium' && <path d="M2.5 6H9.5" />}
++        {level === 'low' && <path d="M3 4.5L6 7.5L9 4.5" />}
++      </svg>
++    </span>
++  );
++}
++
++export function normalizeHandle(handle: string): string {
++  return handle.trim().replace(/^@+/, '');
+ }
+ 
+ function getAssigneeLabel(a: BoardAssignee): string {
+-  return a.name ?? a.handle ?? 'Agent';
++  const display = a.display_name?.trim();
++  if (display) return display;
++  const name = a.name?.trim();
++  if (name) return name;
++  const cleanHandle = a.handle ? normalizeHandle(a.handle) : '';
++  return cleanHandle ? `@${cleanHandle}` : 'Agent';
+ }
+ 
+ function getUserHandle(a: BoardAssignee): string {
+-  return a.handle ?? a.display_name ?? a.name ?? 'user';
++  for (const candidate of [a.handle, a.display_name, a.name]) {
++    if (typeof candidate === 'string') {
++      const clean = normalizeHandle(candidate);
++      if (clean) return clean;
++    }
++  }
++  return 'user';
+ }
+ 
+ /**
+@@ -117,9 +183,18 @@ export function BoardCard({
    columnP85AgeHours,
    ageInCurrentStateHours,
    isAgingWarning,
 +  liveActivity,
 +  onSweepComplete,
 +  onArrivalComplete,
++  isHumanUser,
++  onVetoLockCleared,
  }: BoardCardProps): JSX.Element {
    const cardRef = useRef<HTMLDivElement | null>(null);
++  const didDragRef = useRef(false);
++  const queryClient = useContext(QueryClientContext);
    const isGatePending = issue.gate_status === 'pending' || Boolean(issue.pending_gate);
-@@ -195,6 +202,28 @@ export function BoardCard({
++  const isReworkTripped = Boolean(issue.rework_tripped_at);
++  const [isClearVetoModalOpen, setIsClearVetoModalOpen] = useState(false);
+   const [isStatePopoverOpen, setIsStatePopoverOpen] = useState(false);
+   const [popoverAnchor, setPopoverAnchor] = useState<DOMRect | null>(null);
+   const [isTouchPopoverOpen, setIsTouchPopoverOpen] = useState(false);
+@@ -153,6 +228,18 @@ export function BoardCard({
+     capabilities.includes('EDIT') ||
+     capabilities.includes('ADMIN');
+ 
++  const cachedMe = queryClient?.getQueryData<{
++    principal_type?: string | null;
++    type?: string | null;
++    is_agent?: boolean | null;
++  }>(qk.me());
++  const isCachedAgent =
++    cachedMe?.principal_type?.toUpperCase() === 'AGENT' ||
++    cachedMe?.type?.toUpperCase() === 'AGENT' ||
++    cachedMe?.is_agent === true;
++  const effectiveIsHumanUser = isHumanUser ?? !isCachedAgent;
++  const canClearVetoLock = effectiveIsHumanUser && canTransition;
++
+   const resolvedStateName =
+     issue.state?.name ??
+     projectStates?.find((s) => s.id === issue.state_id)?.name ??
+@@ -187,6 +274,12 @@ export function BoardCard({
+   };
+ 
+   const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>): void => {
++    if (e.defaultPrevented || didDragRef.current) {
++      e.preventDefault();
++      e.stopPropagation();
++      didDragRef.current = false;
++      return;
++    }
+     // Normal left-click without modifier keys toggles peek drawer in-page
+     if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+       e.preventDefault();
+@@ -195,6 +288,28 @@ export function BoardCard({
      }
    };
  
@@ -312,7 +880,17 @@ index 2388ab4aa..82de0c3ea 100644
    // Synchronize custom state color accent on card container (KAN-383)
    useLayoutEffect(() => {
      const el = cardRef.current;
-@@ -233,8 +262,19 @@ export function BoardCard({
+@@ -225,6 +340,9 @@ export function BoardCard({
+       element: el,
+       canDrag: () => !isGatePending && !isScrollingRef.current,
+       getInitialData: () => getCardDragData(issue),
++      onDragStart: () => {
++        didDragRef.current = true;
++      },
+     });
+ 
+     const cleanupDropTarget = dropTargetFactory({
+@@ -233,8 +351,19 @@ export function BoardCard({
      });
  
      const onNativeAnimationEnd = (e: Event): void => {
@@ -333,7 +911,27 @@ index 2388ab4aa..82de0c3ea 100644
        }
      };
      el.addEventListener('animationend', onNativeAnimationEnd);
-@@ -334,9 +374,15 @@ export function BoardCard({
+@@ -282,6 +411,10 @@ export function BoardCard({
+   };
+ 
+   const handleCardClick = (e: React.MouseEvent<HTMLDivElement>): void => {
++    if (e.defaultPrevented || didDragRef.current) {
++      didDragRef.current = false;
++      return;
++    }
+     const target = e.target as HTMLElement | null;
+     if (
+       target?.closest(
+@@ -325,7 +458,7 @@ export function BoardCard({
+     }
+   };
+ 
+-  const priorityKind = getPriorityEmojiKind(issue.priority);
++  const priorityLevel = getPriorityLevel(issue.priority);
+ 
+   // Overdue style suppressed when completed or cancelled (S7.2 8e)
+   const isOverdue = Boolean(issue.due_date && checkIsOverdue(issue.due_date));
+@@ -334,9 +467,15 @@ export function BoardCard({
    const handleAnimationEnd = (
      e: React.AnimationEvent<HTMLDivElement>,
    ): void => {
@@ -351,7 +949,7 @@ index 2388ab4aa..82de0c3ea 100644
      }
    };
  
-@@ -348,12 +394,25 @@ export function BoardCard({
+@@ -348,12 +487,25 @@ export function BoardCard({
          ? 'board-card--flipping-forward'
          : '';
  
@@ -378,7 +976,7 @@ index 2388ab4aa..82de0c3ea 100644
        data-testid={`board-card-${issue.key}`}
        data-issue-key={issue.key}
        data-state-group={stateGroup}
-@@ -364,6 +423,7 @@ export function BoardCard({
+@@ -364,21 +516,52 @@ export function BoardCard({
        data-dragging={isDragging ? 'true' : undefined}
        data-active={isActive ? 'true' : undefined}
        data-flip-direction={activeFlipDirection ?? undefined}
@@ -386,7 +984,16 @@ index 2388ab4aa..82de0c3ea 100644
        aria-current={isActive ? 'true' : undefined}
        aria-expanded={isActive ? 'true' : 'false'}
        data-drop-target={dropEdge ?? undefined}
-@@ -374,6 +434,29 @@ export function BoardCard({
+       data-touch-lifted={isTouchLifted ? 'true' : undefined}
+       onKeyDown={handleKeyDown}
++      onPointerDown={() => {
++        didDragRef.current = false;
++      }}
++      onDragStart={() => {
++        didDragRef.current = true;
++      }}
+       onClick={handleCardClick}
+       onAnimationEnd={handleAnimationEnd}
        aria-label={`${issue.key} ${issue.summary}`.trim()}
        {...touchHandlers}
      >
@@ -416,10 +1023,148 @@ index 2388ab4aa..82de0c3ea 100644
        <div className="board-card-top">
          <a
            href={canonicalHref}
-@@ -590,6 +673,16 @@ export function BoardCard({
+           className="board-card-key mono"
+           data-testid={`board-card-key-${issue.key}`}
++          draggable={false}
+           onClick={handleAnchorClick}
+         >
+           {issue.key}
+@@ -415,7 +598,24 @@ export function BoardCard({
+               </button>
+             </>
+           )}
+-          {isGatePending && (
++          {isReworkTripped && (
++            <span
++              className="board-card-tripped-pill-guard"
++              onClick={(e) => { e.stopPropagation(); }}
++              onPointerDown={(e) => { e.stopPropagation(); }}
++              onKeyDown={(e) => { e.stopPropagation(); }}
++            >
++              <GateStatusPill
++                status="tripped"
++                issueKey={issue.key}
++                reworkRejectionStreak={issue.rework_rejection_streak}
++                reworkMaxAttempts={issue.rework_max_attempts}
++                canClearVetoLock={canClearVetoLock}
++                onClearVetoLock={() => { setIsClearVetoModalOpen(true); }}
++              />
++            </span>
++          )}
++          {!isReworkTripped && isGatePending && (
+             <GateStatusPill
+               status="pending"
+               pendingGate={issue.pending_gate}
+@@ -424,17 +624,20 @@ export function BoardCard({
+               onCancelGate={onCancelGate}
+             />
+           )}
+-          {!isGatePending &&
++          {!isReworkTripped &&
++            !isGatePending &&
+             (issue.gate_status === 'rejected' ||
+               issue.latest_gate_verdict?.decision === 'reject') && (
+               <GateStatusPill
+                 status="rejected"
+                 latestVerdict={issue.latest_gate_verdict}
+                 issueKey={issue.key}
++                reworkRemainingAttempts={issue.rework_remaining_attempts}
+                 onJumpToComment={onJumpToComment}
+               />
+             )}
+-          {!isGatePending &&
++          {!isReworkTripped &&
++            !isGatePending &&
+             (issue.gate_status === 'approved' ||
+               issue.latest_gate_verdict?.decision === 'approve') && (
+               <GateStatusPill
+@@ -453,19 +656,21 @@ export function BoardCard({
+         href={canonicalHref}
+         className="board-card-summary-link"
+         data-testid={`board-card-summary-${issue.key}`}
++        draggable={false}
+         onClick={handleAnchorClick}
+       >
+         <div className="board-card-summary">{issue.summary}</div>
+       </a>
+ 
+       <div className="board-card-meta">
+-        {priorityKind && (
++        {priorityLevel && (
+           <span
+             className={`board-card-chip board-card-priority-pill board-card-priority-pill--${(issue.priority?.slug ?? 'none').toLowerCase()}`}
+             data-testid={`priority-pill-${issue.key}`}
++            title={`Priority: ${issue.priority?.label ?? priorityLevel}`}
+           >
+-            <EmojiHint
+-              kind={priorityKind}
++            <PriorityIcon
++              level={priorityLevel}
+               label={issue.priority?.label ?? 'Priority'}
+               testId={`priority-${issue.key}`}
+             />
+@@ -477,11 +682,19 @@ export function BoardCard({
+ 
+         {issue.assignees?.map((a, idx) => {
+           const chipKey = a.id || String(idx);
+-          if (a.is_agent) {
++          const isAgent =
++            a.is_agent === true || (a as BoardAssignee & { type?: string }).type === 'AGENT';
++          if (isAgent) {
+             const agentName = getAssigneeLabel(a);
++            const cleanHandle = a.handle ? normalizeHandle(a.handle) : '';
++            const normalizedHandle = cleanHandle ? `@${cleanHandle}` : '';
++            const agentTooltip =
++              normalizedHandle && normalizedHandle !== agentName
++                ? `${agentName} (${normalizedHandle})`
++                : agentName;
+             return (
+-              <span key={chipKey} className="board-card-chip">
+-                <EmojiHint kind="agent" label={agentName} />
++              <span key={chipKey} className="board-card-chip" title={agentTooltip}>
++                <EmojiHint kind="agent" label={agentTooltip} />
+                 <span>{agentName}</span>
+               </span>
+             );
+@@ -498,16 +711,17 @@ export function BoardCard({
+               </span>
+             );
+           }
++          const userHandle = getUserHandle(a);
+           return (
+             <span key={chipKey} className="board-card-chip">
+               <UserAvatar
+                 size="xs"
+                 avatarUrl={a.avatar_url}
+                 displayName={a.display_name ?? a.name}
+-                handle={a.handle}
++                handle={a.handle ? normalizeHandle(a.handle) || undefined : undefined}
+                 principalId={a.id}
+               />
+-              <span>@{getUserHandle(a)}</span>
++              <span>@{userHandle}</span>
+             </span>
+           );
+         })}
+@@ -590,6 +804,31 @@ export function BoardCard({
            }}
          />
        )}
++      {isClearVetoModalOpen && (
++        <ClearVetoLockModal
++          isOpen={isClearVetoModalOpen}
++          issueKey={issue.key}
++          onClose={() => { setIsClearVetoModalOpen(false); }}
++          onCleared={() => {
++            onVetoLockCleared?.(issue.key);
++            if (queryClient) {
++              void queryClient.invalidateQueries({ queryKey: ['issues'] });
++              void queryClient.invalidateQueries({ queryKey: qk.issue(issue.key) });
++            }
++            window.dispatchEvent(new CustomEvent('kb:issue-updated'));
++          }}
++        />
++      )}
 +      {livePillLabel && (
 +        <span
 +          className={`board-card-live-pill ${tintSlug ? `board-card-live-pill--${tintSlug}` : ''}`}
@@ -434,10 +1179,10 @@ index 2388ab4aa..82de0c3ea 100644
    );
  }
 diff --git a/kanban/web/src/features/board/BoardColumn.tsx b/kanban/web/src/features/board/BoardColumn.tsx
-index 6bc20669b..de08733a5 100644
+index 6bc20669b..be491642c 100644
 --- a/kanban/web/src/features/board/BoardColumn.tsx
 +++ b/kanban/web/src/features/board/BoardColumn.tsx
-@@ -5,6 +5,7 @@ import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
+@@ -5,10 +5,12 @@ import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
  import { StateBadge } from '../../components/state/StateBadge.tsx';
  import { BoardCard } from './BoardCard.tsx';
  import type { BoardIssue, BoardWorkflowState, StateGroup } from './boardApi.ts';
@@ -445,7 +1190,12 @@ index 6bc20669b..de08733a5 100644
  
  export interface BoardColumnProps {
    state: BoardWorkflowState;
-@@ -26,6 +27,9 @@ export interface BoardColumnProps {
+   issues: BoardIssue[];
++  totalCount?: number | undefined;
+   workspaceSlug?: string | undefined;
+   projectKey?: string | undefined;
+   draggingKey?: string | null | undefined;
+@@ -26,6 +28,9 @@ export interface BoardColumnProps {
    onStateTransition?: ((issueKey: string, targetStateId: string) => void) | undefined;
    projectStates?: BoardWorkflowState[] | undefined;
    currentUserCapabilities?: string[] | undefined;
@@ -455,7 +1205,15 @@ index 6bc20669b..de08733a5 100644
  }
  
  export function getColumnDropData(stateId: string) {
-@@ -103,6 +107,9 @@ export function BoardColumn({
+@@ -86,6 +91,7 @@ function VirtualCardWrapper({
+ export function BoardColumn({
+   state,
+   issues,
++  totalCount,
+   workspaceSlug,
+   projectKey: propProjectKey,
+   draggingKey,
+@@ -103,6 +109,9 @@ export function BoardColumn({
    onStateTransition,
    projectStates,
    currentUserCapabilities,
@@ -465,7 +1223,69 @@ index 6bc20669b..de08733a5 100644
  }: BoardColumnProps): JSX.Element {
    const pathMatch = /(?:\/projects\/|\/p\/)([^/]+)/.exec(window.location.pathname);
    const projectKey = propProjectKey ?? pathMatch?.[1] ?? 'KAN';
-@@ -289,6 +296,9 @@ export function BoardColumn({
+@@ -111,7 +120,14 @@ export function BoardColumn({
+   const containerRef = useRef<HTMLDivElement | null>(null);
+ 
+   const glyph = STATE_GLYPHS[state.group];
+-  const count = issues.length;
++  const rawStateIssueCount = (state as { issue_count?: number | null }).issue_count;
++  const hasStateIssueCount =
++    typeof rawStateIssueCount === 'number' &&
++    Number.isFinite(rawStateIssueCount) &&
++    rawStateIssueCount >= 0;
++  const count =
++    totalCount ??
++    (hasStateIssueCount ? Math.max(rawStateIssueCount, issues.length) : issues.length);
+   const pendingGateCount = issues.filter(
+     (i) => i.gate_status === 'pending' || Boolean(i.pending_gate),
+   ).length;
+@@ -120,19 +136,30 @@ export function BoardColumn({
+   const isHardWipExceeded = Boolean(state.wip_hard_limit && count >= state.wip_hard_limit);
+   const isWipExceeded = isSoftWipExceeded || isHardWipExceeded;
+ 
+-  let wipLimitNum: number | null = null;
+-  if (state.wip_hard_limit != null) {
+-    wipLimitNum = state.wip_hard_limit;
++  let wipLabel: string | null = null;
++  if (state.wip_soft_limit != null && state.wip_hard_limit != null) {
++    wipLabel = `(WIP ${String(state.wip_soft_limit)} / max ${String(state.wip_hard_limit)})`;
++  } else if (state.wip_hard_limit != null) {
++    wipLabel = `(WIP ${String(state.wip_hard_limit)})`;
+   } else if (state.wip_soft_limit != null) {
+-    wipLimitNum = state.wip_soft_limit;
++    wipLabel = `(WIP ${String(state.wip_soft_limit)})`;
+   }
+-  const wipLabel = wipLimitNum != null ? `(WIP ${String(wipLimitNum)})` : null;
+ 
+   let wipTooltipContent = '';
+   if (isHardWipExceeded) {
+     wipTooltipContent = `Hard WIP limit reached (${String(count)}/${String(state.wip_hard_limit)}) on ${state.name}. Ask a Project Admin to raise the limit or override.`;
+   } else if (isSoftWipExceeded) {
+-    wipTooltipContent = `Soft WIP limit exceeded (${String(count)} / ${String(state.wip_soft_limit)}). Transitions remain allowed.`;
++    wipTooltipContent =
++      state.wip_hard_limit != null
++        ? `Soft WIP limit exceeded (${String(count)} / ${String(state.wip_soft_limit)}, hard max ${String(state.wip_hard_limit)}). Transitions remain allowed.`
++        : `Soft WIP limit exceeded (${String(count)} / ${String(state.wip_soft_limit)}). Transitions remain allowed.`;
++  }
++
++  let wipColumnClass = '';
++  if (isHardWipExceeded) {
++    wipColumnClass = 'board-column--warn board-column--wip-hard';
++  } else if (isSoftWipExceeded) {
++    wipColumnClass = 'board-column--warn board-column--wip-soft';
+   }
+ 
+   // Register column as drop target
+@@ -193,7 +220,7 @@ export function BoardColumn({
+   return (
+     <section
+       ref={colRef}
+-      className={`board-column ${isWipExceeded ? 'board-column--warn' : ''}`}
++      className={`board-column ${wipColumnClass}`.trim()}
+       data-testid={`board-column-${state.id}`}
+       data-state-id={state.id}
+       data-state-name={state.name}
+@@ -289,6 +316,9 @@ export function BoardColumn({
                    onStateTransition={onStateTransition}
                    projectStates={projectStates}
                    currentUserCapabilities={currentUserCapabilities}
@@ -476,10 +1296,18 @@ index 6bc20669b..de08733a5 100644
                </VirtualCardWrapper>
              );
 diff --git a/kanban/web/src/features/board/BoardView.test.tsx b/kanban/web/src/features/board/BoardView.test.tsx
-index 0c96ff0d9..f1b98606b 100644
+index 0c96ff0d9..77c6ec8f1 100644
 --- a/kanban/web/src/features/board/BoardView.test.tsx
 +++ b/kanban/web/src/features/board/BoardView.test.tsx
-@@ -1189,4 +1189,227 @@ describe('BoardView Component', () => {
+@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
+ import { beforeEach, describe, expect, it, vi } from 'vitest';
+ import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+ import * as clientModule from '../../api/client.ts';
++import * as realtimeStatusModule from '../../api/RealtimeStatus.tsx';
+ import { BoardView } from './BoardView.tsx';
+ import * as boardApiModule from './boardApi.ts';
+ import * as gatesModule from '../gates/index.ts';
+@@ -1189,4 +1190,429 @@ describe('BoardView Component', () => {
      );
      expect(screen.getByTestId('board-card-KAN-2').classList.contains('board-card--active')).toBe(false);
    });
@@ -706,9 +1534,211 @@ index 0c96ff0d9..f1b98606b 100644
 +    });
 +    expect(screen.queryByTestId('board-card-sweep-KAN-6')).toBeNull();
 +  });
++
++  describe('KAN-986: Project-wide bulk unlock veto breakers', () => {
++    const lockedIssues: BoardIssue[] = [
++      {
++        id: 'iss-lock-1',
++        key: 'KAN-10',
++        summary: 'Locked issue one',
++        state_id: 'st-todo',
++        board_rank: '0001',
++        rework_rejection_streak: 3,
++        rework_tripped_at: '2026-12-31T18:00:00Z',
++      },
++      {
++        id: 'iss-lock-2',
++        key: 'KAN-11',
++        summary: 'Locked issue two',
++        state_id: 'st-todo',
++        board_rank: '0002',
++        rework_rejection_streak: 4,
++        rework_tripped_at: '2026-12-31T18:05:00Z',
++      },
++      {
++        id: 'iss-open-3',
++        key: 'KAN-12',
++        summary: 'Normal open issue',
++        state_id: 'st-todo',
++        board_rank: '0003',
++        rework_rejection_streak: 0,
++        rework_tripped_at: null,
++      },
++    ];
++
++    it('hides Unlock All button for non-admins, agents, and when lockedCount is 0', () => {
++      // Non-admin MEMBER
++      const { unmount: unmountMember } = renderWithClient(
++        <BoardView
++          projectKey="KAN"
++          states={mockStates}
++          issues={lockedIssues}
++          currentUserCapabilities={['READ', 'EDIT']}
++        />,
++      );
++      expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
++      unmountMember();
++
++      // Admin with zero locked issues
++      const openIssue = lockedIssues[2];
++      if (!openIssue) {
++        throw new Error('Expected open issue fixture');
++      }
++      const { unmount: unmountZero } = renderWithClient(
++        <BoardView
++          projectKey="KAN"
++          states={mockStates}
++          issues={[openIssue]}
++          currentUserCapabilities={['PROJECT_ADMIN']}
++        />,
++      );
++      expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
++      unmountZero();
++
++      // Agent caller with admin capability
++      const agentClient = new QueryClient({
++        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
++      });
++      agentClient.setQueryData(['me'], { principal_type: 'agent', is_agent: true });
++      render(
++        <QueryClientProvider client={agentClient}>
++          <BoardView
++            projectKey="KAN"
++            states={mockStates}
++            issues={lockedIssues}
++            currentUserCapabilities={['PROJECT_ADMIN']}
++          />
++        </QueryClientProvider>,
++      );
++      expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
++    });
++
++    it('opens bulk modal, calls bulk reset endpoint with audit note, announces, and clears locked pills', async () => {
++      const announceSpy = vi.spyOn(realtimeStatusModule, 'announce').mockImplementation(() => {
++        /* no-op */
++      });
++      const apiFetchSpy = vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
++        status: 'reset',
++        project_key: 'KAN',
++        unlocked_count: 2,
++        unlocked_keys: ['KAN-10', 'KAN-11'],
++        skipped_pending_keys: [],
++      });
++
++      renderWithClient(
++        <BoardView
++          projectKey="KAN"
++          states={mockStates}
++          issues={lockedIssues}
++          currentUserCapabilities={['PROJECT_ADMIN']}
++        />,
++      );
++
++      // Locked GateStatusPill indicators must exist before unlock.
++      expect(screen.getByTestId('gate-tripped-KAN-10')).toBeDefined();
++      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
++
++      const unlockBtn = screen.getByTestId('board-unlock-all-vetos-btn');
++      expect(unlockBtn.textContent).toContain('Unlock All (2)');
++      fireEvent.click(unlockBtn);
++
++      const modal = screen.getByTestId('clear-veto-lock-modal');
++      expect(modal.textContent).toContain('Unlock 2 locked tickets in KAN?');
++      expect(modal.textContent).toContain('all eligible locked tickets in this project');
++
++      const noteInput = screen.getByTestId('clear-veto-lock-note-input');
++      fireEvent.change(noteInput, { target: { value: 'CI fixed upstream' } });
++
++      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
++
++      await waitFor(() => {
++        expect(apiFetchSpy).toHaveBeenCalledWith(
++          'POST',
++          '/api/v1/projects/{project_ref}/reset-rework-breakers',
++          {
++            params: { project_ref: 'KAN' },
++            body: { note: 'CI fixed upstream' },
++          },
++        );
++      });
++
++      await waitFor(() => {
++        expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
++        expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
++        expect(screen.queryByTestId('gate-tripped-KAN-10')).toBeNull();
++        expect(screen.queryByTestId('gate-tripped-KAN-11')).toBeNull();
++      });
++
++      expect(announceSpy).toHaveBeenCalledWith('Unlocked 2 tickets');
++    });
++
++    it('shows skipped_pending_keys toast and keeps skipped ticket locked', async () => {
++      const announceSpy = vi.spyOn(realtimeStatusModule, 'announce').mockImplementation(() => {
++        /* no-op */
++      });
++      vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
++        status: 'reset',
++        project_key: 'KAN',
++        unlocked_count: 1,
++        unlocked_keys: ['KAN-10'],
++        skipped_pending_keys: ['KAN-11'],
++      });
++
++      renderWithClient(
++        <BoardView
++          projectKey="KAN"
++          states={mockStates}
++          issues={lockedIssues}
++          currentUserCapabilities={['PROJECT_ADMIN']}
++        />,
++      );
++
++      expect(screen.getByTestId('gate-tripped-KAN-10')).toBeDefined();
++      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
++
++      fireEvent.click(screen.getByTestId('board-unlock-all-vetos-btn'));
++      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
++
++      await waitFor(() => {
++        const toast = screen.getByTestId('board-alert-toast');
++        expect(toast.getAttribute('role')).toBe('alert');
++        expect(toast.textContent).toContain('Unlocked 1 tickets (1 skipped with pending gates)');
++      });
++
++      expect(screen.queryByTestId('gate-tripped-KAN-10')).toBeNull();
++      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
++      expect(announceSpy).toHaveBeenCalledWith('Unlocked 1 tickets');
++    });
++
++    it('renders role=alert error inside bulk modal when API fails and keeps locks intact', async () => {
++      vi.spyOn(clientModule, 'apiFetch').mockRejectedValue(new Error('Bulk reset failed: 500'));
++
++      renderWithClient(
++        <BoardView
++          projectKey="KAN"
++          states={mockStates}
++          issues={lockedIssues}
++          currentUserCapabilities={['PROJECT_ADMIN']}
++        />,
++      );
++
++      fireEvent.click(screen.getByTestId('board-unlock-all-vetos-btn'));
++      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
++
++      await waitFor(() => {
++        const modal = screen.getByTestId('clear-veto-lock-modal');
++        const alertEl = modal.querySelector('[role="alert"]');
++        expect(alertEl).not.toBeNull();
++        expect(alertEl?.textContent).toContain('Bulk reset failed: 500');
++      });
++
++      expect(screen.getByTestId('gate-tripped-KAN-10')).toBeDefined();
++      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
++    });
++  });
  });
 diff --git a/kanban/web/src/features/board/BoardView.tsx b/kanban/web/src/features/board/BoardView.tsx
-index 907833f61..c1cc027a6 100644
+index 907833f61..2b54cb75b 100644
 --- a/kanban/web/src/features/board/BoardView.tsx
 +++ b/kanban/web/src/features/board/BoardView.tsx
 @@ -20,6 +20,7 @@ import {
@@ -719,10 +1749,43 @@ index 907833f61..c1cc027a6 100644
  import './board.css';
  
  export interface BoardViewProps {
-@@ -176,6 +177,18 @@ export function BoardView({
+@@ -77,6 +78,21 @@ export function BoardView({
+   const [dropEdge, setDropEdge] = useState<'top' | 'bottom' | null>(null);
+   const [toastMessage, setToastMessage] = useState<string | null>(null);
+   const [pendingHardWipMove, setPendingHardWipMove] = useState<PendingHardWipMove | null>(null);
++  const [isBulkUnlockOpen, setIsBulkUnlockOpen] = useState(false);
++
++  const { data: cachedMe } = useQuery<{
++    principal_type?: string | null;
++    type?: string | null;
++    is_agent?: boolean | null;
++  } | null>({
++    queryKey: qk.me(),
++    queryFn: () => Promise.resolve(null),
++    enabled: false,
++  });
++  const isHumanUser =
++    cachedMe?.principal_type?.toUpperCase() !== 'AGENT' &&
++    cachedMe?.type?.toUpperCase() !== 'AGENT' &&
++    cachedMe?.is_agent !== true;
+ 
+   const snapBack = gates.useCardSnapBackAnimation();
+ 
+@@ -172,10 +188,28 @@ export function BoardView({
+ 
+   const isAdmin = useMemo(() => {
+     return currentUserCapabilities.some((cap) =>
+-      ['ADMIN', 'PROJECT_ADMIN', 'SERVER_ADMIN'].includes(cap.toUpperCase()),
++      ['ADMIN', 'PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'].includes(cap.toUpperCase()),
      );
    }, [currentUserCapabilities]);
  
++  const lockedCount = useMemo(() => {
++    return issues.filter(
++      (iss) => typeof iss.rework_tripped_at === 'string' && iss.rework_tripped_at.length > 0,
++    ).length;
++  }, [issues]);
++
 +  const {
 +    activityByKey,
 +    markLocalMove,
@@ -738,7 +1801,7 @@ index 907833f61..c1cc027a6 100644
    gates.useGateRealtimeSync({
      client: effectiveRealtimeClient,
      queryClient,
-@@ -287,6 +300,7 @@ export function BoardView({
+@@ -287,6 +321,7 @@ export function BoardView({
  
    const executeMove = useCallback(
      async (moveParams: IssueMoveParams) => {
@@ -746,7 +1809,7 @@ index 907833f61..c1cc027a6 100644
        // Record card position before optimistic state shift
        const cardEl = document.querySelector<HTMLElement>(`[data-issue-key="${moveParams.issueKey}"]`);
        snapBack.recordPosition(moveParams.issueKey, cardEl);
-@@ -356,7 +370,7 @@ export function BoardView({
+@@ -356,7 +391,7 @@ export function BoardView({
          setLocalIssues(previousIssues);
        }
      },
@@ -755,7 +1818,7 @@ index 907833f61..c1cc027a6 100644
    );
  
    const handlePerformMove = useCallback(
-@@ -572,6 +586,7 @@ export function BoardView({
+@@ -572,6 +607,7 @@ export function BoardView({
      }
      const { params } = pendingHardWipMove;
      setPendingHardWipMove(null);
@@ -763,7 +1826,27 @@ index 907833f61..c1cc027a6 100644
  
      void executeMove({
        ...params,
-@@ -623,6 +638,9 @@ export function BoardView({
+@@ -597,6 +633,19 @@ export function BoardView({
+         </div>
+       )}
+ 
++      {isHumanUser && isAdmin && lockedCount >= 1 && (
++        <div className="board-veto-toolbar" data-testid="board-veto-toolbar">
++          <button
++            type="button"
++            className="veto-bulk-unlock-btn"
++            data-testid="board-unlock-all-vetos-btn"
++            onClick={() => { setIsBulkUnlockOpen(true); }}
++          >
++            <span aria-hidden="true">🛑🤖</span> Unlock All ({String(lockedCount)})
++          </button>
++        </div>
++      )}
++
+       <div className="board-lanes" data-testid="board-lanes">
+         {sortedStates.map((st) => {
+           /* v8 ignore next */
+@@ -623,6 +672,9 @@ export function BoardView({
                onStateTransition={handleCardStateTransition}
                projectStates={sortedStates}
                currentUserCapabilities={currentUserCapabilities}
@@ -773,6 +1856,43 @@ index 907833f61..c1cc027a6 100644
              />
            );
          })}
+@@ -637,6 +689,36 @@ export function BoardView({
+           onSubmit={handleHardWipModalSubmit}
+         />
+       )}
++
++      <gates.ClearVetoLockModal
++        isOpen={isBulkUnlockOpen}
++        mode="bulk"
++        projectKey={projectKey}
++        lockedCount={lockedCount}
++        onBulkCleared={(res) => {
++          const unlockedSet = new Set(res.unlocked_keys);
++          setLocalIssues((prev) => {
++            const base = prev ?? issues;
++            return base.map((item) =>
++              unlockedSet.has(item.key)
++                ? {
++                    ...item,
++                    rework_rejection_streak: 0,
++                    rework_tripped_at: null,
++                  }
++                : item,
++            );
++          });
++          void queryClient.invalidateQueries({ queryKey: ['issues', projectKey] });
++          void queryClient.invalidateQueries({ queryKey: ['project-locked-count', projectKey] });
++          announce(`Unlocked ${String(res.unlocked_count)} tickets`);
++          if (res.skipped_pending_keys.length > 0) {
++            const msg = `Unlocked ${String(res.unlocked_count)} tickets (${String(res.skipped_pending_keys.length)} skipped with pending gates)`;
++            setToastMessage(msg);
++          }
++        }}
++        onClose={() => { setIsBulkUnlockOpen(false); }}
++      />
+     </div>
+   );
+ }
 diff --git a/kanban/web/src/features/board/__tests__/useBoardRealtimeActivity.test.tsx b/kanban/web/src/features/board/__tests__/useBoardRealtimeActivity.test.tsx
 new file mode 100644
 index 000000000..059566e31
@@ -1438,10 +2558,57 @@ index 000000000..059566e31
 +  });
 +});
 diff --git a/kanban/web/src/features/board/board.css b/kanban/web/src/features/board/board.css
-index 7f34dd61e..09cbd310b 100644
+index 7f34dd61e..e31928918 100644
 --- a/kanban/web/src/features/board/board.css
 +++ b/kanban/web/src/features/board/board.css
-@@ -318,6 +318,7 @@
+@@ -198,8 +198,15 @@
+   background: var(--warn-bg, rgba(245, 158, 11, 0.05));
+ }
+ 
++.board-column.board-column--wip-soft {
++  border-color: var(--callout-warning-border);
++  border-top-color: var(--state-custom-fg, var(--callout-warning-accent));
++  background: color-mix(in srgb, var(--callout-warning-accent) 6%, var(--surface-card));
++}
++
+ .board-column[style*="--state-custom-fg"],
+ .board-column.board-column--warn[style*="--state-custom-fg"],
++.board-column.board-column--wip-soft[style*="--state-custom-fg"],
+ .board-column.board-column--over[style*="--state-custom-fg"] {
+   border-top-color: var(--state-custom-fg);
+ }
+@@ -274,19 +281,26 @@
+ .board-column-add-workflow-btn {
+   font-size: 11px;
+   font-weight: 500;
+-  color: var(--fg-muted, #94a3b8);
++  background-color: var(--surface-card);
++  color: var(--fg-primary);
+   text-decoration: none;
+   padding: 2px 6px;
+   border-radius: var(--radius-sm, 4px);
+-  border: 1px dashed var(--border-subtle, #30363d);
++  border: 1px dashed var(--border-strong);
++  cursor: pointer;
+   transition: all 120ms ease;
+   white-space: nowrap;
+ }
+ 
+ .board-column-add-workflow-btn:hover {
+-  color: var(--fg-primary, #ffffff);
++  color: var(--fg-primary);
+   border-color: var(--accent-primary);
+-  background: var(--bg-hover, rgba(255, 255, 255, 0.05));
++  background-color: var(--bg-hover);
++}
++
++.board-column-add-workflow-btn:focus-visible {
++  outline: 2px solid var(--focus-ring);
++  outline-offset: 2px;
+ }
+ 
+ .board-column-scroll-area {
+@@ -318,6 +332,7 @@
  }
  
  .board-card {
@@ -1449,7 +2616,38 @@ index 7f34dd61e..09cbd310b 100644
    --card-state-accent: var(--state-unstarted-fg, #3b82f6);
    --card-priority-accent: var(--fg-muted, #94a3b8);
    padding: var(--card-pad, 16px 18px);
-@@ -482,6 +483,8 @@
+@@ -447,25 +462,25 @@
+   --card-state-accent: var(--state-cancelled-fg, #ef4444);
+ }
+ 
+-/* Card Priority Accents (KAN-383) */
++/* Card Priority Accents (KAN-383, KAN-928 semantic tokens) */
+ .board-card[data-priority='urgent'],
+ .board-card.board-card--priority-urgent {
+-  --card-priority-accent: #ef4444;
++  --card-priority-accent: var(--priority-urgent-fg);
+ }
+ 
+ .board-card[data-priority='high'],
+ .board-card.board-card--priority-high {
+-  --card-priority-accent: #f97316;
++  --card-priority-accent: var(--priority-high-fg);
+ }
+ 
+ .board-card[data-priority='medium'],
+ .board-card.board-card--priority-medium {
+-  --card-priority-accent: #3b82f6;
++  --card-priority-accent: var(--priority-medium-fg);
+ }
+ 
+ .board-card[data-priority='low'],
+ .board-card.board-card--priority-low {
+-  --card-priority-accent: #64748b;
++  --card-priority-accent: var(--priority-low-fg);
+ }
+ 
+ .board-card[data-dragging='true'] {
+@@ -482,6 +497,8 @@
  }
  
  .board-card-top {
@@ -1458,7 +2656,7 @@ index 7f34dd61e..09cbd310b 100644
    min-width: 0;
    display: flex;
    align-items: center;
-@@ -623,6 +626,8 @@
+@@ -623,6 +640,8 @@
  }
  
  .board-card-summary-link {
@@ -1467,7 +2665,7 @@ index 7f34dd61e..09cbd310b 100644
    text-decoration: none;
    color: inherit;
    display: block;
-@@ -646,6 +651,8 @@
+@@ -646,6 +665,8 @@
  }
  
  .board-card-meta {
@@ -1476,7 +2674,70 @@ index 7f34dd61e..09cbd310b 100644
    display: flex;
    flex-wrap: wrap;
    align-items: center;
-@@ -875,8 +882,12 @@
+@@ -675,38 +696,48 @@
+   font-weight: 600;
+ }
+ 
+-/* Priority Color Pill Styling (KAN-383) */
++/* Priority Color Pill Styling (KAN-383, KAN-928 WCAG AA tokens) */
+ .board-card-priority-pill {
+   display: inline-flex;
+   align-items: center;
+   gap: 4px;
+-  font-weight: 500;
++  font-weight: 600;
+   border: 1px solid var(--border-subtle);
+   transition: all 120ms ease;
+ }
+ 
+ .board-card-priority-pill--urgent {
+-  color: #ef4444;
+-  background: rgba(239, 68, 68, 0.12);
+-  border-color: rgba(239, 68, 68, 0.28);
++  color: var(--priority-urgent-fg);
++  background: var(--priority-urgent-bg);
++  border-color: var(--priority-urgent-border);
+ }
+ 
+ .board-card-priority-pill--high {
+-  color: #f97316;
+-  background: rgba(249, 115, 22, 0.12);
+-  border-color: rgba(249, 115, 22, 0.28);
++  color: var(--priority-high-fg);
++  background: var(--priority-high-bg);
++  border-color: var(--priority-high-border);
+ }
+ 
+ .board-card-priority-pill--medium {
+-  color: #3b82f6;
+-  background: rgba(59, 130, 246, 0.12);
+-  border-color: rgba(59, 130, 246, 0.28);
++  color: var(--priority-medium-fg);
++  background: var(--priority-medium-bg);
++  border-color: var(--priority-medium-border);
+ }
+ 
+ .board-card-priority-pill--low {
+-  color: #64748b;
+-  background: rgba(100, 116, 139, 0.12);
+-  border-color: rgba(100, 116, 139, 0.28);
++  color: var(--priority-low-fg);
++  background: var(--priority-low-bg);
++  border-color: var(--priority-low-border);
++}
++
++.board-card-priority-icon {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 12px;
++  height: 12px;
++  flex-shrink: 0;
++  color: currentColor;
+ }
+ 
+ .board-card-priority-label {
+@@ -875,8 +906,12 @@
  
  @media (prefers-reduced-motion: reduce) {
    .board-card,
@@ -1489,7 +2750,7 @@ index 7f34dd61e..09cbd310b 100644
    .swimlane-card,
    .board-card:hover {
      animation: none !important;
-@@ -886,6 +897,9 @@
+@@ -886,6 +921,9 @@
      transition-duration: 0.01ms !important;
      transform: none !important;
    }
@@ -1499,7 +2760,7 @@ index 7f34dd61e..09cbd310b 100644
    .board-card-wrapper,
    .board-column,
    .board-card-state-btn,
-@@ -899,3 +913,167 @@
+@@ -899,3 +937,177 @@
      transition-duration: 0.01ms !important;
    }
  }
@@ -1666,6 +2927,16 @@ index 7f34dd61e..09cbd310b 100644
 +  background-image: linear-gradient(var(--callout-danger-bg), var(--callout-danger-bg));
 +  border-color: var(--callout-danger-border);
 +  color: var(--callout-danger-fg);
++}
++
++/* KAN-986: Compact project-wide bulk unlock toolbar */
++.board-veto-toolbar {
++  display: flex;
++  align-items: center;
++  justify-content: flex-end;
++  gap: var(--space-2, 8px);
++  padding: 0 0 var(--space-2, 8px);
++  flex: 0 0 auto;
 +}
 diff --git a/kanban/web/src/features/board/useBoardRealtimeActivity.ts b/kanban/web/src/features/board/useBoardRealtimeActivity.ts
 new file mode 100644
@@ -2601,10 +3872,10 @@ index 000000000..804aad2eb
 +  };
 +}
 diff --git a/kanban/web/src/styles/theme.css b/kanban/web/src/styles/theme.css
-index 0dfa12a68..b7445ea32 100644
+index 0dfa12a68..da37da490 100644
 --- a/kanban/web/src/styles/theme.css
 +++ b/kanban/web/src/styles/theme.css
-@@ -146,6 +146,11 @@
+@@ -146,6 +146,25 @@
    --sticky-orange: #ffedd5;
    --sticky-pink: #fce7f3;
    --sticky-fg: #0f172a;
@@ -2613,10 +3884,34 @@ index 0dfa12a68..b7445ea32 100644
 +  --kb-live-pill-update-bg: rgba(59, 130, 246, 0.08);
 +  --kb-live-pill-update-border: #cbd5e1;
 +  --kb-live-pill-update-fg: #1e293b;
++
++  /* Semantic Priority Tokens (Light, WCAG AA >= 6.1:1, KAN-928) */
++  --priority-urgent-fg: #991b1b;
++  --priority-urgent-bg: #fef2f2;
++  --priority-urgent-border: #fecaca;
++  --priority-high-fg: #9a3412;
++  --priority-high-bg: #fff7ed;
++  --priority-high-border: #fed7aa;
++  --priority-medium-fg: #1d4ed8;
++  --priority-medium-bg: #eff6ff;
++  --priority-medium-border: #bfdbfe;
++  --priority-low-fg: #334155;
++  --priority-low-bg: #f1f5f9;
++  --priority-low-border: #cbd5e1;
  }
  
  [data-theme="dark"] {
-@@ -299,6 +304,11 @@
+@@ -183,6 +202,9 @@
+   --state-started-border: rgba(245, 158, 11, 0.45);
+   --state-completed-border: rgba(16, 185, 129, 0.45);
+   --state-cancelled-border: rgba(239, 68, 68, 0.45);
++  --state-custom-fg: #c4b5fd;
++  --state-custom-bg: rgba(139, 92, 246, 0.16);
++  --state-custom-border: rgba(167, 139, 250, 0.45);
+ 
+   /* Settings Page Semantic Aliases (Dark Mode) */
+   --border-color: #2d333f;
+@@ -299,6 +321,25 @@
    --sticky-orange: #7c2d12;
    --sticky-pink: #831843;
    --sticky-fg: #f9fafb;
@@ -2625,10 +3920,59 @@ index 0dfa12a68..b7445ea32 100644
 +  --kb-live-pill-update-bg: rgba(148, 163, 184, 0.14);
 +  --kb-live-pill-update-border: rgba(148, 163, 184, 0.42);
 +  --kb-live-pill-update-fg: #e2e8f0;
++
++  /* Semantic Priority Tokens (Dark, WCAG AA >= 6.1:1, KAN-928) */
++  --priority-urgent-fg: #fca5a5;
++  --priority-urgent-bg: #450a0a;
++  --priority-urgent-border: rgba(248, 113, 113, 0.45);
++  --priority-high-fg: #fdba74;
++  --priority-high-bg: #431407;
++  --priority-high-border: rgba(251, 146, 60, 0.45);
++  --priority-medium-fg: #93c5fd;
++  --priority-medium-bg: #172554;
++  --priority-medium-border: rgba(96, 165, 250, 0.45);
++  --priority-low-fg: #cbd5e1;
++  --priority-low-bg: #1e293b;
++  --priority-low-border: rgba(148, 163, 184, 0.42);
  }
  
  @media (prefers-color-scheme: dark) {
-@@ -463,6 +473,11 @@
+@@ -337,6 +378,9 @@
+     --state-started-border: rgba(245, 158, 11, 0.45);
+     --state-completed-border: rgba(16, 185, 129, 0.45);
+     --state-cancelled-border: rgba(239, 68, 68, 0.45);
++    --state-custom-fg: #c4b5fd;
++    --state-custom-bg: rgba(139, 92, 246, 0.16);
++    --state-custom-border: rgba(167, 139, 250, 0.45);
+     --bg-accent-subtle: rgba(37, 99, 235, 0.2);
+     --bg-surface-selected: rgba(37, 99, 235, 0.25);
+     --border-accent-subtle: rgba(96, 165, 250, 0.4);
+@@ -356,22 +400,12 @@
+     --brand-primary-hover: #1d4ed8;
+ 
+     /* Settings & Studio Semantic Aliases (System Dark Preference) */
+-    --border-color: #374151;
++    --border-color: #2d333f;
+     --text-primary: #f9fafb;
+-    --text-secondary: #d1d5db;
++    --text-secondary: #9ca3af;
+     --text-muted: var(--fg-muted);
+     --bg-card: var(--surface-card);
+     --bg-card-subtle: rgba(15, 23, 42, 0.5);
+-    --bg-danger-subtle: #4c0519;
+-    --text-danger: #fecdd3;
+-    --border-danger: #3f4756;
+-    --bg-warning-subtle: #713f12;
+-    --text-warning: #fef08a;
+-    --border-warning: #854d0e;
+-    --bg-success-subtle: #064e3b;
+-    --text-success: #34d399;
+-    --border-success: #065f46;
+-    --bg-input: #1f232b;
+     --ok-bg: #047857;
+     --ok-hover: #065f46;
+     --brand-purple: #8b5cf6;
+@@ -463,6 +497,25 @@
      --sticky-orange: #7c2d12;
      --sticky-pink: #831843;
      --sticky-fg: #f9fafb;
@@ -2637,14 +3981,78 @@ index 0dfa12a68..b7445ea32 100644
 +    --kb-live-pill-update-bg: rgba(148, 163, 184, 0.14);
 +    --kb-live-pill-update-border: rgba(148, 163, 184, 0.42);
 +    --kb-live-pill-update-fg: #e2e8f0;
++
++    /* Semantic Priority Tokens (System Dark, WCAG AA >= 6.1:1, KAN-928) */
++    --priority-urgent-fg: #fca5a5;
++    --priority-urgent-bg: #450a0a;
++    --priority-urgent-border: rgba(248, 113, 113, 0.45);
++    --priority-high-fg: #fdba74;
++    --priority-high-bg: #431407;
++    --priority-high-border: rgba(251, 146, 60, 0.45);
++    --priority-medium-fg: #93c5fd;
++    --priority-medium-bg: #172554;
++    --priority-medium-border: rgba(96, 165, 250, 0.45);
++    --priority-low-fg: #cbd5e1;
++    --priority-low-bg: #1e293b;
++    --priority-low-border: rgba(148, 163, 184, 0.42);
    }
  }
  
+@@ -487,6 +540,10 @@
+   --state-cancelled-fg: #991b1b;
+   --state-cancelled-bg: #fef2f2;
+   --state-cancelled-border: #fecaca;
++
++  --state-custom-fg: #7c3aed;
++  --state-custom-bg: rgba(124, 58, 237, 0.12);
++  --state-custom-border: rgba(124, 58, 237, 0.28);
+ }
+ 
+ [data-theme="dark"]:not([hidden]) {
+@@ -509,6 +566,10 @@
+   --state-cancelled-fg: #fca5a5;
+   --state-cancelled-bg: rgba(239, 68, 68, 0.16);
+   --state-cancelled-border: rgba(239, 68, 68, 0.45);
++
++  --state-custom-fg: #c4b5fd;
++  --state-custom-bg: rgba(139, 92, 246, 0.16);
++  --state-custom-border: rgba(167, 139, 250, 0.45);
+ }
+ 
+ @media (prefers-color-scheme: dark) {
+@@ -532,5 +593,9 @@
+     --state-cancelled-fg: #fca5a5;
+     --state-cancelled-bg: rgba(239, 68, 68, 0.16);
+     --state-cancelled-border: rgba(239, 68, 68, 0.45);
++
++    --state-custom-fg: #c4b5fd;
++    --state-custom-bg: rgba(139, 92, 246, 0.16);
++    --state-custom-border: rgba(167, 139, 250, 0.45);
+   }
+ }
 diff --git a/kanban/web/src/styles/tokens.css b/kanban/web/src/styles/tokens.css
-index fbf50014c..0a5e07b3b 100644
+index fbf50014c..8d68d1e5a 100644
 --- a/kanban/web/src/styles/tokens.css
 +++ b/kanban/web/src/styles/tokens.css
-@@ -75,4 +75,21 @@
+@@ -1,7 +1,8 @@
+ :root {
+   /* Typography: Readable technical prose + aligned tabular issue keys */
+-  --font-sans: 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
++  --font-sans: 'Inter Variable', 'Inter Fallback', -apple-system, BlinkMacSystemFont, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+   --font-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
++  --font-emoji: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+   --text-body: 0.9375rem;         /* 15px comfortable prose base */
+   --leading-prose: 1.73;          /* 26px generous breathable line-height */
+ 
+@@ -59,6 +60,7 @@
+   --board-mobile-col-w: min(88%, 360px);
+   --board-mobile-card-pad: 14px;
+   --docs-header-h: 5rem;
++  --save-bar-h: 72px;
+ 
+   /* Canonical Typography Hierarchy (KAN-596) */
+   --type-page-title: 1.5rem;
+@@ -75,4 +77,21 @@
    --type-helper: 0.75rem;
    --type-helper-lh: 1.45;
    --type-code-chip: 0.75rem;
