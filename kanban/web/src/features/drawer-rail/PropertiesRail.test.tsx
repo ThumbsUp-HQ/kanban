@@ -1305,4 +1305,36 @@ describe('PropertiesRail', () => {
       expect(screen.queryByTestId('prop-state-badge')).toBeNull();
     });
   });
+
+  describe('KAN-925 Fail-Closed VIEWER Rail', () => {
+    it.each([
+      ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
+      ['capabilities undefined', undefined],
+    ])('renders zero enabled mutation inputs and zero + Add Parent button for %s', async (_label, caps) => {
+      const readOnlyIssue: IssueDetail = {
+        ...mockIssue,
+        parent: null,
+        capabilities: caps,
+        editable_fields: ['state', 'priority', 'assignees', 'dates', 'cycle_id', 'modules', 'parent_id', 'label_ids', 'custom_fields'],
+      };
+
+      const { container } = render(
+        <PropertiesRail issue={readOnlyIssue} projectMetadata={mockMetadata} />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('prop-state-readonly')).toBeDefined();
+      });
+
+      const enabledControls = container.querySelectorAll('input:not([disabled]), select:not([disabled]), textarea:not([disabled])');
+      expect(enabledControls.length).toBe(0);
+      expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
+      expect(screen.getByTestId('prop-priority-readonly')).toBeDefined();
+      expect(screen.getByTestId('prop-start-date-readonly')).toBeDefined();
+      expect(screen.getByTestId('prop-due-date-readonly')).toBeDefined();
+      const parentRow = container.querySelector('[data-prop="parent"]');
+      expect(parentRow?.textContent).toContain('None');
+    });
+  });
 });
