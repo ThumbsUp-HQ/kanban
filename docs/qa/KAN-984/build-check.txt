@@ -1,12 +1,17 @@
 === TYPECHECK ===
+$ pnpm run typecheck
 
 > @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan984-4e08c4bd/kanban/web
 > tsc -b --noEmit
 
 TYPECHECK_EXIT=0
+
 === LINT (KAN-984 touched files) ===
+$ pnpm exec eslint --max-warnings 0 src/features/drawer/IssueHeader.tsx src/features/drawer/IssueSurface.tsx src/features/drawer-rail/PropertiesRail.tsx src/features/drawer-rail/StatePriorityRows.tsx src/features/gates/GateStatusPill.tsx src/features/gates/ClearVetoLockModal.tsx src/features/gates/useGateRealtimeSync.ts src/features/board/BoardCard.tsx src/features/workflows/WorkflowStudioPage.tsx src/features/board/BoardCard.test.tsx src/features/drawer/IssueSurface.test.tsx src/features/drawer-rail/PropertiesRail.test.tsx src/features/gates/__tests__/GateStatusPill.test.tsx src/features/gates/__tests__/useGateRealtimeSync.test.tsx src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
 LINT_EXIT=0
+
 === BUILD ===
+$ pnpm run build
 
 > @kanban/web@0.1.0 build /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan984-4e08c4bd/kanban/web
 > tsc -b && vite build
@@ -19,14 +24,14 @@ computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
 dist/assets/index-seGmh4OC.css            992.07 kB │ gzip:   138.57 kB
-dist/assets/index-N-SShQWq.js           3,776.29 kB │ gzip: 1,036.09 kB
+dist/assets/index-mXA2MBO3.js           3,776.75 kB │ gzip: 1,036.24 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.82s
+✓ built in 1.53s
 BUILD_EXIT=0
 
 === CHECK_NO_DASHES ===

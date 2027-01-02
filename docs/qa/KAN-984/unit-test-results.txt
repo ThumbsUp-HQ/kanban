@@ -1,15 +1,8 @@
-=== KAN-984 TARGETED VITEST (--coverage) ===
+=== TARGETED VITEST (NO COVERAGE THRESHOLD) ===
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan984-4e08c4bd/kanban/web
-      Coverage enabled with v8
 
- ✓ src/features/gates/__tests__/GateStatusPill.test.tsx (18 tests) 200ms
- ✓ src/features/drawer/IssueHeader.test.tsx (16 tests) 734ms
-Not implemented: navigation to another Document
-Not implemented: navigation to another Document
-Not implemented: navigation to another Document
-Not implemented: navigation to another Document
- ✓ src/features/board/BoardCard.test.tsx (28 tests) 935ms
+ ✓ src/features/gates/__tests__/GateStatusPill.test.tsx (18 tests) 242ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -38,6 +31,9 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Tes
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
+ ✓ src/features/drawer/IssueHeader.test.tsx (16 tests) 751ms
+   ✓ IssueHeader (16)
+     ✓ renders collapse, full-screen toggle, priority, key, access pill and slots 322ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
@@ -59,11 +55,19 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Tes
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/board/BoardCard.test.tsx (28 tests) 987ms
+ ✓ src/features/gates/__tests__/useGateRealtimeSync.test.tsx (20 tests) 515ms
+   ✓ useGateRealtimeSync & handleGateEvent (KB-P5-25) (20)
+     ✓ KAN-919 IssuesWorkspaceRoute lock-and-trailing-refresh, immediate move, and project filter (3)
+       ✓ never aborts in-flight fetch on 9-event burst, fires exactly 1 trailing refresh, moves card immediately, and ignores cross-project events 340ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 9: Error handling (403, 404, network error with Retry) > renders "Could not load <KEY>." and Retry button on network error
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/gates/__tests__/useGateRealtimeSync.test.tsx (20 tests) 443ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -113,6 +117,7 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx (37 tests) 1738ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
@@ -176,6 +181,564 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Spl
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > KAN-58: renders issue-back-to-list-btn in split mode and full mode, navigating back to list cleanly
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > KAN-58: renders issue-back-to-list-btn in split mode and full mode, navigating back to list cleanly
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > transitions state via split-state-select in split mode, calling patchIssue and handling success
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > transitions state via split-state-select in split mode, calling patchIssue and handling success
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > transitions state via header-state-select in drawer mode, calling patchIssue and handling success
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > transitions state via header-state-select in drawer mode, calling patchIssue and handling success
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > reverts state and displays conflict banner when patchIssue rejects with ApiProblem
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > reverts state and displays conflict banner when patchIssue rejects with ApiProblem
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > reverts state and displays error banner when patchIssue rejects with standard Error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > reverts state and displays error banner when patchIssue rejects with standard Error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > renders quick properties bar and allows state change via quick-props-state-select
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > renders quick properties bar and allows state change via quick-props-state-select
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > renders read-only badges in quick properties bar and split header when user is VIEWER
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/workflows/__tests__/WorkflowStudioPage.test.tsx (23 tests) 2020ms
+   ✓ WorkflowStudioPage (KB-P5-24, S14.4) (23)
+     ✓ renders In Review -> Done card with the 3 S14.4 hooks matching wireframe (Mandatory Test Case 1) 302ms
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers IssueSurfaceRoot props: issueId, object_id, and DescriptionSlot override
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers IssueSurfaceRoot props: issueId, object_id, and DescriptionSlot override
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers IssueSurfaceRoot props: issueId, object_id, and DescriptionSlot override
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers IssueSurfaceRoot props: issueId, object_id, and DescriptionSlot override
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers IssueSurfaceRoot props: issueId, object_id, and DescriptionSlot override
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers IssueSurfaceRoot props: issueId, object_id, and DescriptionSlot override
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers IssueSurfaceRoot props: issueId, object_id, and DescriptionSlot override
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers IssueSurfaceRoot props: issueId, object_id, and DescriptionSlot override
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers projectStates matching, non-matching optimistic states, null patchIssue response, and title-only error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers projectStates matching, non-matching optimistic states, null patchIssue response, and title-only error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers projectStates matching, non-matching optimistic states, null patchIssue response, and title-only error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers projectStates matching, non-matching optimistic states, null patchIssue response, and title-only error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers projectStates matching, non-matching optimistic states, null patchIssue response, and title-only error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers empty description preview and fallback project_key in RailSlotWithMeta
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers empty description preview and fallback project_key in RailSlotWithMeta
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > renders drawer when on project issues route with peek but without list layout
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers favorite toggle off, corrupt storage fallback, copy fallbacks, auth/me failure, and description cancel
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers favorite toggle off, corrupt storage fallback, copy fallbacks, auth/me failure, and description cancel
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers favorite toggle off, corrupt storage fallback, copy fallbacks, auth/me failure, and description cancel
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers favorite toggle off, corrupt storage fallback, copy fallbacks, auth/me failure, and description cancel
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers favorite toggle off, corrupt storage fallback, copy fallbacks, auth/me failure, and description cancel
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers favorite toggle off, corrupt storage fallback, copy fallbacks, auth/me failure, and description cancel
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > KAN-379: relocates action toolbar to right column and positions Add comment in activity section in split mode
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers addAssignee returning payload without id and query cache mapping
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers handleAssignToMe error branches: ApiProblem detail/title/message, numeric status, Error, and fallback
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers handleAssignToMe error branches: ApiProblem detail/title/message, numeric status, Error, and fallback
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers handleAssignToMe error branches: ApiProblem detail/title/message, numeric status, Error, and fallback
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers handleAssignToMe error branches: ApiProblem detail/title/message, numeric status, Error, and fallback
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers handleAssignToMe error branches: ApiProblem detail/title/message, numeric status, Error, and fallback
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers handleAssignToMe error branches: ApiProblem detail/title/message, numeric status, Error, and fallback
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers handleAssignToMe error branches: ApiProblem detail/title/message, numeric status, Error, and fallback
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Cross-prefix issue alias normalization > normalizes drawer URL from cross-prefix alias KANBA-119 to canonical KAN-42
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Cross-prefix issue alias normalization > normalizes full screen URL from cross-prefix alias KANBA-119 to canonical KAN-42
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Cross-prefix issue alias normalization > verifies navigate is called with { replace: true } on canonical alias normalization
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders split-section-attachments with PdfAttachmentCard when attachments are present
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > KAN-309: seeds placeholderData from summary items for immediate header/state/priority display and shows issue-description-skeleton during lazy lod=full hydration
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > KAN-309: renders issue-description-skeleton in split mode while description loads
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders tripped rework banner when rework_tripped_at is set
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders tripped rework banner when rework_tripped_at is set
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders tripped rework banner when rework_tripped_at is set
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders tripped rework banner when rework_tripped_at is set
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders tripped rework banner when rework_tripped_at is set
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders tripped rework banner when rework_tripped_at is set
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > clears veto lock via IssueHeader tripped pill click in drawer mode (KAN-984)
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > clears veto lock via IssueHeader tripped pill click in drawer mode (KAN-984)
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > clears veto lock via IssueHeader tripped pill click in drawer mode (KAN-984)
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > hides rework-reset-btn and header Clear Veto Lock button for AGENT principals (KAN-984)
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders amber rework warning banner when rework_remaining_attempts >= 1
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders collapsible workpad section with workpad notes and revision
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders collapsible workpad section with workpad notes and revision
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders collapsible workpad section with workpad notes and revision
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > fetches workpad endpoint when issue.workpad is absent and handles empty or failing responses
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > fetches workpad endpoint when issue.workpad is absent and handles empty or failing responses
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > fetches workpad endpoint when issue.workpad is absent and handles empty or failing responses
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > fetches workpad endpoint when issue.workpad is absent and handles empty or failing responses
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > fetches workpad endpoint when issue.workpad is absent and handles empty or failing responses
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > fetches workpad endpoint when issue.workpad is absent and handles empty or failing responses
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > fetches workpad endpoint when issue.workpad is absent and handles empty or failing responses
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > fetches workpad endpoint when issue.workpad is absent and handles empty or failing responses
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > KAN-561: classifies .svg as image/svg+xml, renders inline MediaViewport, and handles description drop/error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
+An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > Case 1 (positive): [VIEW, COMMENT, EDIT, TRANSITION] retains editable title, description, and state controls
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > Case 2 (negative): VIEWER ([VIEW, COMMENT]) renders zero edit summary, edit description, or state transition controls
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > Case 2 (security): omitted capabilities (undefined) fails closed with zero edit or transition controls
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > Case 3 (edge): [VIEW]-only user sees read-only drawer without comment composer or mutation affordances
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > security: cached issues list placeholderData without capabilities fails closed until full payload loads
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > dismisses idempotently on primary pointerdown + click outside with <6px movement
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > switches ?peek= to a second .board-card without calling onClose or leaving the old drawer stuck
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > switches ?peek= to a second .board-card without calling onClose or leaving the old drawer stuck
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > respects unsaved description edit guard on outside click
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > stays open on whitespace click in mode="full" and mode="split"
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > stays open on whitespace click in mode="full" and mode="split"
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > resets hasOutsideDismissedRef when reopening peek for the same issueKey after whitespace dismiss
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/drawer/IssueSurface.test.tsx (79 tests) 5431ms
+   ✓ IssueSurface (79)
+     ✓ Required Test Case 1: Positive / Zero-remount invariant (1)
+       ✓ maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch 330ms
+     ✓ Live Persistence & Backend Normalization (KANBA-165) (20)
+       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 316ms
+     ✓ getIssueAttachments helper and split-section-attachments (14)
+       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 588ms
+
+ Test Files  7 passed (7)
+      Tests  221 passed (221)
+   Start at  07:48:22
+   Duration  7.67s (tests 47%, environment 29%, import 16%, transform 7%)
+
+TARGETED_VITEST_EXIT=0
+
+=== TARGETED VITEST WITH --coverage (per-file coverage table; repo global 95% threshold expectedly fails on a subset run) ===
+
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan984-4e08c4bd/kanban/web
+      Coverage enabled with v8
+
+ ✓ src/features/gates/__tests__/GateStatusPill.test.tsx (18 tests) 336ms
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 3: Negative / Security (XSS injection in summary & description) > renders malicious payloads as literal text nodes; no script or img elements exist
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/drawer/IssueHeader.test.tsx (16 tests) 1017ms
+   ✓ IssueHeader (16)
+     ✓ renders collapse, full-screen toggle, priority, key, access pill and slots 396ms
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 7: Keyboard shortcuts and focus return > Ctrl+Shift+F toggles mode
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 7: Keyboard shortcuts and focus return > Ctrl+Shift+F toggles mode
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 7: Keyboard shortcuts and focus return > Escape from full returns to drawer, second Escape closes and focus returns to opener
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/board/BoardCard.test.tsx (28 tests) 1223ms
+ ✓ src/features/gates/__tests__/useGateRealtimeSync.test.tsx (20 tests) 667ms
+   ✓ useGateRealtimeSync & handleGateEvent (KB-P5-25) (20)
+     ✓ KAN-919 IssuesWorkspaceRoute lock-and-trailing-refresh, immediate move, and project filter (3)
+       ✓ never aborts in-flight fetch on 9-event burst, fires exactly 1 trailing refresh, moves card immediately, and ignores cross-project events 390ms
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 9: Error handling (403, 404, network error with Retry) > renders "Could not load <KEY>." and Retry button on network error
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > edits and saves Markdown + Mermaid description via PATCH /api/v1/issues/{issue_key}
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > catches 412/428 precondition conflict, preserves draft text, and renders actionable conflict banner
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > catches 412/428 precondition conflict, preserves draft text, and renders actionable conflict banner
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > catches 412/428 precondition conflict, preserves draft text, and renders actionable conflict banner
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > handles Reload Latest and Overwrite actions on conflict banner
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > loads project workflow states and forwards onIssueUpdate when RailSlot is mounted
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > loads project workflow states and forwards onIssueUpdate when RailSlot is mounted
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > renders IssueSurfaceRoot in split mode with new tab link and key
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx (37 tests) 2535ms
+   ✓ PropertiesRail (37)
+     ✓ handles adding and removing assignees 362ms
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers selected text formatting, 428 precondition, network errors, and full mode toggle
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers selected text formatting, 428 precondition, network errors, and full mode toggle
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers selected text formatting, 428 precondition, network errors, and full mode toggle
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers split mode nav toggling, view-only capability, and fullscreen close navigation
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers opener element capture, full mode toggle, non-image paste, and without router assign
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers opener element capture, full mode toggle, non-image paste, and without router assign
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers focus restoration fallbacks and localStorage error branch
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers escape with open popover, empty workflow states, empty markdownUri upload, and fence newlines
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > clicking [aria-label="Insert Mermaid diagram"] twice consecutively produces exact 2-block output
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > calls onClose when split-surface-close-btn is clicked in split mode
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/workflows/__tests__/WorkflowStudioPage.test.tsx (23 tests) 2663ms
+   ✓ WorkflowStudioPage (KB-P5-24, S14.4) (23)
+     ✓ reorders hooks with keyboard Move up and toggles enabled state (Mandatory Test Case 2) 370ms
+     ✓ handles edit hook, detach hook, and AAL2 cancellation without error banners 436ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > KAN-58: renders issue-back-to-list-btn in split mode and full mode, navigating back to list cleanly
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -314,10 +877,6 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Spl
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/workflows/__tests__/WorkflowStudioPage.test.tsx (21 tests) 2268ms
-   ✓ WorkflowStudioPage (KB-P5-24, S14.4) (21)
-     ✓ reorders hooks with keyboard Move up and toggles enabled state (Mandatory Test Case 2) 337ms
-     ✓ handles edit hook, detach hook, and AAL2 cancellation without error banners 397ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Mobile & Split Surface State Controls (KAN-44) > covers handleAssignToMe error branches: ApiProblem detail/title/message, numeric status, Error, and fallback
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
@@ -443,11 +1002,6 @@ An empty string ("") was passed to the src attribute. This may cause the browser
 An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
-stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > covers all remaining corner cases, null fallbacks, and boundary conditions
-Each child in a list should have a unique "key" prop.
-
-Check the render method of `div`. It was passed a child from RoleLabelPicker. See https://react.dev/link/warning-keys for more information.
-
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
@@ -534,520 +1088,45 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer 
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer/IssueSurface.test.tsx (79 tests) 5797ms
+ ✓ src/features/drawer/IssueSurface.test.tsx (79 tests) 6577ms
    ✓ IssueSurface (79)
+     ✓ Required Test Case 1: Positive / Zero-remount invariant (1)
+       ✓ maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch 436ms
      ✓ Live Persistence & Backend Normalization (KANBA-165) (20)
-       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 428ms
-       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 350ms
+       ✓ handles Reload Latest and Overwrite actions on conflict banner 334ms
+       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 498ms
+       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 373ms
      ✓ getIssueAttachments helper and split-section-attachments (14)
-       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 546ms
-stderr | src/features/settings/__tests__/ProjectSettingsPage.test.tsx > ProjectSettingsPage (KANBA-202) > Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) > supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated
-An update to EntityIconPicker inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to EntityIconPicker inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-An update to ProjectSettingsPage inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
- ✓ src/features/settings/__tests__/ProjectSettingsPage.test.tsx (61 tests) 9778ms
-   ✓ ProjectSettingsPage (KANBA-202) (61)
-     ✓ renders project settings page tabs and switches between them 455ms
-     ✓ manages workflow states: list, add with WIP limits, soft > hard validation, reorder up/down, delete 319ms
-     ✓ handles error states on workflow states, priorities, labels, and trash restore 385ms
-     ✓ covers fallback error messages when error object has no message property 390ms
-     ✓ supports full workflow state editing UI, live StateBadge preview, and cache invalidation (KAN-43 Problem 1) 369ms
-     ✓ Project EntityIconPicker & Non-Admin Read-Only Gate (KAN-567) (3)
-       ✓ supports emoji PATCH, picture PUT FormData, DELETE reset to letters, and live kb:project-updated 369ms
-     ✓ KAN-601: 3-Group In-Place IA, Roles Subtitle, AI Onboarding & Embedded Studios (4)
-       ✓ covers custom-fields CSRF cookie sync, icon mutation guards & reset rethrow, standalone cache fallbacks, and priority/state/danger branches 645ms
-     ✓ KAN-860: 14-Tab Help Popovers, HelpDrawer Deep-Links, and Keyboard Accessibility (7)
-       ✓ 14-Tab ? Coverage Matrix: renders non-nested FieldHelpHints across all 14 tabs + Public Share modal and enforces mobile CSS label wrapping 763ms
-       ✓ In-App HelpDrawer Deep-Link Integration: clicking StudioDocLink and More info -> opens real HelpDrawer to exact #header anchors 1000ms
+       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 619ms
 
  Test Files  7 passed (7)
-      Tests  243 passed (243)
-   Start at  07:33:17
-   Duration  16.82s (tests 50%, transform 25%, environment 14%, import 10%, worker 1%)
+      Tests  221 passed (221)
+   Start at  07:48:31
+   Duration  9.05s (tests 54%, environment 26%, import 15%, transform 4%, worker 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |   20.88 |    18.25 |   17.01 |   21.16 |                   
- build             |       0 |        0 |       0 |       0 |                   
-  precompress.ts   |       0 |        0 |       0 |       0 | 7-124             
-  sbom.ts          |       0 |        0 |       0 |       0 | 22-216            
- e2e/support       |       0 |        0 |       0 |       0 |                   
-  annotate.ts      |       0 |        0 |       0 |       0 | 22-280            
-  csp.ts           |       0 |      100 |     100 |       0 | 6                 
-  gateAuditor.ts   |       0 |        0 |       0 |       0 | 10-1007           
-  mockApi.ts       |       0 |        0 |       0 |       0 | 52-228            
-  styleProbe.ts    |       0 |        0 |       0 |       0 | 14-113            
-  test.ts          |       0 |        0 |       0 |       0 | 24-167            
- src               |       0 |        0 |       0 |       0 |                   
-  App.tsx          |       0 |        0 |       0 |       0 | 18-97             
-  vite-env.d.ts    |       0 |        0 |       0 |       0 |                   
- src/api           |   15.74 |     9.36 |   16.66 |   15.85 |                   
-  ...imeStatus.tsx |   10.52 |        0 |    7.14 |   10.81 | 15-28,41,55-113   
-  client.ts        |    24.1 |    20.51 |   29.62 |   24.47 | ...20-476,485-490 
-  optimistic.ts    |   27.27 |        0 |      25 |   27.27 | 33-45             
-  problem.ts       |   43.13 |    25.86 |   18.18 |   43.13 | 50-78,97-125      
-  queryClient.ts   |       0 |        0 |       0 |       0 | 9-13              
-  queryKeys.ts     |   34.61 |        0 |      32 |   34.61 | 7,10-11,19-33     
-  realtime.ts      |   10.09 |     3.53 |    9.89 |   10.13 | ...7-937,949-1259 
- src/app           |    6.28 |     3.61 |    5.29 |    6.54 |                   
-  AppShell.tsx     |    0.87 |        0 |       0 |     0.9 | 84-678            
-  Breadcrumb.tsx   |       0 |        0 |       0 |       0 | 86-476            
-  ...ndPalette.tsx |    0.77 |        0 |       0 |     0.8 | 80-995            
-  HeaderPills.tsx  |    1.81 |        0 |       0 |    1.88 | 53-229            
-  ...tSwitcher.tsx |     4.7 |        0 |    4.16 |    4.87 | 51-275            
-  ...uteContext.ts |     100 |      100 |     100 |     100 |                   
-  ...heetModal.tsx |       0 |        0 |       0 |       0 | 27-107            
-  Sidebar.tsx      |    0.86 |        0 |       0 |     0.9 | ...5-252,272-2117 
-  Topbar.tsx       |    1.33 |        0 |       0 |    1.39 | 49-76,148-814     
-  ...ojectCard.tsx |    2.55 |        0 |       0 |    2.55 | 43-97,109-556     
-  documentTitle.ts |   79.48 |    64.51 |     100 |   81.57 | ...41,53,62,72,79 
-  routes.tsx       |    1.88 |     0.54 |    2.05 |       2 | ...2663,3075-3087 
-  shellPanels.tsx  |   84.61 |     62.5 |     100 |   84.61 | 62,78-79,102      
-  shortcuts.ts     |    78.2 |     62.5 |      90 |   79.22 | ...42,149,157,165 
-  ...eWorkspace.ts |    2.59 |        0 |       0 |    2.66 | 32-33,84-276      
-  ...stemStatus.ts |   69.56 |       40 |      75 |   72.72 | 17-18,50-53,63    
-  ...ojectOrder.ts |    3.07 |        0 |       0 |    3.22 | 25-182            
- src/components    |       0 |        0 |       0 |       0 |                   
-  ...edSection.tsx |       0 |        0 |       0 |       0 |                   
- ...ts/attachments |   58.82 |    49.18 |      50 |   58.82 |                   
-  ...hmentCard.tsx |   58.82 |    49.18 |      50 |   58.82 | 21,30-36,65,76-90 
- ...mponents/emoji |   58.05 |    54.95 |   57.14 |   57.73 |                   
-  EmojiHint.tsx    |   66.66 |    57.14 |   54.16 |   66.38 | ...56,263-264,327 
-  HintPortal.tsx   |   85.71 |    58.33 |     100 |   85.71 | 18,41             
-  ...ojiPicker.tsx |   62.06 |    61.76 |   57.14 |    61.4 | ...79,382,434-447 
-  emojiRegistry.ts |     100 |      100 |     100 |     100 |                   
-  hintTiming.ts    |   39.51 |     36.5 |   54.54 |   39.51 | ...05-208,229-232 
-  positionHint.ts  |      80 |       50 |     100 |      80 | 51-52,57          
- ...ponents/entity |   26.76 |    29.19 |   23.91 |    27.5 |                   
-  EntityAvatar.tsx |   62.74 |     71.6 |   57.14 |      62 | ...96,113,119,190 
-  ...conPicker.tsx |   53.43 |    48.25 |   48.64 |   54.77 | ...98-603,666,704 
-  ...rDropdown.tsx |       0 |        0 |       0 |       0 | 44-255            
-  switcherApi.ts   |       0 |        0 |       0 |       0 | 64-193            
-  ...ceCombobox.ts |    1.62 |        0 |       0 |    1.73 | 53-81,128-403     
- ...mponents/error |       0 |        0 |       0 |       0 |                   
-  ...rrorModal.tsx |       0 |        0 |       0 |       0 | 32-294            
- ...omponents/help |    44.9 |    35.23 |   45.94 |   44.28 |                   
-  ...rHelpHint.tsx |       0 |        0 |       0 |       0 | 36-202            
-  ...dHelpHint.tsx |   74.38 |    54.87 |   73.17 |   73.86 | ...72-384,388-389 
-  ...ioDocLink.tsx |     100 |    88.88 |     100 |     100 | 27                
-  ...ModalHost.tsx |    5.08 |     4.54 |   13.33 |    5.08 | 23-158            
-  ...elpCatalog.ts |     8.1 |        0 |       0 |     8.1 | 289-337,376-393   
- ...mponents/icons |   17.17 |     8.65 |    12.5 |   17.17 |                   
-  KanbanIcons.tsx  |   17.17 |     8.65 |    12.5 |   17.17 | ...1584,1752-1755 
- ...nents/markdown |       0 |      100 |       0 |       0 |                   
-  MermaidBlock.tsx |       0 |      100 |       0 |       0 | 13                
- ...nts/onboarding |    4.54 |        0 |       0 |    4.54 |                   
-  ...SetupCard.tsx |    4.54 |        0 |       0 |    4.54 | 29-249            
- ...nents/security |   11.42 |     11.9 |      20 |   11.76 |                   
-  maskedSecret.ts  |   11.42 |     11.9 |      20 |   11.76 | 20,23,36-111      
- ...mponents/state |   89.36 |    88.23 |     100 |    92.1 |                   
-  StateBadge.tsx   |   89.36 |    88.23 |     100 |    92.1 | 30,97-98          
- src/components/ui |   46.34 |    48.21 |    37.5 |   46.34 |                   
-  BrandMark.tsx    |      25 |        0 |       0 |      25 | 36-41             
-  Callout.tsx      |   78.57 |       80 |     100 |   78.57 | 41,112-113        
-  ...leSnippet.tsx |   38.46 |    36.84 |      25 |   38.46 | 24-33,57          
-  gfmAlerts.ts     |      20 |        0 |       0 |      20 | 27-37             
- ...omponents/user |   65.16 |    49.54 |   69.23 |   65.51 |                   
-  UserAvatar.tsx   |   65.16 |    49.54 |   69.23 |   65.51 | ...35-245,250-253 
- ...ents/workspace |       0 |        0 |       0 |       0 |                   
-  ...paceBadge.tsx |       0 |        0 |       0 |       0 | 27-58             
- src/config        |   66.66 |       50 |     100 |   66.66 |                   
-  storyMode.ts     |   66.66 |       50 |     100 |   66.66 | 12                
- src/dev           |    6.97 |        0 |       0 |    7.53 |                   
-  ...ionsStory.tsx |      20 |        0 |       0 |   22.22 | 34-79             
-  DrawerStory.tsx  |       0 |        0 |       0 |       0 | 7-56              
-  EditorStory.tsx  |    2.81 |        0 |       0 |    3.07 | 51-172            
-  EmojiStory.tsx   |       0 |        0 |       0 |       0 | 14-108            
-  EntityStory.tsx  |       0 |      100 |       0 |       0 | 16-24             
-  IconStory.tsx    |       0 |        0 |       0 |       0 | 12-107            
-  MediaStory.tsx   |   27.27 |        0 |       0 |      30 | 34-46             
-  RailStory.tsx    |      20 |        0 |       0 |      20 | 15-49             
-  ...timeStory.tsx |      20 |      100 |       0 |      20 | 12-25             
-  ...kiesStory.tsx |       0 |        0 |       0 |       0 | 13-107            
-  TokenStory.tsx   |    12.5 |        0 |       0 |    12.5 | 58-232            
- src/editor        |    1.61 |        0 |     0.9 |    1.67 |                   
-  ...ownEditor.tsx |    0.75 |        0 |       0 |    0.75 | 86-748            
-  ...aceFactory.ts |    4.41 |        0 |    4.76 |    4.68 | 50-273            
-  parseMarkdown.ts |    1.49 |        0 |       0 |     1.5 | 14-15,25,73-381   
-  schema.ts        |    5.19 |        0 |       0 |    5.19 | ...97-446,466-528 
-  ...zeMarkdown.ts |       0 |        0 |       0 |       0 | 15-265            
-  ...licePlugin.ts |    2.17 |        0 |       0 |    2.43 | 12-92             
- ...itor/clipboard |   26.05 |    17.54 |      40 |   26.19 |                   
-  ...PastePill.tsx |   65.38 |    47.82 |   64.28 |   65.38 | ...,91-92,102-108 
-  ...nvertPaste.ts |   12.08 |     2.83 |      20 |   12.08 | ...80,289,305-498 
-  ...nDomPruner.ts |   26.66 |    15.52 |   31.57 |   27.09 | ...45,555-557,567 
-  ...pperBypass.ts |     3.8 |        0 |       0 |     3.8 | 86-337            
-  ...ownDensity.ts |    3.84 |        0 |       0 |    3.84 | 34-90             
-  ...PasteUtils.ts |   39.47 |     49.2 |     100 |   39.47 | ...07,112-133,141 
-  trustedTypes.ts  |   53.01 |    53.22 |   66.66 |   53.01 | ...06-352,366,379 
- src/editor/media  |   38.51 |    33.85 |   20.31 |   39.13 |                   
-  ...aLightbox.tsx |      55 |    21.42 |      40 |      55 | ...3-65,73,81-116 
-  ...NodeViews.tsx |       0 |        0 |       0 |       0 | 22-187            
-  ...aViewport.tsx |   44.75 |    47.36 |   16.66 |   46.71 | ...04,310,398-533 
-  ...rlResolver.ts |      75 |    59.37 |     100 |      75 | ...93,127,138,161 
-  panZoomMath.ts   |   31.57 |        0 |   33.33 |   31.57 | 32-85             
-  safeSvg.ts       |   40.74 |    22.85 |   33.33 |   40.99 | ...65,371-394,405 
- ...editor/mermaid |    44.3 |    36.53 |   41.53 |   44.36 |                   
-  ...BlockView.tsx |   36.88 |    38.09 |   40.74 |   36.88 | ...11-397,410-418 
-  elkWorkerShim.ts |       0 |        0 |       0 |       0 | 19-63             
-  ...aid.worker.ts |       0 |        0 |       0 |       0 |                   
-  mermaidClient.ts |   43.43 |    39.13 |   35.29 |   43.43 | ...24,233,271-287 
-  ...idFirewall.ts |    48.7 |    34.86 |   57.14 |   48.85 | ...34-641,651,658 
-  mermaidTheme.ts  |    90.9 |    91.66 |     100 |    90.9 | 34                
- ...editor/sparkle |    2.54 |        0 |       0 |    2.63 |                   
-  ...tionPlugin.ts |    1.98 |        0 |       0 |    2.02 | 46-93,137-753     
-  ...layPortal.tsx |       0 |        0 |       0 |       0 | 40-140            
-  ...MenuMatrix.ts |    6.81 |        0 |       0 |    7.31 | 53-116,128-161    
-  index.ts         |       0 |      100 |     100 |       0 | 5                 
-  sparkleClient.ts |    3.27 |        0 |       0 |    3.41 | 65-331            
-  ...kleMachine.ts |    3.38 |        0 |       0 |    3.44 | 76-240            
- ...features/about |       0 |        0 |       0 |       0 |                   
-  AboutPage.tsx    |       0 |        0 |       0 |       0 | 22-522            
-  aboutApi.ts      |       0 |      100 |       0 |       0 | 53-58             
- ...eatures/access |    0.67 |        0 |       0 |    0.67 |                   
-  ...orPopover.tsx |       0 |        0 |       0 |       0 | 45-526            
-  ...chControl.tsx |       0 |        0 |       0 |       0 | 29-129            
-  ...cessModal.tsx |    0.89 |        0 |       0 |     0.9 | 64-595            
-  ...Inspector.tsx |    2.56 |        0 |       0 |    2.56 | 23-122            
- ...s/achievements |   16.15 |     8.92 |   10.68 |   16.83 |                   
-  ...ToastHost.tsx |    3.57 |        0 |       0 |    3.57 | 46-342            
-  ...CardFrame.tsx |       4 |        0 |       0 |       4 | 26-94             
-  TrophyCard.tsx   |    4.34 |        0 |       0 |    4.65 | 46-349            
-  ...YardPanel.tsx |     4.4 |        0 |       0 |    4.89 | 60-654            
-  ...vementsApi.ts |       0 |      100 |       0 |       0 | 76-89             
-  ...nreadStore.ts |      25 |    19.04 |   11.11 |   25.92 | 30-74             
-  ...etryClient.ts |   59.74 |       40 |      75 |   59.74 | ...56-158,171-185 
-  ...metryTypes.ts |      20 |        0 |       0 |      20 | 72-76             
-  ...onObserver.ts |   24.61 |    37.14 |   33.33 |      25 | 48,76-166         
- ...tures/activity |   13.14 |    10.78 |    7.58 |   13.21 |                   
-  ...yEventRow.tsx |    0.93 |        0 |       0 |    0.94 | 29-429            
-  ...tySection.tsx |     0.4 |        0 |       0 |     0.4 | 51-708            
-  CommentCard.tsx  |       0 |        0 |       0 |       0 | 39-324            
-  ...tComposer.tsx |    0.31 |        0 |       0 |    0.33 | 52-883            
-  ...hmentCard.tsx |       0 |        0 |       0 |       0 |                   
-  ...wnPreview.tsx |    43.8 |    34.09 |   48.38 |   44.62 | ...47,858,882-884 
-  activityApi.ts   |    7.35 |     4.54 |    6.25 |     7.4 | ...47-348,360-502 
- ...features/admin |    0.76 |        0 |       0 |    0.78 |                   
-  ...icsStudio.tsx |    0.79 |        0 |       0 |     0.8 | 220-1129          
-  ...LinksPage.tsx |       0 |        0 |       0 |       0 |                   
-  ...dioSubnav.tsx |    1.28 |        0 |       0 |    1.29 | 44-260            
-  ...torStudio.tsx |    0.87 |        0 |       0 |    0.88 | 126-906           
-  ...licyPanel.tsx |    0.78 |        0 |       0 |    0.85 | 74-519            
-  ...mmaStudio.tsx |    0.47 |        0 |       0 |    0.48 | 57-1046           
- ...s/admin-agents |   12.17 |     6.41 |    8.43 |   12.06 |                   
-  ...torDrawer.tsx |    2.02 |     0.55 |    2.08 |    1.36 | 55-742,787        
-  ...tudioPage.tsx |    37.7 |    31.81 |      20 |   41.81 | ...,92-99,128-316 
-  ...tionModal.tsx |    6.06 |     4.25 |   14.28 |    3.44 | 24-71,222         
-  ...nitionsApi.ts |   28.57 |       50 |   16.66 |   28.57 | 92-132            
-  cliPolicy.ts     |   13.63 |        0 |       0 |      15 | 27-74             
- ...tures/admin-ai |    8.29 |     2.76 |    5.71 |     8.5 |                   
-  ...dgetModal.tsx |    2.53 |     2.17 |    5.55 |    1.35 | 34-346,407        
-  ...torDrawer.tsx |    1.41 |     0.21 |    1.75 |    1.15 | 62-1482,1525,1530 
-  AiStudioPage.tsx |   24.43 |    11.53 |    8.51 |   27.04 | ...46-285,320-621 
-  aiAdminApi.ts    |    9.09 |     3.79 |   11.11 |   11.11 | 74-240,251-288    
- ...res/admin-auth |    0.74 |        0 |       0 |    0.81 |                   
-  ...torDrawer.tsx |    0.38 |        0 |       0 |    0.42 | 68-2085           
-  AuthCardRow.tsx  |       0 |        0 |       0 |       0 | 42-188            
-  ...tudioPage.tsx |    0.22 |        0 |       0 |    0.25 | 48-1402           
-  ...tedBanner.tsx |   18.75 |        0 |       0 |   18.75 | 28-89             
-  adminAuthApi.ts  |    1.75 |        0 |       0 |    1.96 | 152-391           
-  cardRank.ts      |    2.77 |        0 |       0 |    2.94 | 18-74             
- .../admin-imports |       0 |        0 |       0 |       0 |                   
-  ...ortStudio.tsx |       0 |        0 |       0 |       0 | 32-1005           
-  ...eImportApi.ts |       0 |        0 |       0 |       0 | 40-100            
- .../admin-runners |       0 |        0 |       0 |       0 |                   
-  ...okenModal.tsx |       0 |        0 |       0 |       0 | 25-291            
-  ...tudioPage.tsx |       0 |        0 |       0 |       0 | 21-354            
-  ...rsAdminApi.ts |       0 |        0 |       0 |       0 | 37-58             
- ...ures/analytics |       0 |        0 |       0 |       0 |                   
-  ...yticsPage.tsx |       0 |        0 |       0 |       0 | 27-281            
- ...alytics/charts |       0 |        0 |       0 |       0 |                   
-  ...gWipChart.tsx |       0 |        0 |       0 |       0 | 20-253            
-  CfdAreaChart.tsx |       0 |        0 |       0 |       0 | 14-320            
-  ...downChart.tsx |       0 |        0 |       0 |       0 | 22-232            
-  ...tterChart.tsx |       0 |        0 |       0 |       0 | 22-265            
-  ...ecastCard.tsx |       0 |        0 |       0 |       0 | 18-51             
- src/features/auth |     1.5 |     0.11 |    0.45 |    1.57 |                   
-  ...ardButton.tsx |       0 |        0 |       0 |       0 | 7-48              
-  AuthContext.tsx  |   12.06 |     3.84 |      10 |    12.5 | 63-164,182        
-  ...LoginForm.tsx |       0 |        0 |       0 |       0 | 23-111            
-  ...isclosure.tsx |       0 |        0 |       0 |       0 | 18-131            
-  LoginPage.tsx    |       0 |        0 |       0 |       0 | 37-641            
-  ...actorStep.tsx |       0 |        0 |       0 |       0 | 40-518            
-  ...ClaimPage.tsx |    1.22 |        0 |       0 |    1.26 | 50-1001           
-  authApi.ts       |       0 |        0 |       0 |       0 | 58-398            
-  authBroadcast.ts |       5 |        0 |       0 |       5 | 20-101            
-  ...ssionGuard.ts |     2.2 |        0 |       0 |    2.24 | 78-507            
-  webauthn.ts      |    2.32 |        0 |       0 |    2.43 | 11-201,218-261    
- ...features/board |   56.52 |    53.99 |   49.72 |   56.92 |                   
+All files          |   93.93 |    91.02 |   92.81 |   93.88 |                   
+ board             |   97.87 |    93.91 |   93.33 |   97.78 |                   
   BoardCard.tsx    |   97.87 |    93.91 |   93.33 |   97.78 | 604-606,815-816   
-  BoardColumn.tsx  |   66.12 |    54.23 |   46.66 |   66.12 | ...75,191,265-334 
-  BoardView.tsx    |   27.41 |    15.27 |   22.05 |   28.39 | ...28-642,667-720 
-  ...rideModal.tsx |    6.45 |        0 |       0 |    6.45 | 24-110            
-  boardApi.ts      |   36.25 |    23.27 |   16.66 |   36.36 | ...63-164,205-355 
-  ...tionalRank.ts |   14.81 |        0 |       0 |   13.46 | 19-108            
-  ...meActivity.ts |   64.24 |    55.98 |   76.47 |   64.32 | ...99-902,910-916 
- ...tures/calendar |    0.79 |        0 |       0 |    0.89 |                   
-  CalendarView.tsx |     0.5 |        0 |       0 |    0.57 | 37-571            
-  calendarGrid.ts  |    1.85 |        0 |       0 |    1.96 | 27-155            
- .../custom-fields |   14.05 |     12.4 |    7.37 |   14.26 |                   
-  ...ionEditor.tsx |   26.73 |    29.42 |    9.82 |   27.09 | ...5,863,913-2631 
-  ...ieldValue.tsx |    1.76 |        0 |       0 |    1.83 | 33-385            
-  ...ilSection.tsx |    1.38 |        0 |       0 |    1.48 | 46,60-979         
-  ...ldsStudio.tsx |       0 |        0 |       0 |       0 | 15                
-  ...ovalPanel.tsx |       0 |        0 |       0 |       0 | 34-489            
-  ...ionMatrix.tsx |   41.66 |    19.23 |      20 |   45.45 | 84-87,124-180     
-  ...etGallery.tsx |   58.33 |    46.87 |   44.44 |   56.52 | ...1-53,58,86,189 
-  api.ts           |    3.33 |        0 |   10.52 |    3.48 | 170-210,221-519   
-  presets.ts       |     100 |      100 |     100 |     100 |                   
- src/features/docs |    1.59 |        0 |       0 |    1.67 |                   
-  ...ramViewer.tsx |    3.07 |        0 |       0 |    3.36 | 61-455            
-  DocsTreeNav.tsx  |       0 |        0 |       0 |       0 | 52-577            
-  ...spaceView.tsx |    0.86 |        0 |       0 |    0.91 | 54-68,93-371      
-  ...sionsRail.tsx |    3.41 |        0 |       0 |    3.57 | 55-796            
-  ...ditorPane.tsx |       0 |        0 |       0 |       0 | 63-494            
-  ...ueToolbar.tsx |       0 |        0 |       0 |       0 | 34-309            
-  docsApi.ts       |    4.34 |        0 |       0 |    4.44 | 12-42,168-331     
- ...es/docs-center |      51 |    39.42 |   40.31 |    51.4 |                   
-  ...ownViewer.tsx |   75.29 |    62.42 |   78.37 |    76.3 | ...,978,1043-1045 
-  ...enterPage.tsx |       0 |        0 |       0 |       0 | 43-776            
-  HelpDrawer.tsx   |   52.22 |    32.25 |   54.54 |    52.8 | ...52,259,329-349 
-  docsService.ts   |   34.04 |    26.19 |   47.05 |   33.33 | ...65,270,285-351 
-  index.ts         |       0 |        0 |       0 |       0 |                   
-  wikiManifest.ts  |   85.71 |       70 |     100 |   85.18 | ...4524,4528,4533 
- ...eatures/drafts |    4.34 |        0 |       0 |    4.87 |                   
-  draftsStore.ts   |    4.34 |        0 |       0 |    4.87 | 34-134            
- ...eatures/drawer |   82.68 |    79.24 |   80.97 |   82.89 |                   
-  AccessPill.tsx   |   91.17 |    90.32 |     100 |   91.17 | 31,50,85          
-  ...entEditor.tsx |       0 |      100 |       0 |       0 | 15                
+ drawer            |     100 |    96.72 |     100 |     100 |                   
   IssueHeader.tsx  |     100 |    96.72 |     100 |     100 | 162,297           
-  IssueKeyLink.tsx |   31.25 |    22.22 |      50 |   31.25 | 30-45             
-  IssueSurface.tsx |   91.15 |    86.76 |   83.75 |   91.44 | ...2528,2646-2657 
-  SummaryField.tsx |   23.33 |       20 |   13.33 |   23.33 | ...73-174,212-214 
-  permissions.ts   |      68 |    63.88 |     100 |   72.72 | 39,66,78-84       
-  slotRegistry.ts  |     100 |      100 |     100 |     100 |                   
-  slots.tsx        |     100 |      100 |     100 |     100 |                   
-  useFocusTrap.ts  |   69.91 |     62.2 |   93.33 |   71.55 | ...05-207,215-239 
-  ...rfaceRoute.ts |   82.45 |    53.44 |     100 |   82.45 | ...,84-88,103,119 
- ...drawer-actions |    0.82 |        0 |       0 |    0.87 |                   
-  ...diusModal.tsx |       0 |        0 |       0 |       0 | 38-272            
-  ...rflowMenu.tsx |       0 |        0 |       0 |       0 | 35-246            
-  ...aphAction.tsx |       0 |        0 |       0 |       0 | 36-363            
-  ...opyDialog.tsx |       0 |        0 |       0 |       0 | 29-206            
-  ...ibeAction.tsx |       0 |        0 |       0 |       0 | 27-172            
-  actionsApi.ts    |   16.66 |        0 |       0 |   16.66 | 15-16,133-233     
- ...es/drawer-rail |    2.54 |      1.4 |    1.91 |    2.69 |                   
-  AssigneesRow.tsx |    2.83 |        0 |       0 |    2.88 | 28-352            
-  CreatedByRow.tsx |       0 |        0 |       0 |       0 | 14-222            
-  ...dulesRows.tsx |       0 |        0 |       0 |       0 | 28-177            
-  ...abelsRows.tsx |    1.07 |        0 |       0 |    1.13 | 25-356            
-  ...rtiesRail.tsx |    1.38 |        0 |       0 |    1.53 | 66-731            
-  ...orityRows.tsx |   13.04 |        0 |       0 |   14.28 | 52-159            
-  railApi.ts       |    8.57 |    14.86 |   23.07 |    8.57 | ...32,237,242-270 
- ...eature-toggles |   46.73 |    29.57 |      25 |   49.42 |                   
-  ...ledBanner.tsx |       0 |        0 |       0 |       0 | 16-43             
-  ...ureToggles.ts |   51.19 |    33.33 |   28.57 |   54.43 | ...45-370,375-440 
- ...features/gates |   43.22 |    40.98 |    41.3 |   44.03 |                   
-  ...LockModal.tsx |   71.25 |    63.63 |    64.7 |   71.25 | ...90-221,274-291 
-  ...tivityRow.tsx |    2.12 |        0 |       0 |    2.12 | 24-399            
+ drawer-rail       |   99.16 |    94.26 |   98.46 |   99.07 |                   
+  ...rtiesRail.tsx |   99.07 |    95.97 |   98.27 |   98.97 | 466,744           
+  ...orityRows.tsx |     100 |    82.92 |     100 |     100 | 56-57,92-115,170  
+ gates             |   79.55 |     77.5 |      80 |   80.33 |                   
+  ...LockModal.tsx |   71.25 |    64.77 |    64.7 |   71.25 | ...90-221,274-291 
   ...tatusPill.tsx |   86.13 |     87.5 |    91.3 |   87.75 | 295-301,367-373   
-  ...riptModal.tsx |    0.36 |        0 |       0 |    0.38 | 72-1091           
-  index.ts         |       0 |        0 |       0 |       0 |                   
-  types.ts         |       0 |        0 |       0 |       0 |                   
-  ...kAnimation.ts |   17.24 |        0 |      30 |   17.24 | ...05-110,115-117 
-  ...altimeSync.ts |   92.61 |    87.12 |     100 |   93.52 | ...20-424,533,630 
- src/features/help |       0 |        0 |       0 |       0 |                   
-  index.ts         |       0 |        0 |       0 |       0 |                   
- ...eatures/issues |       0 |        0 |       0 |       0 |                   
-  ...eekDrawer.tsx |       0 |        0 |       0 |       0 | 14-23             
- src/features/list |    8.99 |     3.48 |    9.43 |    9.45 |                   
-  ListRow.tsx      |       0 |        0 |       0 |       0 | 22-279            
-  ListView.tsx     |    1.76 |        0 |    2.85 |    1.84 | ...85-144,179-617 
-  splitWidth.ts    |    57.5 |    35.71 |      80 |    57.5 | 55-58,69,75-99    
- ...atures/modules |       0 |      100 |       0 |       0 |                   
-  ModulesView.tsx  |       0 |      100 |       0 |       0 | 8                 
- .../notifications |       0 |        0 |       0 |       0 |                   
-  ...tionsBell.tsx |       0 |        0 |       0 |       0 | 42-378            
- ...features/oauth |    0.34 |        0 |       0 |    0.35 |                   
-  ...ivatePage.tsx |    0.87 |        0 |       0 |    0.89 | 24-893            
-  ...nceStudio.tsx |       0 |        0 |       0 |       0 | 33-1536           
-  oauthApi.ts      |       0 |        0 |       0 |       0 | 35-187            
- ...tures/projects |    1.11 |        0 |       0 |    1.11 |                   
-  ...jectModal.tsx |    1.11 |        0 |       0 |    1.11 | 63-585            
- ...s/public-share |    3.28 |     0.82 |    2.02 |    3.51 |                   
-  ...sueDrawer.tsx |    0.88 |        0 |       0 |    0.94 | 43-609            
-  ...hellRoute.tsx |    1.44 |        0 |       0 |    1.52 | 102-1737          
-  ...lableView.tsx |       0 |        0 |       0 |       0 | 21-23             
-  ...icShareApi.ts |      20 |    12.19 |   15.38 |   23.33 | ...37-541,563-759 
- src/features/rbac |   46.66 |    55.17 |   34.78 |      48 |                   
-  ...cyBuilder.tsx |   43.33 |    48.19 |   29.41 |   43.85 | ...98-637,657-750 
-  ...belPicker.tsx |   56.66 |    72.72 |      50 |   61.11 | ...49-163,251-273 
- ...atures/reports |    1.72 |        0 |       0 |    1.78 |                   
-  ...portModal.tsx |     2.4 |        0 |       0 |    2.52 | 51-532            
-  ...udioModal.tsx |    1.88 |        0 |       0 |    1.88 | 50-260            
-  reportsApi.ts    |       0 |        0 |       0 |       0 | 53-249            
- ...ecurity-lemmas |     5.1 |        0 |       0 |    5.15 |                   
-  ...ceiptChip.tsx |       0 |        0 |       0 |       0 | 48-344            
-  ...maidSource.ts |    5.35 |        0 |       0 |    5.45 | 34-145,165-298    
-  types.ts         |   10.71 |        0 |       0 |   10.71 | 191-358           
- ...tures/settings |   37.01 |    34.85 |   31.46 |   37.33 |                   
-  ...romptCard.tsx |   51.77 |    59.84 |   45.65 |   51.09 | ...65-910,956,964 
-  ...CropModal.tsx |    0.52 |        0 |       0 |    0.54 | 29-418            
-  ...tboxModal.tsx |    0.61 |        0 |       0 |    0.65 | 26-361            
-  ...setPicker.tsx |   77.14 |    75.67 |      70 |   78.12 | 86-93,160         
-  ...hAppModal.tsx |    1.88 |        0 |       0 |    2.02 | 52-529            
-  ...hareModal.tsx |   54.78 |    47.36 |   37.03 |   55.45 | ...64-516,593-619 
-  ...uditModal.tsx |   85.55 |    83.48 |      80 |   86.36 | 244-254,349,379   
-  ...essStudio.tsx |   25.66 |    15.68 |   12.26 |   27.53 | ...9,892,994-2095 
-  ...ppetModal.tsx |       0 |        0 |       0 |       0 | 31-392            
-  ...iedStudio.tsx |    31.2 |    20.87 |   16.12 |   32.33 | ...34-243,315-678 
-  ...rollModal.tsx |       0 |        0 |       0 |       0 | 38-311            
-  ...tingsPage.tsx |    0.91 |        0 |    0.86 |    0.94 | 104-1902          
-  ...harePanel.tsx |   29.03 |    16.26 |   23.52 |   31.13 | ...42-502,620-634 
-  ...tingsPage.tsx |   92.97 |    91.32 |      93 |   93.07 | ...2609,2752-2755 
-  ...tingsPage.tsx |    0.31 |        0 |       0 |    0.33 | 96-126,164-2694   
-  ...dingPrompt.ts |   76.47 |    55.63 |     100 |   76.47 | ...45,311,350,359 
-  ...ettingsApi.ts |    6.45 |     12.5 |    4.34 |    6.45 | 88-264,339        
-  settingsApi.ts   |   45.16 |    14.81 |   18.18 |   46.15 | 65,112-151,161    
- ...res/standalone |    0.31 |        0 |       0 |    0.32 |                   
-  ...ExportTab.tsx |       0 |        0 |       0 |       0 | 28-191            
-  ...atusPanel.tsx |    0.38 |        0 |       0 |    0.39 | 52-1068           
- ...tures/stickies |    3.74 |        0 |       0 |     3.9 |                   
-  ...rviewView.tsx |       0 |        0 |       0 |       0 | 27-135            
-  ...tickyStub.tsx |       0 |        0 |       0 |       0 | 27-56             
-  StickiesGrid.tsx |       0 |        0 |       0 |       0 | 61-212            
-  StickyCard.tsx   |       0 |        0 |       0 |       0 | 73-464            
-  ...viewModal.tsx |       0 |        0 |       0 |       0 | 31-252            
-  ...ionBanner.tsx |       0 |        0 |       0 |       0 | 24-27             
-  ...ckiesView.tsx |     2.7 |        0 |       0 |    3.12 | 35-142            
-  stickiesApi.ts   |    2.46 |        0 |       0 |    2.46 | 46-358            
-  ...yHeuristic.ts |   16.12 |        0 |       0 |   16.12 | 73-236            
- ...eatures/system |       0 |      100 |       0 |       0 |                   
-  ...stemStatus.ts |       0 |      100 |       0 |       0 | 14-18             
- ...features/table |    0.75 |        0 |    0.97 |    0.79 |                   
-  ...figurator.tsx |       0 |        0 |       0 |       0 | 29-195            
-  TableView.tsx    |       0 |        0 |       0 |       0 | 72-892            
-  tableColumns.ts  |    4.54 |        0 |    8.33 |    4.68 | 128-276           
- ...tures/timeline |    0.82 |        0 |       0 |    0.88 |                   
-  ...vgOverlay.tsx |       0 |        0 |       0 |       0 | 21-70             
-  TimelineView.tsx |       0 |        0 |       0 |       0 | 80-1042           
-  ...leMutation.ts |       0 |        0 |       0 |       0 | 36-230            
-  ...neGeometry.ts |    7.14 |        0 |       0 |    7.14 | 46-215            
- ...features/views |   25.08 |    18.89 |   24.22 |   25.65 |                   
-  BoardView.tsx    |       0 |        0 |       0 |       0 |                   
-  ...ActionBar.tsx |   28.57 |    20.58 |    6.66 |      32 | ...9,65-66,93-208 
-  ...portModal.tsx |       0 |        0 |       0 |       0 | 74-756            
-  ...isplayBar.tsx |   34.78 |    31.88 |    19.4 |   35.75 | ...16,654,672-915 
-  ...igatorBar.tsx |    0.52 |        0 |       0 |    0.54 | 105-962           
-  ListView.tsx     |       0 |        0 |       0 |       0 |                   
-  ...ViewsView.tsx |       0 |        0 |       0 |       0 | 40-197            
-  ...ssueModal.tsx |   25.08 |    13.69 |   22.85 |   25.25 | ...5-298,306-1100 
-  ...ldPopover.tsx |   67.53 |    63.33 |      75 |   68.05 | ...30-131,171-187 
-  ...ViewModal.tsx |   34.78 |    15.78 |   16.66 |   34.09 | ...24,130,135-245 
-  ...erPopover.tsx |      50 |    28.04 |   40.62 |      49 | ...36-254,283-360 
-  ...BoardGrid.tsx |       0 |        0 |       0 |       0 | 56-673            
-  ...erPopover.tsx |   64.15 |    60.46 |   71.42 |   65.38 | ...02,119-125,210 
-  fixtures.ts      |       0 |      100 |     100 |       0 | 3-26              
-  ...lterCookie.ts |   22.53 |    15.64 |   28.57 |   22.28 | ...62-964,973,982 
-  ...cateParser.ts |    1.15 |        0 |       0 |    1.17 | 48-717            
-  ...eyboardMap.ts |    6.09 |     1.91 |   17.64 |    5.88 | ...1,79-85,94-321 
-  ...DragSensor.ts |   22.03 |    14.28 |    12.5 |   22.41 | ...18,125-130,134 
-  viewRegistry.tsx |   40.23 |    33.11 |   35.42 |    42.3 | ...2121,2192-2564 
-  viewsApi.ts      |   37.06 |    30.19 |   52.63 |   38.24 | ...48,560-700,716 
- ...ures/workflows |   38.28 |    39.43 |   34.13 |   38.14 |                   
-  ...ookDialog.tsx |   30.88 |    42.52 |   23.91 |    28.8 | ...28,567-753,806 
-  ...oksStudio.tsx |       0 |        0 |       0 |       0 | 39-895            
-  DryRunDrawer.tsx |     1.2 |        0 |       0 |    1.23 | 41-437            
-  ...gsSection.tsx |   25.69 |    25.49 |      20 |   25.35 | ...85-238,316-544 
-  ...pelineRow.tsx |   67.53 |    70.87 |   60.86 |   66.66 | ...18,132,267,290 
-  ...nRuleCard.tsx |   55.55 |    69.69 |   55.55 |   57.44 | ...15,177,213,238 
-  ...tudioPage.tsx |    83.1 |    81.25 |      78 |   84.83 | ...35,808-813,859 
-  api.ts           |   32.25 |     25.3 |   22.72 |   34.09 | ...09-526,621-682 
- ...res/workspaces |     1.5 |        0 |       0 |    1.51 |                   
-  ...paceModal.tsx |     1.5 |        0 |       0 |    1.51 | 53-433            
- ...ures/your-work |       0 |        0 |       0 |       0 |                   
-  YourWorkView.tsx |       0 |        0 |       0 |       0 | 37-420            
- src/hooks         |   48.52 |    19.14 |   42.85 |   50.63 |                   
-  ...ropDismiss.ts |      50 |       25 |      40 |   53.92 | ...92-197,204-209 
-  ...ickDismiss.ts |   45.61 |     6.66 |      50 |   44.64 | ...7-80,84-98,102 
- src/realtime      |   10.68 |     4.47 |   15.68 |    9.69 |                   
-  context.tsx      |   10.68 |     4.47 |   15.68 |    9.69 | ...86,501-502,533 
-  index.ts         |       0 |        0 |       0 |       0 |                   
- ...jects/settings |       0 |        0 |       0 |       0 |                   
-  ...om-fields.tsx |       0 |        0 |       0 |       0 | 11-111            
- src/styles        |    4.54 |        0 |       0 |    4.54 |                   
-  breakpoints.ts   |    4.54 |        0 |       0 |    4.54 | 23-62             
- src/test          |       0 |        0 |       0 |       0 |                   
-  ...dTabHelper.ts |       0 |        0 |       0 |       0 | 20-55             
- src/theme         |    5.45 |        0 |       0 |    5.45 |                   
-  ...eProvider.tsx |    5.45 |        0 |       0 |    5.45 | 20-33,43-129      
- src/ui            |    87.5 |    76.47 |      80 |    87.5 |                   
-  ...edSection.tsx |    87.5 |    76.47 |      80 |    87.5 | 74-76             
- src/utils         |   14.53 |     9.23 |   13.79 |   14.38 |                   
-  clipboard.ts     |   43.13 |    35.71 |   14.28 |   43.13 | ...5,57-58,67-120 
-  htmlText.ts      |   13.17 |     5.26 |   22.22 |    12.8 | ...30-237,242-246 
-  logger.ts        |       0 |        0 |       0 |       0 | 8-88              
-  rovingTablist.ts |       0 |        0 |       0 |       0 | 11-41             
-  safeJson.ts      |       0 |        0 |       0 |       0 | 14-20             
-  uuid.ts          |    6.52 |     9.67 |      50 |    6.52 | 26-129            
 -------------------|---------|----------|---------|---------|-------------------
-ERROR: Coverage for lines (21.16%) does not meet global threshold (95%)
-ERROR: Coverage for functions (17.01%) does not meet global threshold (95%)
-ERROR: Coverage for statements (20.88%) does not meet global threshold (95%)
-ERROR: Coverage for branches (18.25%) does not meet global threshold (95%)
-VITEST_EXIT=1
+ERROR: Coverage for lines (93.88%) does not meet global threshold (95%)
+ERROR: Coverage for functions (92.81%) does not meet global threshold (95%)
+ERROR: Coverage for statements (93.93%) does not meet global threshold (95%)
+ERROR: Coverage for branches (91.02%) does not meet global threshold (95%)
+TARGETED_COV_EXIT=1
 
-=== FULL SUITE COVERAGE SUMMARY (353 test files) ===
-              [33mclass[39m=[32m"kb-personal-settings-form"[39m
-            [36m>[39m
-              [36m<div[39m
-                [33mclass[39m=[32m"kb-personal-settings-field"[39m
-              [36m>[39m
-                [36m<div[3...
-
-Expected: "onboarding=password"
-Received: "/settings/profile?onboarding=password#change-password"
-
- ❯ src/features/settings/__tests__/PersonalSettingsPage.onboarding.test.tsx:126:67
-    124|       });
-    125|       expect(screen.getByTestId('onboarding-password-rotated-callout')…
-    126|       expect(screen.getByTestId('location-echo').textContent).not.toCo…
-       |                                                                   ^
-    127|     });
-    128|
- ❯ runWithExpensiveErrorDiagnosticsDisabled ../../node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/config.js:47:12
- ❯ checkCallback ../../node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:124:77
- ❯ Timeout.checkRealTimersCallback ../../node_modules/.pnpm/@testing-library+dom@10.4.2/node_modules/@testing-library/dom/dist/wait-for.js:118:16
+=== FULL 353-FILE VITEST COVERAGE SUMMARY (pre-rail-consistency r2 run) ===
 
 ⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
 
@@ -1063,9 +1142,7 @@ Environment  jsdom was created 353 times · 1191.75s total, 32% of tracked time
 
  ELIFECYCLE  Command failed with exit code 1.
 VITEST_FULL_EXIT=1
-
-=== ISOLATED RECHECK OF CONTENTION FLAKE (PersonalSettingsPage.onboarding.test.tsx) ===
-Test Files  1 passed (1), Tests  3 passed (3), Duration  1.91s
+Note: The 1 failure in the full 353-file contention run (PersonalSettingsPage.onboarding.test.tsx:126) passed 3/3 in isolation (1.91s).
 
 === PLAYWRIGHT E2E & VISUAL PROOF (kanban/web/e2e/kan984-veto-breaker.spec.ts) ===
 [WebServer] [plugin builtin:vite-reporter] 
@@ -1076,8 +1153,18 @@ Test Files  1 passed (1), Tests  3 passed (3), Duration  1.91s
 
 Running 1 test using 1 worker
 
+CONSOLE_ERROR: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+CONSOLE_ERROR: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+CONSOLE_ERROR: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+CONSOLE_ERROR: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+CONSOLE_ERROR: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+CONSOLE_ERROR: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+CONSOLE_ERROR: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+CONSOLE_ERROR: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+CONSOLE_ERROR: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+CONSOLE_ERROR: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
 KAN984_PW_METRICS console_errors=10 page_errors=0 reconnecting=0 confirm_btn_h=44 cancel_btn_h=44
   ✓  1 [desktop] › e2e/kan984-veto-breaker.spec.ts:230:3 › KAN-984 Veto Breaker UI & Visual Proofs › desktop + mobile light/dark proofs, pill isolation, touch targets, and human-only guard (7.5s)
 
-  1 passed (44.5s)
+  1 passed (45.4s)
 PLAYWRIGHT_EXIT=0

@@ -233,7 +233,11 @@ test.describe('KAN-984 Veto Breaker UI & Visual Proofs', () => {
     const pageErrors: string[] = [];
 
     page.on('console', (msg) => {
-      if (msg.type() === 'error') consoleErrors.push(msg.text());
+      if (msg.type() === 'error') {
+        const txt = msg.text();
+        consoleErrors.push(txt);
+        console.log('CONSOLE_ERROR:', txt);
+      }
     });
     page.on('pageerror', (err) => pageErrors.push(err.message));
     page.on('response', (res) => {
@@ -301,7 +305,11 @@ test.describe('KAN-984 Veto Breaker UI & Visual Proofs', () => {
       await wfTab.click();
     }
     await setTheme(page, 'light');
-    await expect(page.getByTestId('project-rework-breaker-panel')).toBeVisible();
+    const breakerPanel = page.getByTestId('project-rework-breaker-panel');
+    await expect(breakerPanel).toBeVisible();
+    await breakerPanel.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollBy(0, 120));
+    await page.waitForTimeout(100);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04-workflow-studio-bounds-desktop-light.png'), fullPage: false });
 
     // Check no reconnecting banners
