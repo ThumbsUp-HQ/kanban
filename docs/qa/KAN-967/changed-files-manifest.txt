@@ -1,8 +1,8 @@
-308d4340db0ad1846953c2ebf8b570f52377af5d905047a273d41e8b41a6df58  docs/qa/KAN-967/api-specialist-review.md
-797d3c4c5ec0b753d893df7142a250a5dc7b13ab2a505a79b8c5234d96fbd1f3  docs/qa/KAN-967/build-check.txt
+ecc5c3a4dae216504d58c761d3d14be1b37a18892a1094ff0bc8d2b179966c2d  docs/qa/KAN-967/api-specialist-review.md
+798d0adcc438b56ae55e79e401bf5f20141cf04164423b12984ec5715a1da482  docs/qa/KAN-967/build-check.txt
 0772e3efa0d135a363165f4a86be400775cf1575ab82a0ebaec9f42b3a7faf2d  docs/qa/KAN-967/git-diff.patch
-b447051cd48d211e0ba29773c9d749816d9819ea32a18b88b9e5a884235516b4  docs/qa/KAN-967/message-to-reality-checker.md
-20ea94df5dc983673269ed91b83890f8e247d577cdd7db4ad4846db468121aff  docs/qa/KAN-967/primary-source-excerpts.md
+00ace0835b2e317e5e2ec01fce243af81186e1bd289f0fb604b5df1ce6bd1eb8  docs/qa/KAN-967/message-to-reality-checker.md
+cac2a6e9435b3e05d2d9c65128d373058116032c240521d47b02ec41d4bb8cdb  docs/qa/KAN-967/primary-source-excerpts.md
 df2107aa69cec6ec3eddcf0a590c09132798aa95394eb3b77f741c9ff4b2eeb8  docs/qa/KAN-967/screenshots/01-consent-unselected-desktop-light.png
 90d469a4cd1a9684afdbebb3b49a86b4912f589d6fd840b75142f9644fae113c  docs/qa/KAN-967/screenshots/02-scope-only-disabled-desktop-dark.png
 d1f09cc5dad127ff1978697cd5538d01c279518175977272409d6cd857577974  docs/qa/KAN-967/screenshots/03-admin-destructive-desktop-light.png
@@ -13,8 +13,9 @@ d1f09cc5dad127ff1978697cd5538d01c279518175977272409d6cd857577974  docs/qa/KAN-96
 52c5293ba9c2c95daafb6d450f4de57e6e423551db2fdae498e18636fed10560  docs/qa/KAN-967/screenshots/06b-aal2-required-error-desktop-light.png
 1d3c0577362c68284f5c6b3f52e934dbd33ed6d1303e800c456b2ea7654a39dc  docs/qa/KAN-967/screenshots/07-completion-approved-desktop-light.png
 1e57caf23d5ec1e99fb54bd1267750b520a210f5c28bd945920c8afc6b9232b4  docs/qa/KAN-967/screenshots/08-completion-denied-desktop-dark.png
-192644d764d07d18cde99d6a99ccd00350fbaed752f10c7a158a846051fd00d2  docs/qa/KAN-967/ui-specialist-review.md
-f2d4e8fd3b94b2c3b58e750c40039389c9cae07039262d8686d31bc3a9541938  docs/qa/KAN-967/unit-test-results.txt
+3395e0893a83ef387a787933765cf2f872eee46f650aacbbe3387d3673aeb799  docs/qa/KAN-967/ui-specialist-review.md
+5339201bc451ce7ee5d5efe36d62149c60ad291527300561721d337b0f6ade00  docs/qa/KAN-967/unit-test-results.txt
+68a4bc19a0b1d2e1f0f7f5d69df60926fe678707e8b5d156afc05fc227340cf8  docs/qa/KAN-967/unit-test-summary.md
 85377caa3f07f0141a7487b235422ce93341e7ed703072c62321ac34e4cbefc9  kanban/api/v1/oauth.py
 d6278c1624dfa50f06a0d81fadd96f5f70cfeb27b2442a70167d241162c2a9fb  kanban/oauth/device.py
 4d29dccfedb012bf2a3af40ae502772e49a77818b1a3700ce282bfd6d0c397b0  kanban/oauth/server.py
