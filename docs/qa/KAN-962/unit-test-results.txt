@@ -1,4 +1,4 @@
-$ uv run pytest -v -W error kanban/tests/auth/test_ldap_ratelimit.py kanban/tests/oauth/test_oauth_ratelimit.py
+$ COVERAGE_CORE=ctrace uv run --no-sync python -m coverage run --branch --include=... -m pytest -v -W error <KAN-962 suites>
 👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
@@ -141,286 +141,246 @@ $ uv run pytest -v -W error kanban/tests/auth/test_ldap_ratelimit.py kanban/test
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_70_wire_agent_runtime_secret_role -> p6_71_harden_rls_gucs_switch_and_era, Harden RLS GUC helpers, workspace switch, role scope dominance, and ERA triggers.
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_71_harden_rls_gucs_switch_and_era -> p6_72_customizable_rework_breaker_bounds, customizable rework breaker bounds.
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/bin/python
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/bin/python3
 hypothesis profile 'default'
 rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 17 items
+collecting ... collected 217 items
 
-kanban/tests/auth/test_ldap_ratelimit.py::test_parse_trusted_networks_rejects_wildcards_and_zero_prefix PASSED [  5%]
-kanban/tests/auth/test_ldap_ratelimit.py::test_normalize_ldap_username_nfkc_and_hostile_chars PASSED [ 11%]
-kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_trusted_proxy_and_spoofed_xff_rejection PASSED [ 17%]
-kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_nfkc_bucket_equivalence_and_alias_route PASSED [ 23%]
-kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_missing_limiter_and_valkey_outage_fail_closed PASSED [ 29%]
-kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_hostile_username_rejected_with_400 PASSED [ 35%]
-kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_concurrent_async_burst_atomicity PASSED [ 41%]
-kanban/tests/auth/test_ldap_ratelimit.py::test_valkey_fail_open_preserves_backend_exception PASSED [ 47%]
-kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_retry_after_clamped_and_router_edge_branches PASSED [ 52%]
-kanban/tests/oauth/test_oauth_ratelimit.py::test_no_unbounded_in_memory_dicts_remain PASSED [ 58%]
-kanban/tests/oauth/test_oauth_ratelimit.py::test_oauth_is_trusted_proxy_peer_rejects_wildcards_and_zero_prefix PASSED [ 64%]
-kanban/tests/oauth/test_oauth_ratelimit.py::test_all_six_oauth_routes_fail_closed_when_limiter_missing_or_broken PASSED [ 70%]
-kanban/tests/oauth/test_oauth_ratelimit.py::test_all_six_oauth_routes_use_trusted_proxy_ip_and_cryp03_keys PASSED [ 76%]
-kanban/tests/oauth/test_oauth_ratelimit.py::test_device_valid_code_does_not_reset_ip_brute_force_bucket PASSED [ 82%]
-kanban/tests/oauth/test_oauth_ratelimit.py::test_device_spoofed_xff_and_concurrent_burst_atomicity PASSED [ 88%]
-kanban/tests/oauth/test_oauth_ratelimit.py::test_registration_rate_limiter_atomic_burst_and_fail_closed PASSED [ 94%]
-kanban/tests/oauth/test_oauth_ratelimit.py::test_workload_cidr_uses_exact_ipv6_without_64_bucketing PASSED [100%]
-
-============================== 17 passed in 3.99s ==============================
-RUN1_EXIT=0
-
-$ uv run pytest -v -W error kanban/tests/security/test_client_ip.py kanban/tests/security/test_ratelimit_decorator.py
-============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/bin/python
-hypothesis profile 'default'
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341
-configfile: pyproject.toml
-plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
-asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 20 items
-
-kanban/tests/security/test_client_ip.py::test_case_04_xff_spoof_and_trusted_traversal PASSED [  5%]
-kanban/tests/security/test_client_ip.py::test_case_05_ipv6_rotation_subnet_bucketing PASSED [ 10%]
-kanban/tests/security/test_client_ip.py::test_ipv4_mapped_ipv6_normalization PASSED [ 15%]
-kanban/tests/security/test_client_ip.py::test_env_var_trusted_proxies PASSED [ 20%]
-kanban/tests/security/test_client_ip.py::test_empty_or_malformed_scope_handling PASSED [ 25%]
-kanban/tests/security/test_client_ip.py::test_trusted_proxy_string_and_sequence_formats PASSED [ 30%]
-kanban/tests/security/test_client_ip.py::test_env_var_with_invalid_entries_and_empty PASSED [ 35%]
-kanban/tests/security/test_client_ip.py::test_xff_edge_cases PASSED      [ 40%]
-kanban/tests/security/test_client_ip.py::test_format_ip_and_header_scanning PASSED [ 45%]
-kanban/tests/security/test_client_ip.py::test_kb_trusted_proxies_env_and_settings PASSED [ 50%]
-kanban/tests/security/test_ratelimit_decorator.py::test_case_08_fail_mode_closed_and_open PASSED [ 55%]
-kanban/tests/security/test_ratelimit_decorator.py::test_case_09_decorator_deny_contract PASSED [ 60%]
-kanban/tests/security/test_ratelimit_decorator.py::test_case_11_policy_validation_boundaries PASSED [ 65%]
-kanban/tests/security/test_ratelimit_decorator.py::test_predefined_policy_constants PASSED [ 70%]
-kanban/tests/security/test_ratelimit_decorator.py::test_build_rate_limiter_factory PASSED [ 75%]
-kanban/tests/security/test_ratelimit_decorator.py::test_decorator_default_factory_construction PASSED [ 80%]
-kanban/tests/security/test_ratelimit_decorator.py::test_concrete_valkey_client_wired_from_url PASSED [ 85%]
-kanban/tests/security/test_ratelimit_decorator.py::test_make_key_resolution_branches PASSED [ 90%]
-kanban/tests/security/test_ratelimit_decorator.py::test_decorator_app_state_dependencies PASSED [ 95%]
-kanban/tests/security/test_ratelimit_decorator.py::test_async_key_func_support PASSED [100%]
-
-============================== 20 passed in 0.20s ==============================
-  + Exception Group Traceback (most recent call last):
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/bin/pytest", line 10, in <module>
-  |     sys.exit(_console_main())
-  |              ^^^^^^^^^^^^^^^
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/_pytest/config/__init__.py", line 286, in _console_main
-  |     code = _main(prog=_get_prog_name(sys.argv))
-  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/_pytest/config/__init__.py", line 262, in _main
-  |     ret: ExitCode | int = config.hook.pytest_cmdline_main(config=config)
-  |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/pluggy/_caller.py", line 197, in __call__
-  |     return self._hookexec(
-  |            ^^^^^^^^^^^^^^^
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/pluggy/_manager.py", line 183, in _hookexec
-  |     return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
-  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/pluggy/_execution.py", line 195, in _multicall
-  |     raise exception
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/pluggy/_execution.py", line 147, in _multicall
-  |     res = hook_impl.function(*args)
-  |           ^^^^^^^^^^^^^^^^^^^^^^^^^
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/_pytest/main.py", line 380, in pytest_cmdline_main
-  |     return wrap_session(config, _main)
-  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/_pytest/main.py", line 375, in wrap_session
-  |     config._ensure_unconfigure()
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/_pytest/config/__init__.py", line 1377, in _ensure_unconfigure
-  |     self.hook.pytest_unconfigure(config=self)
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/pluggy/_caller.py", line 197, in __call__
-  |     return self._hookexec(
-  |            ^^^^^^^^^^^^^^^
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/pluggy/_manager.py", line 183, in _hookexec
-  |     return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
-  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/pluggy/_execution.py", line 195, in _multicall
-  |     raise exception
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/pluggy/_execution.py", line 147, in _multicall
-  |     res = hook_impl.function(*args)
-  |           ^^^^^^^^^^^^^^^^^^^^^^^^^
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/_pytest/unraisableexception.py", line 169, in pytest_unconfigure
-  |     collect_unraisable(config)
-  |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/_pytest/unraisableexception.py", line 77, in collect_unraisable
-  |     raise ExceptionGroup("multiple unraisable exception warnings", errors)
-  | ExceptionGroup: multiple unraisable exception warnings (3 sub-exceptions)
-  +-+---------------- 1 ----------------
-    | Traceback (most recent call last):
-    |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/_pytest/unraisableexception.py", line 29, in gc_collect_harder
-    |     gc.collect()
-    | ResourceWarning: unclosed <pytest_socket.disable_socket.<locals>.GuardedSocket fd=18, family=1, type=1, proto=0, raddr=/run/kb-pgsock/.s.PGSQL.5432>
-    | 
-    | The above exception was the direct cause of the following exception:
-    | 
-    | Traceback (most recent call last):
-    |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/_pytest/unraisableexception.py", line 63, in collect_unraisable
-    |     warnings.warn(pytest.PytestUnraisableExceptionWarning(msg))
-    | pytest.PytestUnraisableExceptionWarning: Exception ignored in: <pytest_socket.disable_socket.<locals>.GuardedSocket fd=18, family=1, type=1, proto=0, raddr=/run/kb-pgsock/.s.PGSQL.5432>
-Enable tracemalloc to get traceback where the object was allocated.
-See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
-    +---------------- 2 ----------------
-    | Traceback (most recent call last):
-    |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/asyncpg/connection.py", line 135, in __del__
-    |     warnings.warn(msg, ResourceWarning)
-    | ResourceWarning: unclosed connection <asyncpg.connection.Connection object at 0x7146ed7ef890>; run in asyncio debug mode to show the traceback of connection origin
-    | 
-    | The above exception was the direct cause of the following exception:
-    | 
-    | Traceback (most recent call last):
-    |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/_pytest/unraisableexception.py", line 63, in collect_unraisable
-    |     warnings.warn(pytest.PytestUnraisableExceptionWarning(msg))
-    | pytest.PytestUnraisableExceptionWarning: Exception ignored in: <function Connection.__del__ at 0x71472e710cc0>
-Enable tracemalloc to get traceback where the object was allocated.
-See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
-    +---------------- 3 ----------------
-    | Traceback (most recent call last):
-    |   File "/home/adamoutler/.local/share/uv/python/cpython-3.12.7-linux-x86_64-gnu/lib/python3.12/asyncio/selector_events.py", line 879, in __del__
-    |     _warn(f"unclosed transport {self!r}", ResourceWarning, source=self)
-    | ResourceWarning: unclosed transport <_SelectorSocketTransport fd=18>
-    | 
-    | The above exception was the direct cause of the following exception:
-    | 
-    | Traceback (most recent call last):
-    |   File "/home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/lib/python3.12/site-packages/_pytest/unraisableexception.py", line 63, in collect_unraisable
-    |     warnings.warn(pytest.PytestUnraisableExceptionWarning(msg))
-    | pytest.PytestUnraisableExceptionWarning: Exception ignored in: <function _SelectorTransport.__del__ at 0x71472eaf51c0>
-Enable tracemalloc to get traceback where the object was allocated.
-See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
-    +------------------------------------
-RUN2_EXIT=1
-
-$ uv run pytest -v -W error kanban/tests/security/test_ratelimit_valkey.py
-============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/bin/python
-hypothesis profile 'default'
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341
-configfile: pyproject.toml
-plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
-asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 5 items
-
-kanban/tests/security/test_ratelimit_valkey.py::test_case_02_valkey_positive_sliding_window PASSED [ 20%]
-kanban/tests/security/test_ratelimit_valkey.py::test_valkey_window_slide_overlap PASSED [ 40%]
-kanban/tests/security/test_ratelimit_valkey.py::test_valkey_reset_and_validation PASSED [ 60%]
-kanban/tests/security/test_ratelimit_valkey.py::test_valkey_timestamp_parameter_types PASSED [ 80%]
-kanban/tests/security/test_ratelimit_valkey.py::test_shared_contract_pg_and_valkey PASSED [100%]
-
-============================== 5 passed in 0.22s ===============================
-RUN3_EXIT=0
-
-$ uv run pytest -v -W error kanban/tests/auth/test_ldap_tls_and_bind.py kanban/tests/oauth/test_oauth_unit.py kanban/tests/oauth/test_oauth_coverage.py kanban/tests/oauth/test_device_flow.py kanban/tests/api/test_sec_auth_015.py kanban/tests/auth/test_workload_oidc_exchange.py
-============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341/.venv/bin/python
-hypothesis profile 'default'
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan962-924e9341
-configfile: pyproject.toml
-plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
-asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 100 items
-
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_01_positive_ldaps_flow PASSED [  1%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_02_positive_starttls_flow PASSED [  2%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_03_tls_hard_downgrade_rejected PASSED [  3%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_04_tls_version_and_cert_verification PASSED [  4%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_05_spki_pin_mismatch_rejected PASSED [  5%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_06_anonymous_bind_bypass_blocked PASSED [  6%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_08_ambiguous_search_and_alias_deref PASSED [  7%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_10_rate_limit_and_enumeration PASSED [  8%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_11_boundary_and_ssrf PASSED [  9%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_12_secret_hygiene_logging_and_zeroization PASSED [ 10%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_admin_ldap_test_connection_endpoint PASSED [ 11%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_ldap_alias_endpoint PASSED [ 12%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_ldap_reexports PASSED  [ 13%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_config_validation_branches PASSED [ 14%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_asn1_ber_coverage PASSED [ 15%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_client_coverage_branches PASSED [ 16%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_service_coverage_branches PASSED [ 17%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_router_coverage_branches PASSED [ 18%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_extra_coverage_for_client_router_ber PASSED [ 19%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_b1_starttls_buffer_injection_and_msg_id PASSED [ 20%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_b2_hostile_wire_timeouts_and_size_limit PASSED [ 21%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_b3_uniform_failure_and_malformed_bind_response PASSED [ 22%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_b4_machine_readable_429 PASSED [ 23%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_b5_session_issuance_and_csrf_cookie PASSED [ 24%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_ui_b3_csrf_protection_with_csrf_middleware PASSED [ 25%]
-kanban/tests/auth/test_ldap_tls_and_bind.py::test_ui_b2_byte_identical_401_responses PASSED [ 26%]
-kanban/tests/oauth/test_oauth_unit.py::test_verify_pkce_s256_boundaries PASSED [ 27%]
-kanban/tests/oauth/test_oauth_unit.py::test_validate_redirect_uri PASSED [ 28%]
-kanban/tests/oauth/test_oauth_unit.py::test_validate_registration_redirect_uris_errors PASSED [ 29%]
-kanban/tests/oauth/test_oauth_unit.py::test_client_secret_generation_hashing_and_verification PASSED [ 30%]
-kanban/tests/oauth/test_oauth_unit.py::test_registration_rate_limiter PASSED [ 31%]
-kanban/tests/oauth/test_oauth_unit.py::test_parse_surface_from_resource PASSED [ 32%]
-kanban/tests/oauth/test_oauth_unit.py::test_render_consent_screen_with_projects PASSED [ 33%]
-kanban/tests/oauth/test_oauth_unit.py::test_verify_access_token_branches PASSED [ 34%]
-kanban/tests/oauth/test_oauth_unit.py::test_get_jwks_cache PASSED        [ 35%]
-kanban/tests/oauth/test_oauth_unit.py::test_validate_registration_redirect_uris_fragments_and_userinfo PASSED [ 36%]
-kanban/tests/oauth/test_oauth_unit.py::test_parse_resource_target_scenarios PASSED [ 37%]
-kanban/tests/oauth/test_oauth_unit.py::test_render_consent_screen_with_descriptions_and_principal PASSED [ 38%]
-kanban/tests/oauth/test_oauth_unit.py::test_auth_card_config_normalizers PASSED [ 39%]
-kanban/tests/oauth/test_oauth_unit.py::test_format_validation_error PASSED [ 40%]
-kanban/tests/oauth/test_oauth_unit.py::test_consent_csrf_token_lifecycle PASSED [ 41%]
-kanban/tests/oauth/test_oauth_unit.py::test_render_consent_screen_security_headers_and_admin_surface PASSED [ 42%]
-kanban/tests/oauth/test_oauth_unit.py::test_oauth_server_helpers_coverage PASSED [ 43%]
-kanban/tests/oauth/test_oauth_unit.py::test_verify_same_origin_request_scenarios PASSED [ 44%]
-kanban/tests/oauth/test_oauth_unit.py::test_resolve_public_base_url_and_parse_target PASSED [ 45%]
-kanban/tests/oauth/test_oauth_unit.py::test_oauth_authorize_fail_closed_missing_key_material PASSED [ 46%]
-kanban/tests/oauth/test_oauth_unit.py::test_oauth_authorize_rejects_inactive_client_statuses PASSED [ 47%]
-kanban/tests/oauth/test_oauth_unit.py::test_oauth_authorize_state_length_boundaries_4096_accepted_4097_rejected PASSED [ 48%]
-kanban/tests/oauth/test_oauth_unit.py::test_redirect_with_params_handles_existing_query_params PASSED [ 49%]
-kanban/tests/oauth/test_oauth_unit.py::test_gemini_long_state_csrf_hmac_and_tamper_detection PASSED [ 50%]
-kanban/tests/oauth/test_oauth_unit.py::test_resolve_public_base_url_reverse_proxy_comma_separated PASSED [ 51%]
-kanban/tests/oauth/test_oauth_coverage.py::test_check_no_token_in_query_scenarios PASSED [ 52%]
-kanban/tests/oauth/test_oauth_coverage.py::test_get_db_session_unconfigured_factory PASSED [ 53%]
-kanban/tests/oauth/test_oauth_coverage.py::test_parse_request_payload_scenarios PASSED [ 54%]
-kanban/tests/oauth/test_oauth_coverage.py::test_require_admin_aal2_scenarios PASSED [ 55%]
-kanban/tests/oauth/test_oauth_coverage.py::test_resolve_target_scope_scenarios PASSED [ 56%]
-kanban/tests/oauth/test_oauth_coverage.py::test_register_oauth_client_grant_types_validation PASSED [ 57%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_unsupported_grant_type PASSED [ 58%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_exchange_invalid_requests PASSED [ 59%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_exchange_policy_and_cidr_restrictions PASSED [ 60%]
-kanban/tests/oauth/test_oauth_coverage.py::test_user_oauth_grants_endpoints PASSED [ 61%]
-kanban/tests/oauth/test_oauth_coverage.py::test_admin_oauth_grant_revocation PASSED [ 62%]
-kanban/tests/oauth/test_oauth_coverage.py::test_admin_patch_oauth_client PASSED [ 63%]
+kanban/tests/auth/test_ldap_ratelimit.py::test_parse_trusted_networks_rejects_wildcards_and_zero_prefix PASSED [  0%]
+kanban/tests/auth/test_ldap_ratelimit.py::test_normalize_ldap_username_nfkc_and_hostile_chars PASSED [  0%]
+kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_trusted_proxy_and_spoofed_xff_rejection PASSED [  1%]
+kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_nfkc_bucket_equivalence_and_alias_route PASSED [  1%]
+kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_missing_limiter_and_valkey_outage_fail_closed PASSED [  2%]
+kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_hostile_username_rejected_with_400 PASSED [  2%]
+kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_concurrent_async_burst_atomicity PASSED [  3%]
+kanban/tests/auth/test_ldap_ratelimit.py::test_valkey_fail_open_preserves_backend_exception PASSED [  3%]
+kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_retry_after_clamped_and_router_edge_branches PASSED [  4%]
+kanban/tests/oauth/test_oauth_ratelimit.py::test_no_unbounded_in_memory_dicts_remain PASSED [  4%]
+kanban/tests/oauth/test_oauth_ratelimit.py::test_oauth_is_trusted_proxy_peer_rejects_wildcards_and_zero_prefix PASSED [  5%]
+kanban/tests/oauth/test_oauth_ratelimit.py::test_all_six_oauth_routes_fail_closed_when_limiter_missing_or_broken PASSED [  5%]
+kanban/tests/oauth/test_oauth_ratelimit.py::test_all_six_oauth_routes_use_trusted_proxy_ip_and_cryp03_keys PASSED [  5%]
+kanban/tests/oauth/test_oauth_ratelimit.py::test_device_valid_code_does_not_reset_ip_brute_force_bucket PASSED [  6%]
+kanban/tests/oauth/test_oauth_ratelimit.py::test_device_spoofed_xff_and_concurrent_burst_atomicity PASSED [  6%]
+kanban/tests/oauth/test_oauth_ratelimit.py::test_registration_rate_limiter_atomic_burst_and_fail_closed PASSED [  7%]
+kanban/tests/oauth/test_oauth_ratelimit.py::test_workload_cidr_uses_exact_ipv6_without_64_bucketing PASSED [  7%]
+kanban/tests/security/test_client_ip.py::test_case_04_xff_spoof_and_trusted_traversal PASSED [  8%]
+kanban/tests/security/test_client_ip.py::test_case_05_ipv6_rotation_subnet_bucketing PASSED [  8%]
+kanban/tests/security/test_client_ip.py::test_ipv4_mapped_ipv6_normalization PASSED [  9%]
+kanban/tests/security/test_client_ip.py::test_env_var_trusted_proxies PASSED [  9%]
+kanban/tests/security/test_client_ip.py::test_empty_or_malformed_scope_handling PASSED [ 10%]
+kanban/tests/security/test_client_ip.py::test_trusted_proxy_string_and_sequence_formats PASSED [ 10%]
+kanban/tests/security/test_client_ip.py::test_env_var_with_invalid_entries_and_empty PASSED [ 11%]
+kanban/tests/security/test_client_ip.py::test_xff_edge_cases PASSED      [ 11%]
+kanban/tests/security/test_client_ip.py::test_format_ip_and_header_scanning PASSED [ 11%]
+kanban/tests/security/test_client_ip.py::test_kb_trusted_proxies_env_and_settings PASSED [ 12%]
+kanban/tests/security/test_ratelimit_valkey.py::test_case_02_valkey_positive_sliding_window PASSED [ 12%]
+kanban/tests/security/test_ratelimit_valkey.py::test_valkey_window_slide_overlap PASSED [ 13%]
+kanban/tests/security/test_ratelimit_valkey.py::test_valkey_reset_and_validation PASSED [ 13%]
+kanban/tests/security/test_ratelimit_valkey.py::test_valkey_timestamp_parameter_types PASSED [ 14%]
+kanban/tests/security/test_ratelimit_valkey.py::test_shared_contract_pg_and_valkey PASSED [ 14%]
+kanban/tests/security/test_ratelimit_pg.py::test_case_01_pg_positive_sliding_window PASSED [ 15%]
+kanban/tests/security/test_ratelimit_pg.py::test_case_03_credential_stuffing_prevention PASSED [ 15%]
+kanban/tests/security/test_ratelimit_pg.py::test_case_06_privacy_pseudonymization PASSED [ 16%]
+kanban/tests/security/test_ratelimit_pg.py::test_case_07_window_slide_overlap_weighting PASSED [ 16%]
+kanban/tests/security/test_ratelimit_pg.py::test_case_10_pg_concurrency PASSED [ 17%]
+kanban/tests/security/test_ratelimit_pg.py::test_pg_reset_and_validation PASSED [ 17%]
+kanban/tests/security/test_ratelimit_pg.py::test_pg_constructor_and_engine_paths PASSED [ 17%]
+kanban/tests/security/test_ratelimit_pg.py::test_pg_rate_limiter_get_engine_resolution PASSED [ 18%]
+kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_happy_path_live_valkey_and_lifespan_singleton PASSED [ 18%]
+kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_lifespan_reuses_shared_pg_engine PASSED [ 19%]
+kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_cluster_hash_tags_and_no_503_deferred_dos PASSED [ 19%]
+kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_pg_kb_database_url_and_no_tmp_pgsock_in_production PASSED [ 20%]
+kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_unreachable_valkey_fail_closed_and_open PASSED [ 20%]
+kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_tls_and_resp_protocol_validation PASSED [ 21%]
+kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_resp_reader_edge_cases PASSED [ 21%]
+kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_settings_and_env_parity PASSED [ 22%]
+kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_decorator_singleton_caching PASSED [ 22%]
+kanban/tests/security/test_sec_perim_002.py::test_sec_perim_002_valkey_concurrency_and_reconnect PASSED [ 23%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_happy_path_kb_session_hmac_key_b64_and_rate_limited PASSED [ 23%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_missing_key_fails_closed_outside_pytest[closed] PASSED [ 23%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_missing_key_fails_closed_outside_pytest[open] PASSED [ 24%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[not-valid-base64!!!-KB_SESSION_HMAC_KEY_B64] PASSED [ 24%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[not-valid-base64!!!-KANBAN_SESSION_HMAC_KEY] PASSED [ 25%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[not-valid-base64!!!-KB_SESSION_HMAC_KEY] PASSED [ 25%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[c2hvcnQta2V5-KB_SESSION_HMAC_KEY_B64] PASSED [ 26%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[c2hvcnQta2V5-KANBAN_SESSION_HMAC_KEY] PASSED [ 26%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[c2hvcnQta2V5-KB_SESSION_HMAC_KEY] PASSED [ 27%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4-KB_SESSION_HMAC_KEY_B64] PASSED [ 27%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4-KANBAN_SESSION_HMAC_KEY] PASSED [ 28%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4-KB_SESSION_HMAC_KEY] PASSED [ 28%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[   -KB_SESSION_HMAC_KEY_B64] PASSED [ 29%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[   -KANBAN_SESSION_HMAC_KEY] PASSED [ 29%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[   -KB_SESSION_HMAC_KEY] PASSED [ 29%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[-KB_SESSION_HMAC_KEY_B64] PASSED [ 30%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[-KANBAN_SESSION_HMAC_KEY] PASSED [ 30%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_malformed_env_key_fails_closed_with_503[-KB_SESSION_HMAC_KEY] PASSED [ 31%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_pytest_fallback_never_uses_all_zero_key PASSED [ 31%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_invalid_explicit_key_corrupt_keyring_and_surrogate_fail_closed PASSED [ 32%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_multipart_delimiter_collision_impossible PASSED [ 32%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_env_keyring_and_app_state_parity PASSED [ 33%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_standalone_vs_production_limiter_mode_parity PASSED [ 33%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_concurrent_enforcement_and_fail_closed_boundary PASSED [ 34%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_key_length_and_arity_boundaries PASSED [ 34%]
+kanban/tests/security/test_sec_perim_010.py::test_sec_perim_010_app_state_async_key_func_and_backend_fail_modes PASSED [ 35%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_01_positive_ldaps_flow PASSED [ 35%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_02_positive_starttls_flow PASSED [ 35%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_03_tls_hard_downgrade_rejected PASSED [ 36%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_04_tls_version_and_cert_verification PASSED [ 36%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_05_spki_pin_mismatch_rejected PASSED [ 37%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_06_anonymous_bind_bypass_blocked PASSED [ 37%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_08_ambiguous_search_and_alias_deref PASSED [ 38%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_10_rate_limit_and_enumeration PASSED [ 38%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_11_boundary_and_ssrf PASSED [ 39%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_12_secret_hygiene_logging_and_zeroization PASSED [ 39%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_admin_ldap_test_connection_endpoint PASSED [ 40%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_ldap_alias_endpoint PASSED [ 40%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_ldap_reexports PASSED  [ 41%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_config_validation_branches PASSED [ 41%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_asn1_ber_coverage PASSED [ 41%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_client_coverage_branches PASSED [ 42%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_service_coverage_branches PASSED [ 42%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_router_coverage_branches PASSED [ 43%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_extra_coverage_for_client_router_ber PASSED [ 43%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_b1_starttls_buffer_injection_and_msg_id PASSED [ 44%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_b2_hostile_wire_timeouts_and_size_limit PASSED [ 44%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_b3_uniform_failure_and_malformed_bind_response PASSED [ 45%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_b4_machine_readable_429 PASSED [ 45%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_b5_session_issuance_and_csrf_cookie PASSED [ 46%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_ui_b3_csrf_protection_with_csrf_middleware PASSED [ 46%]
+kanban/tests/auth/test_ldap_tls_and_bind.py::test_ui_b2_byte_identical_401_responses PASSED [ 47%]
+kanban/tests/oauth/test_oauth_unit.py::test_verify_pkce_s256_boundaries PASSED [ 47%]
+kanban/tests/oauth/test_oauth_unit.py::test_validate_redirect_uri PASSED [ 47%]
+kanban/tests/oauth/test_oauth_unit.py::test_validate_registration_redirect_uris_errors PASSED [ 48%]
+kanban/tests/oauth/test_oauth_unit.py::test_client_secret_generation_hashing_and_verification PASSED [ 48%]
+kanban/tests/oauth/test_oauth_unit.py::test_registration_rate_limiter PASSED [ 49%]
+kanban/tests/oauth/test_oauth_unit.py::test_parse_surface_from_resource PASSED [ 49%]
+kanban/tests/oauth/test_oauth_unit.py::test_render_consent_screen_with_projects PASSED [ 50%]
+kanban/tests/oauth/test_oauth_unit.py::test_verify_access_token_branches PASSED [ 50%]
+kanban/tests/oauth/test_oauth_unit.py::test_get_jwks_cache PASSED        [ 51%]
+kanban/tests/oauth/test_oauth_unit.py::test_validate_registration_redirect_uris_fragments_and_userinfo PASSED [ 51%]
+kanban/tests/oauth/test_oauth_unit.py::test_parse_resource_target_scenarios PASSED [ 52%]
+kanban/tests/oauth/test_oauth_unit.py::test_render_consent_screen_with_descriptions_and_principal PASSED [ 52%]
+kanban/tests/oauth/test_oauth_unit.py::test_auth_card_config_normalizers PASSED [ 52%]
+kanban/tests/oauth/test_oauth_unit.py::test_format_validation_error PASSED [ 53%]
+kanban/tests/oauth/test_oauth_unit.py::test_consent_csrf_token_lifecycle PASSED [ 53%]
+kanban/tests/oauth/test_oauth_unit.py::test_render_consent_screen_security_headers_and_admin_surface PASSED [ 54%]
+kanban/tests/oauth/test_oauth_unit.py::test_oauth_server_helpers_coverage PASSED [ 54%]
+kanban/tests/oauth/test_oauth_unit.py::test_verify_same_origin_request_scenarios PASSED [ 55%]
+kanban/tests/oauth/test_oauth_unit.py::test_resolve_public_base_url_and_parse_target PASSED [ 55%]
+kanban/tests/oauth/test_oauth_unit.py::test_oauth_authorize_fail_closed_missing_key_material PASSED [ 56%]
+kanban/tests/oauth/test_oauth_unit.py::test_oauth_authorize_rejects_inactive_client_statuses PASSED [ 56%]
+kanban/tests/oauth/test_oauth_unit.py::test_oauth_authorize_state_length_boundaries_4096_accepted_4097_rejected PASSED [ 57%]
+kanban/tests/oauth/test_oauth_unit.py::test_redirect_with_params_handles_existing_query_params PASSED [ 57%]
+kanban/tests/oauth/test_oauth_unit.py::test_gemini_long_state_csrf_hmac_and_tamper_detection PASSED [ 58%]
+kanban/tests/oauth/test_oauth_unit.py::test_resolve_public_base_url_reverse_proxy_comma_separated PASSED [ 58%]
+kanban/tests/oauth/test_oauth_coverage.py::test_check_no_token_in_query_scenarios PASSED [ 58%]
+kanban/tests/oauth/test_oauth_coverage.py::test_get_db_session_unconfigured_factory PASSED [ 59%]
+kanban/tests/oauth/test_oauth_coverage.py::test_parse_request_payload_scenarios PASSED [ 59%]
+kanban/tests/oauth/test_oauth_coverage.py::test_require_admin_aal2_scenarios PASSED [ 60%]
+kanban/tests/oauth/test_oauth_coverage.py::test_resolve_target_scope_scenarios PASSED [ 60%]
+kanban/tests/oauth/test_oauth_coverage.py::test_register_oauth_client_grant_types_validation PASSED [ 61%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_unsupported_grant_type PASSED [ 61%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_exchange_invalid_requests PASSED [ 62%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_exchange_policy_and_cidr_restrictions PASSED [ 62%]
+kanban/tests/oauth/test_oauth_coverage.py::test_user_oauth_grants_endpoints PASSED [ 63%]
+kanban/tests/oauth/test_oauth_coverage.py::test_admin_oauth_grant_revocation PASSED [ 63%]
+kanban/tests/oauth/test_oauth_coverage.py::test_admin_patch_oauth_client PASSED [ 64%]
 kanban/tests/oauth/test_oauth_coverage.py::test_admin_delete_oauth_client PASSED [ 64%]
-kanban/tests/oauth/test_oauth_coverage.py::test_device_flow_poll_and_activate_errors PASSED [ 65%]
-kanban/tests/oauth/test_oauth_coverage.py::test_hash_client_secret_pepper_fallback PASSED [ 66%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_basic_auth_errors PASSED [ 67%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_authorization_code_missing_and_expired PASSED [ 68%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_authorization_code_client_inactive_and_redirect_uri PASSED [ 69%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_authorization_code_pkce_and_resource_mismatch PASSED [ 70%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_refresh_token_missing_and_expired PASSED [ 71%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_refresh_token_client_mismatch_and_revoked_parent PASSED [ 72%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_refresh_token_confidential_client_error PASSED [ 73%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_refresh_token_success PASSED [ 74%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_revoke_endpoint_scenarios PASSED [ 75%]
-kanban/tests/oauth/test_oauth_coverage.py::test_oauth_device_and_authorize_endpoints PASSED [ 76%]
-kanban/tests/oauth/test_device_flow.py::test_user_code_generator_and_normalizer PASSED [ 77%]
-kanban/tests/oauth/test_device_flow.py::test_rate_limiting_helpers PASSED [ 78%]
+kanban/tests/oauth/test_oauth_coverage.py::test_device_flow_poll_and_activate_errors PASSED [ 64%]
+kanban/tests/oauth/test_oauth_coverage.py::test_hash_client_secret_pepper_fallback PASSED [ 65%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_basic_auth_errors PASSED [ 65%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_authorization_code_missing_and_expired PASSED [ 66%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_authorization_code_client_inactive_and_redirect_uri PASSED [ 66%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_authorization_code_pkce_and_resource_mismatch PASSED [ 67%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_refresh_token_missing_and_expired PASSED [ 67%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_refresh_token_client_mismatch_and_revoked_parent PASSED [ 68%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_refresh_token_confidential_client_error PASSED [ 68%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_token_refresh_token_success PASSED [ 69%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_revoke_endpoint_scenarios PASSED [ 69%]
+kanban/tests/oauth/test_oauth_coverage.py::test_oauth_device_and_authorize_endpoints PASSED [ 70%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_1_positive_oauth_flow PASSED [ 70%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_2_pkce_security PASSED  [ 70%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_3_audience_binding_and_alg_confusion PASSED [ 71%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_4_boundary_conditions PASSED [ 71%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_5_admin_aal_and_approval_gate PASSED [ 72%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_6_consent_narrowing_and_deauthorization PASSED [ 72%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_7_metadata_and_security_invariants PASSED [ 73%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_8_rfc7591_dynamic_registration_metadata_and_validation PASSED [ 73%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_9_unauthenticated_authorize_browser_redirect_vs_json_api PASSED [ 74%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_10_scoped_resource_indicators_and_bare_mcp PASSED [ 74%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_11_mcp_api_key_label_and_project_scoping PASSED [ 75%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_12_decision_csrf_and_policy_hardening PASSED [ 75%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_13_admin_register_oauth_client PASSED [ 76%]
+kanban/tests/oauth/test_oauth_flow.py::test_oauth_authorize_decision_origin_null_referrer_policy_security PASSED [ 76%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_15_confidential_client_full_lifecycle_and_gemini_16_dcr PASSED [ 76%]
+kanban/tests/oauth/test_oauth_flow.py::test_gemini_oauth_handshake_flow_with_long_state_and_query_redirect PASSED [ 77%]
+kanban/tests/oauth/test_oauth_flow.py::test_gemini_oauth_cross_workspace_scoping_and_mcp_gates PASSED [ 77%]
+kanban/tests/oauth/test_oauth_flow.py::test_case_19_oauth_admin_revoke_purge_and_pagination PASSED [ 78%]
+kanban/tests/oauth/test_device_flow.py::test_user_code_generator_and_normalizer PASSED [ 78%]
+kanban/tests/oauth/test_device_flow.py::test_rate_limiting_helpers PASSED [ 79%]
 kanban/tests/oauth/test_device_flow.py::test_case_1_positive_device_flow PASSED [ 79%]
 kanban/tests/oauth/test_device_flow.py::test_case_2_device_flow_abuse_and_security PASSED [ 80%]
-kanban/tests/oauth/test_device_flow.py::test_case_3_personal_mcp_keys_lifecycle PASSED [ 81%]
-kanban/tests/oauth/test_device_flow.py::test_device_flow_edge_cases PASSED [ 82%]
-kanban/tests/oauth/test_device_flow.py::test_rfc8628_device_activate_rejects_non_interactive_credentials PASSED [ 83%]
-kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_happy_path_non_regression PASSED [ 84%]
-kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_concurrent_authorization_code_race_closes_cwe362 PASSED [ 85%]
-kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_concurrent_refresh_token_race_closes_cwe362 PASSED [ 86%]
-kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_concurrent_device_code_race_closes_cwe362 PASSED [ 87%]
-kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_confidential_and_inactive_device_polling_rejected PASSED [ 88%]
+kanban/tests/oauth/test_device_flow.py::test_case_3_personal_mcp_keys_lifecycle PASSED [ 80%]
+kanban/tests/oauth/test_device_flow.py::test_device_flow_edge_cases PASSED [ 81%]
+kanban/tests/oauth/test_device_flow.py::test_rfc8628_device_activate_rejects_non_interactive_credentials PASSED [ 81%]
+kanban/tests/oauth/test_device_activation_scoping.py::test_v2_consent_csrf_delimiter_collision_and_bindings PASSED [ 82%]
+kanban/tests/oauth/test_device_activation_scoping.py::test_device_activation_rejects_empty_and_out_of_bounds_scopes_and_projects PASSED [ 82%]
+kanban/tests/oauth/test_device_activation_scoping.py::test_device_tier_dominance_and_info_flags PASSED [ 82%]
+kanban/tests/oauth/test_device_activation_scoping.py::test_device_activation_fresh_aal2_and_concurrent_race PASSED [ 83%]
+kanban/tests/oauth/test_device_activation_scoping.py::test_authorize_decision_scope_intersection_project_ownership_and_tier PASSED [ 83%]
+kanban/tests/oauth/test_device_activation_scoping.py::test_device_helpers_and_edge_branches_coverage PASSED [ 84%]
+kanban/tests/oauth/test_device_activation_scoping.py::test_device_corrupted_state_and_expired_activation PASSED [ 84%]
+kanban/tests/oauth/test_device_activation_scoping.py::test_device_project_targeted_resource_and_direct_csrf_guard PASSED [ 85%]
+kanban/tests/oauth/test_device_activation_scoping.py::test_oauth_server_origin_matching_and_csrf_bad_exp PASSED [ 85%]
+kanban/tests/oauth/test_device_activation_scoping.py::test_project_admin_blocked_on_destructive_and_multi_project_admin PASSED [ 86%]
+kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py::test_agy_bearer_e2e_routing_capabilities_and_workpad PASSED [ 86%]
+kanban/tests/oauth/test_kan586_mcp_bearer_oauth2_e2e.py::test_google_gemini_app_oauth2_e2e_and_security_invariants PASSED [ 87%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_happy_path_non_regression PASSED [ 87%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_concurrent_authorization_code_race_closes_cwe362 PASSED [ 88%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_concurrent_refresh_token_race_closes_cwe362 PASSED [ 88%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_concurrent_device_code_race_closes_cwe362 PASSED [ 88%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_confidential_and_inactive_device_polling_rejected PASSED [ 89%]
 kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_rfc8628_error_and_auth_method_parity PASSED [ 89%]
 kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_pg_for_update_row_locks_and_boundary_cases PASSED [ 90%]
-kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_oauth_endpoint_defensive_branches PASSED [ 91%]
-kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_oauth_coverage_completeness PASSED [ 92%]
-kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_oauth_dcr_authorize_and_admin_lifecycle PASSED [ 93%]
-kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_valid_rs256 PASSED [ 94%]
-kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_forbidden_algs PASSED [ 95%]
-kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_claims_enforcement PASSED [ 96%]
-kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_atomic_jti_replay_defense PASSED [ 97%]
-kanban/tests/auth/test_workload_oidc_exchange.py::test_oauth_token_exchange_endpoint PASSED [ 98%]
-kanban/tests/auth/test_workload_oidc_exchange.py::test_admin_workload_identities_crud PASSED [ 99%]
-kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_edge_cases_and_coverage PASSED [100%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_oauth_endpoint_defensive_branches PASSED [ 90%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_oauth_coverage_completeness PASSED [ 91%]
+kanban/tests/api/test_sec_auth_015.py::test_sec_auth_015_oauth_dcr_authorize_and_admin_lifecycle PASSED [ 91%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_valid_rs256 PASSED [ 92%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_forbidden_algs PASSED [ 92%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_claims_enforcement PASSED [ 93%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_atomic_jti_replay_defense PASSED [ 93%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_oauth_token_exchange_endpoint PASSED [ 94%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_admin_workload_identities_crud PASSED [ 94%]
+kanban/tests/auth/test_workload_oidc_exchange.py::test_validate_workload_jwt_edge_cases_and_coverage PASSED [ 94%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults PASSED [ 95%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_kb_data_dir_derivation_and_legacy_alias_precedence PASSED [ 95%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_compose_exporter_dockerfile_and_cutover_runbook_parity PASSED [ 96%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_cascading_contract_annotations_and_docs_invariants PASSED [ 96%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors PASSED [ 97%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_persisted_uri_contracts_and_paste_normalization PASSED [ 97%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_audit_detector_persistent_vs_ephemeral PASSED [ 98%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_system_status_surfaces_ephemeral_warnings_only_to_server_admin PASSED [ 98%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_and_portable_exporter_round_trip_blobs PASSED [ 99%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 99%]
+kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
 
-============================= 100 passed in 16.32s =============================
-RUN4_EXIT=0
-EXIT=1
+======================== 217 passed in 93.42s (0:01:33) ========================
+BATCH1_RC=0
+
+$ COVERAGE_CORE=ctrace uv run --no-sync coverage report -m
+Name                                  Stmts   Miss Branch BrPart  Cover   Missing
+---------------------------------------------------------------------------------
+kanban/api/v1/oauth.py                 1249     98    432     48    89%   157, 275, 290, 308, 313-317, 576->580, 816, 819, 824, 1038, 1120-1125, 1152->1157, 1214, 1220, 1254->1259, 1257-1258, 1260-1261, 1441->1449, 1458->1462, 1523-1524, 1527-1530, 1546-1548, 1552, 1585-1632, 1703, 1757->1765, 1786->1789, 1902->1910, 2022->2032, 2113, 2157, 2159, 2164->2163, 2173->2199, 2178-2180, 2188-2189, 2228-2230, 2234, 2260->2263, 2334->2341, 2338->2341, 2342, 2346->2357, 2369-2392, 2431-2438, 2706, 3047->3050, 3128->3153, 3259, 3288, 3317
+kanban/auth/ldap/router.py              199      2     52      4    98%   96->98, 396->417, 398->417, 437-438
+kanban/oauth/device.py                  496     14    238     21    95%   375->380, 562->569, 578->580, 586->588, 737->742, 739->741, 783, 878, 898->exit, 900->902, 902->exit, 1028, 1159, 1237, 1246->1262, 1325, 1349, 1387, 1403-1404, 1487-1488, 1506-1507
+kanban/oauth/server.py                  339      5    112      7    97%   258, 440, 443, 577, 597->604, 630, 976->978
+kanban/security/client_ip.py            126      5     60      3    96%   44-45, 102, 138, 150
+kanban/security/ratelimit/base.py        77      0     22      0   100%
+kanban/security/ratelimit/valkey.py     256      5     76      3    98%   263-264, 303, 330-331
+---------------------------------------------------------------------------------
+TOTAL                                  2742    129    992     86    93%
+COV_REPORT_RC=0
+EXIT=0

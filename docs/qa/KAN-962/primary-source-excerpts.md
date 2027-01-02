@@ -1,8 +1,8 @@
 # KAN-962 Primary Source Excerpts (Verbatim)
 
-Generated programmatically from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3ef` (1-indexed line numbers).
+Generated programmatically from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3ef` (1-indexed).
 
-## `kanban/security/client_ip.py` (`L74-L83`) - Wildcard and /0 CIDR rejection in `_parse_trusted_networks`
+## `kanban/security/client_ip.py` (`L74-L83`) - Wildcard and /0 CIDR rejection
 ```python
 74:         if "*" in token:
 75:             _logger.warning("Ignoring wildcard trusted proxy entry %r", token)
@@ -15,7 +15,7 @@ Generated programmatically from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3e
 82:             _logger.warning("Ignoring overbroad trusted proxy CIDR %s", net)
 83:             continue
 ```
-## `kanban/security/ratelimit/base.py` (`L145-L178`) - All 5 `OAUTH_*` policies enforce `fail_mode="closed"`
+## `kanban/security/ratelimit/base.py` (`L145-L178`) - All 5 `OAUTH_*` policies use `fail_mode="closed"`
 ```python
 145: OAUTH_REGISTER_IP = RateLimitPolicy(
 146:     name="oauth_register_ip",
@@ -52,7 +52,7 @@ Generated programmatically from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3e
 177:     fail_mode="closed",
 178: )
 ```
-## `kanban/security/ratelimit/valkey.py` (`L433-L456`) - Fail-closed backend error wrapping and Lua EVAL reply validation
+## `kanban/security/ratelimit/valkey.py` (`L433-L456`) - Fail-closed backend wrap and Lua reply validation
 ```python
 433:         except Exception as exc:
 434:             if policy.fail_mode == "closed":
@@ -79,7 +79,7 @@ Generated programmatically from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3e
 455:             msg = f"Malformed integer values in Valkey EVAL response for policy {policy.name!r}"
 456:             raise ValkeyClientError(msg) from exc
 ```
-## `kanban/auth/ldap/router.py` (`L142-L160`, `L190-L204`, `L226-L234`) - NFKC + hostile Unicode rejection, fail-closed LDAP limit, `resolve_client_ip`
+## `kanban/auth/ldap/router.py` (`L142-L170`, `L190-L204`, `L226-L234`) - NFKC + `.strip().casefold()`, hostile Unicode rejection, fail-closed LDAP limit, `resolve_client_ip`
 ```python
 142: def _normalize_ldap_username(raw_username: str) -> str:
 143:     """Normalize LDAP username via NFKC + strip + casefold, rejecting surrogates and controls."""
@@ -100,6 +100,16 @@ Generated programmatically from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3e
 158:             or unicodedata.category(ch) == "Cc"
 159:         ):
 160:             raise ProblemException(
+161:                 code="VALIDATION_ERROR",
+162:                 status=400,
+163:                 title="Invalid Username",
+164:                 detail="Username contains forbidden control characters.",
+165:             )
+166: 
+167:     folded = normalized.strip().casefold()
+168:     if not folded:
+169:         _raise_invalid_credentials()
+170:     return folded
 190:     try:
 191:         bucket_key = make_key(policy, *parts, session_hmac_key=session_hmac_key)
 192:         decision = await rate_limiter.hit(policy, bucket_key)
@@ -125,7 +135,7 @@ Generated programmatically from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3e
 233:         trusted_proxies=_resolve_trusted_proxies_setting(request),
 234:     )
 ```
-## `kanban/oauth/server.py` (`L518-L547`) - `_is_trusted_proxy_peer` removes `*` shortcut and delegates to `_parse_trusted_networks`
+## `kanban/oauth/server.py` (`L518-L547`) - `_is_trusted_proxy_peer` removes `*` shortcut
 ```python
 518: def _is_trusted_proxy_peer(request: Request, trusted_proxies: str | None = None) -> bool:
 519:     """Return True if request peer IP is in trusted_proxies (rejecting wildcards and /0)."""
@@ -158,7 +168,7 @@ Generated programmatically from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3e
 546:         peer_ip = peer_ip.ipv4_mapped
 547:     return _is_trusted(peer_ip, trusted_nets)
 ```
-## `kanban/oauth/device.py` (`L81-L117`) - `enforce_device_rate_limit` atomic fail-closed helper (replaces removed `_failed_attempts` dict)
+## `kanban/oauth/device.py` (`L81-L128`) - `enforce_device_rate_limit` fail-closed + `Retry-After` clamp
 ```python
 81: async def enforce_device_rate_limit(
 82:     rate_limiter: RateLimiter | None,
@@ -197,8 +207,19 @@ Generated programmatically from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3e
 115:             detail="Rate limiting backend is temporarily unavailable",
 116:         ) from exc
 117: 
+118:     if not decision.allowed:
+119:         retry_s = max(1, decision.retry_after_seconds)
+120:         raise ProblemException(
+121:             code="RATE_LIMIT_EXCEEDED",
+122:             status=429,
+123:             title="Too Many Attempts",
+124:             detail=(f"Too many device code verification attempts. Retry after {retry_s} seconds."),
+125:             headers={"Retry-After": str(retry_s)},
+126:             retry_after_seconds=retry_s,
+127:         )
+128:     return decision
 ```
-## `kanban/api/v1/oauth.py` (`L571-L584`, `L2173-L2184`) - `_resolve_oauth_client_ip` and exact IPv6 (`bucket_ipv6=False`) workload CIDR check
+## `kanban/api/v1/oauth.py` (`L571-L584`, `L2173-L2184`) - `_resolve_oauth_client_ip` + exact IPv6 workload CIDR check
 ```python
 571: def _resolve_oauth_client_ip(request: Request, *, bucket_ipv6: bool = True) -> str:
 572:     """Resolve spoof-resistant client IP for OAuth routes using trusted_proxies policy."""

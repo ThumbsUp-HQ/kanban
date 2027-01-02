@@ -2,18 +2,19 @@
 
 **Ticket:** KAN-962 (`[SEC-AUTH-002] Enforce Proxy-Aware Client IP and Fail-Closed Atomic Rate Limits Across LDAP and OAuth`)
 **Branch:** `fix/kan962-drift` (drift refresh on top of `main` `2f4733a04178ca20e13b07054f8cfeb84b44a3ef`)
-**Environment & Safety:** Read-only QA gate environment. All tests executed locally against hermetic `FakeValkey` doubles and an isolated `pgvector/pgvector:pg16` container (`COMPOSE_PROJECT_NAME=kan962drift`, `FORCE ROW LEVEL SECURITY`, torn down cleanly after execution). Zero destructive or administrative probes were executed against `k.hackedyour.info` or `192.168.1.101`.
+**Environment & Safety:** Read-only QA gate environment. All tests executed locally against hermetic `FakeValkey` doubles and an isolated `pgvector/pgvector:pg16` container (`COMPOSE_PROJECT_NAME=kan962r2`, `FORCE ROW LEVEL SECURITY`, torn down cleanly after execution). Zero destructive or administrative probes were executed against `k.hackedyour.info` or `192.168.1.101`.
 **Screenshots:** `screenshots/ = N/A - Non-UI Ticket` (see `docs/qa/KAN-962/ui-specialist-review.md`).
 **Specialist Review Note:** `docs/qa/KAN-962/api-specialist-review.md` is preserved intact for fresh replacement against the final merged HEAD SHA.
+**Manifest:** `docs/qa/KAN-962/changed-files-manifest.txt` tracks **17/17** SHA-256 entries (7 QA proof files, 7 target source modules, and 3 mandatory test files).
 
 ## First-Step Direct Read List
 
 Read these exact files on disk first (line counts verified via `wc -l`):
 
-- `docs/qa/KAN-962/primary-source-excerpts.md` (`L1-L229`, 229 lines) - generated programmatically straight from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3ef` (`VERIFIED_LINES=204`, `EXCERPT_MISMATCHES=0`): wildcard/`/0` rejection in `kanban/security/client_ip.py`, all 5 `fail_mode="closed"` `OAUTH_*` policies in `kanban/security/ratelimit/base.py`, fail-closed Lua reply validation in `kanban/security/ratelimit/valkey.py`, NFKC + hostile Unicode rejection and fail-closed LDAP limit in `kanban/auth/ldap/router.py`, `_is_trusted_proxy_peer` in `kanban/oauth/server.py`, `enforce_device_rate_limit` in `kanban/oauth/device.py`, and `_resolve_oauth_client_ip` + `bucket_ipv6=False` workload CIDR enforcement in `kanban/api/v1/oauth.py`.
+- `docs/qa/KAN-962/primary-source-excerpts.md` (`L1-L250`, 250 lines) - generated programmatically straight from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3ef` (`VERIFIED_LINES=225`, `EXCERPT_MISMATCHES=0`): wildcard/`/0` rejection in `kanban/security/client_ip.py` (`L74-L83`), all 5 `fail_mode="closed"` `OAUTH_*` policies in `kanban/security/ratelimit/base.py` (`L145-L178`), fail-closed Lua reply validation in `kanban/security/ratelimit/valkey.py` (`L433-L456`), NFKC + `.strip().casefold()` + hostile Unicode rejection and fail-closed LDAP limit in `kanban/auth/ldap/router.py` (`L142-L170`, `L190-L204`, `L226-L234`), `_is_trusted_proxy_peer` in `kanban/oauth/server.py` (`L518-L547`), `enforce_device_rate_limit` + `Retry-After` clamp in `kanban/oauth/device.py` (`L81-L128`), and `_resolve_oauth_client_ip` + `bucket_ipv6=False` workload CIDR enforcement in `kanban/api/v1/oauth.py` (`L571-L584`, `L2173-L2184`).
 - `docs/qa/KAN-962/api-specialist-review.md` (`L1-L28`, 28 lines) - preserved prior `backend-architect` `APPROVED` review (to be replaced fresh against merged HEAD).
-- `docs/qa/KAN-962/build-check.txt` (`L1-L41`, 41 lines) - verbatim `make check` (`7/7`, `EXIT=0`: `ruff check .`, `ruff format --check .`, `mypy` 1963 files, `lint-imports` 2 kept / 0 broken, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only` 139 migrations, single head `p6_72_customizable_rework_breaker_bounds`).
-- `docs/qa/KAN-962/unit-test-results.txt` (`L1-L426`, 426 lines) - verbatim `pytest -v -W error` run across all 11 KAN-962 test files on isolated PG16 (**142 passed, 0 failed**: `RUN1_EXIT=0` 17/17, `RUN3_EXIT=0` 5/5, `RUN4_EXIT=0` 100/100; `RUN2` 20/20 passed with `RUN2_EXIT=1` due solely to a pre-existing session-teardown `asyncpg.connection.Connection` `ResourceWarning` from `conftest.py` pool cleanup, unrelated to KAN-962). Note: `pytest-cov`/`coverage run` hit a Python 3.12 + numpy 2.5.4 `ImportError: cannot load module more than once per process` during `kanban/services/synaptic_rescorer.py` import in this worktree, so raw coverage output could not be regenerated here without altering the environment.
+- `docs/qa/KAN-962/build-check.txt` (`L1-L41`, 41 lines) - verbatim `make check` (`7/7`, `EXIT=0`: `ruff check .`, `ruff format --check .` 5102 files, `mypy` 1963 files, `lint-imports` 2 kept / 0 broken, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only` 139 migrations, single head `p6_72_customizable_rework_breaker_bounds`).
+- `docs/qa/KAN-962/unit-test-results.txt` (`L1-L386`, 386 lines) - verbatim `COVERAGE_CORE=ctrace` branch-coverage run under `pytest -v -W error` across 17 test files on isolated PG16 (including `kanban/tests/contracts/test_storage_and_url_contracts.py` 11/11): **217 passed in 93.42s, 0 failed, 0 warnings, literal `EXIT=0`**. Branch coverage: `base.py` `100%`, `ldap/router.py` `98%`, `valkey.py` `98%`, `oauth/server.py` `97%`, `client_ip.py` `96%`, `oauth/device.py` `95%`, `api/v1/oauth.py` `89%` (`TOTAL` `93%`; all KAN-962 lines covered, `api/v1/oauth.py` gap reflects subsequent KAN-967 endpoint additions outside this ticket's rate-limit diff).
 - `docs/qa/KAN-962/ui-specialist-review.md` (`L1-L1`, 1 line) - `N/A - Non-UI Ticket`.
 
 Zero `git-diff.patch` read is needed in Turn 1.
@@ -43,6 +44,7 @@ Zero `git-diff.patch` read is needed in Turn 1.
 | Boundary | IPv6 `/64` subnet bucketing for rate-limit keys | `kanban/tests/security/test_client_ip.py::test_case_05_ipv6_rotation_subnet_bucketing` | `L60-L82` |
 | Positive | Valkey sliding-window rate-limit positive contract | `kanban/tests/security/test_ratelimit_valkey.py::test_case_02_valkey_positive_sliding_window` | `L32-L47` |
 | Positive | Shared contract parity across PG and Valkey backends | `kanban/tests/security/test_ratelimit_valkey.py::test_shared_contract_pg_and_valkey` | `L130-L154` |
+| Positive | Frozen `CRYP-03` HKDF and storage/URL contract parity (11/11) | `kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors` | `L690-L736` |
 
 ## Current Line-Number Drift Summary (Since `85d68746d`)
 
@@ -51,12 +53,12 @@ Subsequent merge `KAN-967` modified `kanban/api/v1/oauth.py`, `kanban/oauth/devi
 - `kanban/security/client_ip.py` (219 lines): `_is_overbroad_network` (`L27, L66, L81`), wildcard rejection (`L74`), `resolve_client_ip` (`L185`).
 - `kanban/security/ratelimit/base.py` (178 lines): all 5 `OAUTH_*` policies declare `fail_mode="closed"` (`L145-L178`).
 - `kanban/security/ratelimit/valkey.py` (482 lines): `fail_mode == "closed"` wrapping and Lua reply check (`L433-L456`).
-- `kanban/auth/ldap/router.py` (462 lines): `_normalize_ldap_username` (`L142-L160`), fail-closed `RATE_LIMIT_UNAVAILABLE` (`L190-L204`), `resolve_client_ip` (`L226-L234`), zero `request.client.host` reads.
+- `kanban/auth/ldap/router.py` (462 lines): `_normalize_ldap_username` (`L142-L170`), fail-closed `RATE_LIMIT_UNAVAILABLE` (`L190-L204`), `resolve_client_ip` (`L226-L234`), zero `request.client.host` reads.
 - `kanban/oauth/server.py` (994 lines): `_is_trusted_proxy_peer` shifted to `L518-L547` (zero `_history`, zero `raw_proxies == "*"`).
-- `kanban/oauth/device.py` (1515 lines): `enforce_device_rate_limit` shifted to `L81-L117` (zero `_failed_attempts`, zero `clear_failed_attempts`).
+- `kanban/oauth/device.py` (1515 lines): `enforce_device_rate_limit` shifted to `L81-L128` (zero `_failed_attempts`, zero `clear_failed_attempts`).
 - `kanban/api/v1/oauth.py` (3342 lines): `_resolve_oauth_client_ip` at `L571-L584`, `bucket_ipv6=False` workload CIDR enforcement shifted to `L2173-L2184`, zero `request.client.host` reads.
 
 ## Additional Proof Artifacts
 
 - `docs/qa/KAN-962/git-diff.patch` - refreshed scoped diff against `1b50ab3bd^1..2f4733a04178ca20e13b07054f8cfeb84b44a3ef` for KAN-962 files (excluding `docs/qa`)
-- `docs/qa/KAN-962/changed-files-manifest.txt` - SHA-256 manifest recomputed last across QA proof files and modified target modules
+- `docs/qa/KAN-962/changed-files-manifest.txt` - SHA-256 manifest recomputed last across all 17 entries (7 QA proof files + 7 target modules + 3 mandatory test files)
