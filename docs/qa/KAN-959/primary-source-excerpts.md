@@ -1,8 +1,199 @@
-# Primary Source Excerpts for KAN-959
+# Primary Source Excerpts for KAN-959 (r3)
 
-Verbatim line-numbered excerpts from `kanban/workflows/attestation_gate.py` (commit base `d20c888318a3493b02ca4ad8314f427ec03caa23`, branch `fix/kan959-r2`).
+Verbatim line-numbered excerpts from `kanban/workflows/attestation_gate.py` (base `main` `f1a72b80c18203154e604fb7ac6e5ad353c8574b`, branch `fix/kan959-r2`).
 
-## `_evaluate_forgejo_response` (`kanban/workflows/attestation_gate.py:L578-L691`)
+## Anchored CI URL Regexes (`\Z`-anchored) (`kanban/workflows/attestation_gate.py:L68-L76`)
+
+```python
+  68: _RE_GITHUB_ACTIONS_RUN: Final[re.Pattern[str]] = re.compile(
+  69:     r"\Ahttps://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/actions/runs/(?P<run_id>\d+)\Z"
+  70: )
+  71: _RE_GITHUB_CHECK_RUN: Final[re.Pattern[str]] = re.compile(
+  72:     r"\Ahttps://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/runs/(?P<run_id>\d+)\Z"
+  73: )
+  74: _RE_GITLAB_PIPELINE: Final[re.Pattern[str]] = re.compile(
+  75:     r"\Ahttps://gitlab\.com/(?P<path>.+)/-/pipelines/(?P<pipeline_id>\d+)\Z"
+  76: )
+```
+
+## _parse_validated_port (URL userinfo and port rejection) (`kanban/workflows/attestation_gate.py:L171-L188`)
+
+```python
+ 171: def _parse_validated_port(
+ 172:     parsed: urllib.parse.SplitResult,
+ 173:     default_port: int,
+ 174:     *,
+ 175:     allow_username: bool = False,
+ 176: ) -> int | None:
+ 177:     """Reject unexpected userinfo and invalid/out-of-range ports, returning port or None."""
+ 178:     if parsed.password is not None or "%40" in parsed.netloc.lower():
+ 179:         return None
+ 180:     if not allow_username and (parsed.username is not None or "@" in parsed.netloc):
+ 181:         return None
+ 182:     try:
+ 183:         raw_port = parsed.port
+ 184:     except ValueError:
+ 185:         return None
+ 186:     if raw_port is not None and not (_MIN_PORT <= raw_port <= _MAX_PORT):
+ 187:         return None
+ 188:     return raw_port if raw_port is not None else default_port
+```
+
+## _evaluate_github_check_runs (all-sibling fan-out) (`kanban/workflows/attestation_gate.py:L346-L429`)
+
+```python
+ 346: def _evaluate_github_check_runs(
+ 347:     raw_runs: object,
+ 348:     data: dict[str, Any],
+ 349:     clean_sha: str,
+ 350:     run_id: str,
+ 351: ) -> CiCheckRunResult:
+ 352:     """Evaluate GitHub check_runs list requiring all matching head_sha siblings to succeed."""
+ 353:     if not isinstance(raw_runs, list) or not raw_runs:
+ 354:         return CiCheckRunResult(
+ 355:             verified=False,
+ 356:             provider="github",
+ 357:             status="error",
+ 358:             head_sha=clean_sha,
+ 359:             run_id=run_id,
+ 360:             error_code="CI_CHECK_RUN_FAILED",
+ 361:             error_detail="GitHub check_runs list is missing or empty",
+ 362:             details=data,
+ 363:         )
+ 364:     if not all(isinstance(r, dict) for r in raw_runs):
+ 365:         return CiCheckRunResult(
+ 366:             verified=False,
+ 367:             provider="github",
+ 368:             status="error",
+ 369:             head_sha=clean_sha,
+ 370:             run_id=run_id,
+ 371:             error_code="CI_CHECK_RUN_FAILED",
+ 372:             error_detail="Invalid entry in GitHub check_runs list",
+ 373:             details=data,
+ 374:         )
+ 375:     total_count = data.get("total_count")
+ 376:     if (
+ 377:         isinstance(total_count, int)
+ 378:         and not isinstance(total_count, bool)
+ 379:         and total_count > len(raw_runs)
+ 380:     ):
+ 381:         return CiCheckRunResult(
+ 382:             verified=False,
+ 383:             provider="github",
+ 384:             status="error",
+ 385:             head_sha=clean_sha,
+ 386:             run_id=run_id,
+ 387:             error_code="CI_CHECK_RUN_FAILED",
+ 388:             error_detail=(
+ 389:                 f"GitHub check_runs response truncated ({len(raw_runs)} of {total_count})"
+ 390:             ),
+ 391:             details=data,
+ 392:         )
+ 393:     if any(str(r.get("head_sha") or "").strip().lower() != clean_sha for r in raw_runs):
+ 394:         return CiCheckRunResult(
+ 395:             verified=False,
+ 396:             provider="github",
+ 397:             status="sha_mismatch",
+ 398:             head_sha=clean_sha,
+ 399:             run_id=run_id,
+ 400:             error_code="CI_CHECK_RUN_FAILED",
+ 401:             error_detail=f"GitHub check_run head_sha mismatch for expected '{clean_sha}'",
+ 402:             details=data,
+ 403:         )
+ 404:     for run_obj in raw_runs:
+ 405:         run_status = str(run_obj.get("status") or "").strip().lower()
+ 406:         conclusion = str(run_obj.get("conclusion") or "").strip().lower()
+ 407:         if run_status != "completed" or conclusion != "success":
+ 408:             return CiCheckRunResult(
+ 409:                 verified=False,
+ 410:                 provider="github",
+ 411:                 status=run_status,
+ 412:                 head_sha=clean_sha,
+ 413:                 run_id=run_id,
+ 414:                 conclusion=conclusion,
+ 415:                 error_code="CI_CHECK_RUN_FAILED",
+ 416:                 error_detail=(
+ 417:                     f"GitHub check run concluded with '{conclusion}' (status '{run_status}')"
+ 418:                 ),
+ 419:                 details=data,
+ 420:             )
+ 421:     return CiCheckRunResult(
+ 422:         verified=True,
+ 423:         provider="github",
+ 424:         status="completed",
+ 425:         head_sha=clean_sha,
+ 426:         run_id=run_id,
+ 427:         conclusion="success",
+ 428:         details=data,
+ 429:     )
+```
+
+## _evaluate_github_response (GitHub API response dispatcher) (`kanban/workflows/attestation_gate.py:L432-L491`)
+
+```python
+ 432: def _evaluate_github_response(
+ 433:     data: object,
+ 434:     clean_sha: str,
+ 435:     run_id: str,
+ 436: ) -> CiCheckRunResult:
+ 437:     """Evaluate GitHub Actions/Check Runs JSON requiring all matching siblings to succeed."""
+ 438:     if not isinstance(data, dict):
+ 439:         return CiCheckRunResult(
+ 440:             verified=False,
+ 441:             provider="github",
+ 442:             status="error",
+ 443:             head_sha=clean_sha,
+ 444:             run_id=run_id,
+ 445:             error_code="CI_CHECK_RUN_FAILED",
+ 446:             error_detail="Invalid GitHub CI response payload",
+ 447:         )
+ 448: 
+ 449:     if "check_runs" in data:
+ 450:         return _evaluate_github_check_runs(data["check_runs"], data, clean_sha, run_id)
+ 451: 
+ 452:     upstream_sha = str(data.get("head_sha") or "").strip().lower()
+ 453:     if not upstream_sha or upstream_sha != clean_sha:
+ 454:         return CiCheckRunResult(
+ 455:             verified=False,
+ 456:             provider="github",
+ 457:             status="sha_mismatch",
+ 458:             head_sha=clean_sha,
+ 459:             run_id=run_id,
+ 460:             error_code="CI_CHECK_RUN_FAILED",
+ 461:             error_detail=(
+ 462:                 f"CI run head_sha '{upstream_sha}' does not match expected '{clean_sha}'"
+ 463:             ),
+ 464:             details=data,
+ 465:         )
+ 466: 
+ 467:     conclusion = str(data.get("conclusion") or "").strip().lower()
+ 468:     run_status = str(data.get("status") or "").strip().lower()
+ 469: 
+ 470:     if run_status == "completed" and conclusion == "success":
+ 471:         return CiCheckRunResult(
+ 472:             verified=True,
+ 473:             provider="github",
+ 474:             status="completed",
+ 475:             head_sha=clean_sha,
+ 476:             run_id=run_id,
+ 477:             conclusion=conclusion,
+ 478:             details=data,
+ 479:         )
+ 480: 
+ 481:     return CiCheckRunResult(
+ 482:         verified=False,
+ 483:         provider="github",
+ 484:         status=run_status,
+ 485:         head_sha=clean_sha,
+ 486:         run_id=run_id,
+ 487:         conclusion=conclusion,
+ 488:         error_code="CI_CHECK_RUN_FAILED",
+ 489:         error_detail=f"GitHub action run concluded with '{conclusion}' (status '{run_status}')",
+ 490:         details=data,
+ 491:     )
+```
+
+## _evaluate_forgejo_response (context dedup and empty-list rejection) (`kanban/workflows/attestation_gate.py:L578-L691`)
 
 ```python
  578: def _evaluate_forgejo_response(
@@ -121,7 +312,7 @@ Verbatim line-numbered excerpts from `kanban/workflows/attestation_gate.py` (com
  691:     )
 ```
 
-## `_parse_rekor_integrated_time` (`kanban/workflows/attestation_gate.py:L1219-L1236`)
+## _parse_rekor_integrated_time (`kanban/workflows/attestation_gate.py:L1219-L1236`)
 
 ```python
 1219: def _parse_rekor_integrated_time(raw_ts: object) -> dt.datetime | None:
@@ -144,7 +335,7 @@ Verbatim line-numbered excerpts from `kanban/workflows/attestation_gate.py` (com
 1236:         return None
 ```
 
-## `_resolve_bundle_check_time` (`kanban/workflows/attestation_gate.py:L1239-L1251`)
+## _resolve_bundle_check_time (`kanban/workflows/attestation_gate.py:L1239-L1251`)
 
 ```python
 1239: def _resolve_bundle_check_time(
@@ -162,7 +353,7 @@ Verbatim line-numbered excerpts from `kanban/workflows/attestation_gate.py` (com
 1251:     return dt.datetime.now(dt.UTC)
 ```
 
-## `_matches_oidc_identities` (`kanban/workflows/attestation_gate.py:L1254-L1272`)
+## _matches_oidc_identities (`kanban/workflows/attestation_gate.py:L1254-L1272`)
 
 ```python
 1254: def _matches_oidc_identities(
@@ -186,7 +377,7 @@ Verbatim line-numbered excerpts from `kanban/workflows/attestation_gate.py` (com
 1272:     return False
 ```
 
-## `_validate_in_toto_statement` (`kanban/workflows/attestation_gate.py:L1451-L1529`)
+## _validate_in_toto_statement (`kanban/workflows/attestation_gate.py:L1451-L1529`)
 
 ```python
 1451: def _validate_in_toto_statement(
