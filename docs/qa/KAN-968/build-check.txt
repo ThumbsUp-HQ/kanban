@@ -1,9 +1,15 @@
 $ uv run ruff check .
 All checks passed!
+EXIT=0
+
 $ uv run ruff format --check .
-4927 files already formatted
+5099 files already formatted
+EXIT=0
+
 $ uv run mypy
-Success: no issues found in 1941 source files
+Success: no issues found in 1963 source files
+EXIT=0
+
 $ uv run lint-imports
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
@@ -20,20 +26,20 @@ $ uv run lint-imports
 Contracts
 ---------
 
-Analyzed 1722 files, 7918 dependencies.
+Analyzed 1741 files, 8058 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (106 ignored imports)
+mcp forbidden from importing database KEPT (110 ignored imports)
 
 Contracts: 2 kept, 0 broken.
+EXIT=0
+
 $ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan968-0a351436/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan968-a5342c24/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
+
 $ uv run kanban-ctl db check-migrations --static-only
-OK: All 138 migrations valid. Single head: p6_71_harden_rls_gucs_switch_and_era
-$ uv run kanban-ctl lemmas verify --include-rls --require-equivalence-probes --db-url postgresql+asyncpg://kanban_test@/kb_lemmas_p671_r2?host=/tmp/kb-pgsock-kan968-r2
-Kanban Security Lemma Verification (PASS)
-spec_tree_sha256: d817f5e9f00795079dfc9330e78593f039e096022ab07f79c94efc3d86b1a4fa
-Lemmas: 39/39 PROVEN | Canaries killed: 50/50 | DRT samples: 2048 (mismatches: 0)
-RLS (catalog_and_equivalence_probes): PROVEN (all_proven=True)
-Overall: PASS (exit_code=0)
+OK: All 139 migrations valid. Single head: p6_72_customizable_rework_breaker_bounds
+EXIT=0
+
