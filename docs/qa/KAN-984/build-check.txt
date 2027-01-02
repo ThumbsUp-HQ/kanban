@@ -2,7 +2,7 @@
 uv run ruff check .
 All checks passed!
 uv run ruff format --check .
-5109 files already formatted
+5114 files already formatted
 uv run mypy
 Success: no issues found in 1975 source files
 uv run lint-imports
@@ -21,7 +21,7 @@ uv run lint-imports
 Contracts
 ---------
 
-Analyzed 1741 files, 8058 dependencies.
+Analyzed 1741 files, 8063 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
@@ -42,17 +42,10 @@ MAKE_CHECK_EXIT=0
 > @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan984-4e08c4bd/kanban/web
 > tsc -b --noEmit
 
-src/features/drawer-rail/PropertiesRail.test.tsx(1504,13): error TS2741: Property 'agent_slug' is missing in type '{ execution_id: string; hook_name: string; harness_label: string; started_at: string; }' but required in type 'PendingGateInfo'.
-
-=== TYPECHECK ===
-
-> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan984-4e08c4bd/kanban/web
-> tsc -b --noEmit
-
 TYPECHECK_EXIT=0
 
 === LINT (KAN-984 touched files) ===
-$ pnpm exec eslint --max-warnings 0 src/features/drawer/IssueHeader.tsx src/features/drawer/IssueSurface.tsx src/features/drawer-rail/PropertiesRail.tsx src/features/drawer-rail/StatePriorityRows.tsx src/features/gates/GateStatusPill.tsx src/features/gates/ClearVetoLockModal.tsx src/features/gates/useGateRealtimeSync.ts src/features/board/BoardCard.tsx src/features/workflows/WorkflowStudioPage.tsx src/features/board/BoardCard.test.tsx src/features/drawer/IssueSurface.test.tsx src/features/drawer-rail/PropertiesRail.test.tsx src/features/gates/__tests__/ClearVetoLockModal.test.tsx src/features/gates/__tests__/GateStatusPill.test.tsx src/features/gates/__tests__/useGateRealtimeSync.test.tsx src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
+$ pnpm --dir kanban/web exec eslint --max-warnings 0 src/features/drawer/IssueHeader.tsx src/features/drawer/IssueSurface.tsx src/features/drawer-rail/PropertiesRail.tsx src/features/drawer-rail/StatePriorityRows.tsx src/features/gates/types.ts src/features/gates/GateStatusPill.tsx src/features/gates/ClearVetoLockModal.tsx src/features/gates/useGateRealtimeSync.ts src/features/board/BoardCard.tsx src/features/workflows/WorkflowStudioPage.tsx src/features/board/BoardCard.test.tsx src/features/drawer/IssueSurface.test.tsx src/features/drawer-rail/PropertiesRail.test.tsx src/features/gates/__tests__/ClearVetoLockModal.test.tsx src/features/gates/__tests__/GateStatusPill.test.tsx src/features/gates/__tests__/useGateRealtimeSync.test.tsx src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
 LINT_EXIT=0
 
 === BUILD ===
@@ -68,12 +61,12 @@ computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
 dist/assets/index-seGmh4OC.css            992.07 kB │ gzip:   138.57 kB
-dist/assets/index-mXA2MBO3.js           3,776.75 kB │ gzip: 1,036.24 kB
+dist/assets/index-C7nu3fhS.js           3,776.71 kB │ gzip: 1,036.22 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.42s
+✓ built in 1.37s
 BUILD_EXIT=0

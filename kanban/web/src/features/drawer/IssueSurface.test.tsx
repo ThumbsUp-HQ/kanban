@@ -2595,7 +2595,7 @@ describe('IssueSurface', () => {
         project_key: 'KAN',
         summary: 'Breaker Test Issue',
         description_markdown: 'Breaker test description',
-        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
+        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION', 'ADMIN'],
         rework_tripped_at: '2026-11-22T20:00:00Z',
         rework_rejection_streak: 3,
       };
@@ -2604,6 +2604,7 @@ describe('IssueSurface', () => {
       const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({ status: 'ok' });
 
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      queryClient.setQueryData(qk.me(), { id: 'human-admin-71', principal_type: 'USER', is_agent: false });
       const { unmount } = render(
         <QueryClientProvider client={queryClient}>
           <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71']}>
@@ -2693,7 +2694,7 @@ describe('IssueSurface', () => {
         project_key: 'KAN',
         summary: 'Header Pill Breaker Test',
         description_markdown: 'Header pill test description',
-        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
+        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION', 'ADMIN'],
         rework_tripped_at: '2026-11-22T20:00:00Z',
         rework_rejection_streak: 3,
         rework_max_attempts: 3,
@@ -2739,7 +2740,7 @@ describe('IssueSurface', () => {
         project_key: 'KAN',
         summary: 'Agent Guard Test',
         description_markdown: 'Agent cannot self-unlock',
-        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
+        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION', 'ADMIN'],
         rework_tripped_at: '2026-11-22T20:00:00Z',
         rework_rejection_streak: 3,
         rework_max_attempts: 3,
@@ -2766,7 +2767,7 @@ describe('IssueSurface', () => {
       getSpy.mockRestore();
     });
 
-    it('matches backend ADMIN | EDIT | TRANSITION capability gate for MEMBER without EDIT/ADMIN/TRANSITION vs TRANSITION-only (KAN-984)', async () => {
+    it('enforces backend bitwise-AND ADMIN && EDIT && TRANSITION mask and hydrated human check (KAN-984)', async () => {
       const baseBreaker = {
         id: '01932e6b-0000-7000-8000-000000000075',
         key: 'KAN-71M',
@@ -2778,43 +2779,67 @@ describe('IssueSurface', () => {
         rework_max_attempts: 3,
         rework_remaining_attempts: 0,
       };
-      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue({
-        ...baseBreaker,
-        capabilities: ['VIEW', 'COMMENT'],
-      });
+      const getSpy = vi.spyOn(apiClient, 'get');
       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       queryClient.setQueryData(qk.me(), { id: 'member-1', principal_type: 'USER', is_agent: false });
 
-      const { unmount } = render(
-        <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71M']}>
-            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71M" projectKey="KAN" />
+      // All partial capability sets (VIEW+COMMENT, VIEW+TRANSITION, MEMBER EDIT+TRANSITION without ADMIN) MUST hide unlock
+      const disallowedSets: [string, string[]][] = [
+        ['KAN-71M', ['VIEW', 'COMMENT']],
+        ['KAN-71T', ['VIEW', 'TRANSITION']],
+        ['KAN-71E', ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION']],
+      ];
+      for (const [key, capabilities] of disallowedSets) {
+        getSpy.mockResolvedValue({ ...baseBreaker, key, capabilities });
+        const { unmount } = render(
+          <QueryClientProvider client={queryClient}>
+            <MemoryRouter initialEntries={[`/projects/KAN/issues?peek=${key}`]}>
+              <IssueSurfaceRoot mode="drawer" issueKey={key} projectKey="KAN" />
+            </MemoryRouter>
+          </QueryClientProvider>,
+        );
+        expect(await screen.findByTestId('rework-tripped-banner')).toBeDefined();
+        expect(screen.queryByTestId('rework-reset-btn')).toBeNull();
+        fireEvent.focus(screen.getByTestId(`drawer-gate-tripped-${key}`));
+        expect(screen.queryByTestId(`clear-veto-lock-btn-${key}`)).toBeNull();
+        unmount();
+      }
+
+      // Unhydrated qk.me() (undefined) MUST fail closed even with full ADMIN+EDIT+TRANSITION
+      const coldClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      getSpy.mockResolvedValue({
+        ...baseBreaker,
+        key: 'KAN-71U',
+        capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'ADMIN'],
+      });
+      const coldRender = render(
+        <QueryClientProvider client={coldClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71U']}>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71U" projectKey="KAN" />
           </MemoryRouter>
         </QueryClientProvider>,
       );
-
       expect(await screen.findByTestId('rework-tripped-banner')).toBeDefined();
       expect(screen.queryByTestId('rework-reset-btn')).toBeNull();
-      fireEvent.focus(screen.getByTestId('drawer-gate-tripped-KAN-71M'));
-      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-71M')).toBeNull();
-      unmount();
+      coldRender.unmount();
 
+      // Hydrated human with ADMIN + EDIT + TRANSITION MUST show both unlock controls
       getSpy.mockResolvedValue({
         ...baseBreaker,
-        key: 'KAN-71T',
-        capabilities: ['VIEW', 'TRANSITION'],
+        key: 'KAN-71OK',
+        capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'ADMIN'],
       });
       render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71T']}>
-            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71T" projectKey="KAN" />
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71OK']}>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71OK" projectKey="KAN" />
           </MemoryRouter>
         </QueryClientProvider>,
       );
 
       expect(await screen.findByTestId('rework-reset-btn')).toBeDefined();
-      fireEvent.focus(screen.getByTestId('drawer-gate-tripped-KAN-71T'));
-      expect(await screen.findByTestId('clear-veto-lock-btn-KAN-71T')).toBeDefined();
+      fireEvent.focus(screen.getByTestId('drawer-gate-tripped-KAN-71OK'));
+      expect(await screen.findByTestId('clear-veto-lock-btn-KAN-71OK')).toBeDefined();
 
       getSpy.mockRestore();
     });

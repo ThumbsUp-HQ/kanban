@@ -1,8 +1,30 @@
 diff --git a/kanban/web/e2e/kan984-veto-breaker.spec.ts b/kanban/web/e2e/kan984-veto-breaker.spec.ts
-index 6cbf98df1..3daa5277e 100644
+index 6cbf98df1..cc3312130 100644
 --- a/kanban/web/e2e/kan984-veto-breaker.spec.ts
 +++ b/kanban/web/e2e/kan984-veto-breaker.spec.ts
-@@ -269,15 +269,26 @@ test.describe('KAN-984 Veto Breaker UI & Visual Proofs', () => {
+@@ -49,7 +49,9 @@ async function setupKan984Mocks(page: Page, opts: { isAgent?: boolean } = {}) {
+       summary: 'Tripped veto lock breaker ticket',
+       state_id: startedStateId,
+       board_rank: '0000000000000001',
+-      capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'COMMENT'],
++      capabilities: opts.isAgent
++        ? ['VIEW', 'EDIT', 'TRANSITION']
++        : ['VIEW', 'EDIT', 'TRANSITION', 'COMMENT', 'ADMIN'],
+       rework_tripped_at: '2026-12-31T12:00:00Z',
+       rework_rejection_streak: 3,
+       rework_max_attempts: 3,
+@@ -69,7 +71,9 @@ async function setupKan984Mocks(page: Page, opts: { isAgent?: boolean } = {}) {
+       summary: 'Warning countdown approaching lock',
+       state_id: todoStateId,
+       board_rank: '0000000000000002',
+-      capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'COMMENT'],
++      capabilities: opts.isAgent
++        ? ['VIEW', 'EDIT', 'TRANSITION']
++        : ['VIEW', 'EDIT', 'TRANSITION', 'COMMENT', 'ADMIN'],
+       rework_tripped_at: null,
+       rework_rejection_streak: 2,
+       rework_max_attempts: 3,
+@@ -269,15 +273,26 @@ test.describe('KAN-984 Veto Breaker UI & Visual Proofs', () => {
      await expect(page.getByTestId('clear-veto-lock-modal')).toBeVisible();
      await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-clear-veto-modal-desktop-dark.png'), fullPage: false });
  
@@ -31,7 +53,7 @@ index 6cbf98df1..3daa5277e 100644
      await page.setViewportSize({ width: 1440, height: 900 });
      await page.keyboard.press('Escape');
 diff --git a/kanban/web/src/features/board/BoardCard.test.tsx b/kanban/web/src/features/board/BoardCard.test.tsx
-index b1023b1ed..4afd323a5 100644
+index b1023b1ed..9b40452f7 100644
 --- a/kanban/web/src/features/board/BoardCard.test.tsx
 +++ b/kanban/web/src/features/board/BoardCard.test.tsx
 @@ -1021,6 +1021,8 @@ describe('BoardCard Component', () => {
@@ -43,6 +65,90 @@ index b1023b1ed..4afd323a5 100644
        expect(onOpenPeek).not.toHaveBeenCalled();
  
        // Agent user must NOT see Clear Veto Lock button
+@@ -1039,10 +1041,45 @@ describe('BoardCard Component', () => {
+       fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
+       expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
+ 
+-      // Human admin sees Clear Veto Lock button and opens ClearVetoLockModal without opening peek
++      // MEMBER without ADMIN must NOT see Clear Veto Lock button
+       rerender(
+         <BoardCard
+-          issue={trippedIssue}
++          issue={{ ...trippedIssue, capabilities: ['VIEW', 'EDIT', 'TRANSITION'] }}
++          stateGroup="started"
++          isHumanUser={true}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
++      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
++
++      // Omitted capabilities (undefined) must NOT see Clear Veto Lock button
++      rerender(
++        <BoardCard
++          issue={{ ...trippedIssue, capabilities: undefined }}
++          stateGroup="started"
++          isHumanUser={true}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
++      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
++
++      // Unhydrated cachedMe (undefined) with omitted isHumanUser prop must fail closed
++      rerender(
++        <BoardCard
++          issue={{ ...trippedIssue, capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'ADMIN'] }}
++          stateGroup="started"
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
++      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
++
++      // Human admin with ADMIN + EDIT + TRANSITION sees Clear Veto Lock button and opens ClearVetoLockModal without opening peek
++      rerender(
++        <BoardCard
++          issue={{ ...trippedIssue, capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'ADMIN'] }}
+           stateGroup="started"
+           isHumanUser={true}
+           onOpenPeek={onOpenPeek}
+@@ -1068,7 +1105,7 @@ describe('BoardCard Component', () => {
+         rework_rejection_streak: 3,
+         rework_max_attempts: 3,
+         rework_remaining_attempts: 0,
+-        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
++        capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'ADMIN'],
+       };
+ 
+       render(
+diff --git a/kanban/web/src/features/board/BoardCard.tsx b/kanban/web/src/features/board/BoardCard.tsx
+index 368937e32..6668e4b53 100644
+--- a/kanban/web/src/features/board/BoardCard.tsx
++++ b/kanban/web/src/features/board/BoardCard.tsx
+@@ -8,6 +8,7 @@ import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
+ import { UserAvatar } from '../../components/user/UserAvatar.tsx';
+ import { GateStatusPill } from '../gates/GateStatusPill.tsx';
+ import { ClearVetoLockModal } from '../gates/ClearVetoLockModal.tsx';
++import { canResetReworkBreaker, isHydratedHumanPrincipal } from '../gates/types.ts';
+ import { qk } from '../../api/queryKeys.ts';
+ import { setOpenerElement } from '../drawer/IssueKeyLink.tsx';
+ import { QuickFieldPopover } from '../views/QuickFieldPopover.tsx';
+@@ -233,12 +234,8 @@ export function BoardCard({
+     type?: string | null;
+     is_agent?: boolean | null;
+   }>(qk.me());
+-  const isCachedAgent =
+-    cachedMe?.principal_type?.toUpperCase() === 'AGENT' ||
+-    cachedMe?.type?.toUpperCase() === 'AGENT' ||
+-    cachedMe?.is_agent === true;
+-  const effectiveIsHumanUser = isHumanUser ?? !isCachedAgent;
+-  const canClearVetoLock = effectiveIsHumanUser && canTransition;
++  const effectiveIsHumanUser = isHumanUser ?? isHydratedHumanPrincipal(cachedMe);
++  const canClearVetoLock = effectiveIsHumanUser && canResetReworkBreaker(rawCaps);
+ 
+   const resolvedStateName =
+     issue.state?.name ??
 diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
 index e35291c4d..f82b9954a 100644
 --- a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
@@ -131,14 +237,49 @@ index e35291c4d..f82b9954a 100644
    });
  });
 diff --git a/kanban/web/src/features/drawer/IssueSurface.test.tsx b/kanban/web/src/features/drawer/IssueSurface.test.tsx
-index 36328efdb..26911a2d1 100644
+index 36328efdb..5624d1b15 100644
 --- a/kanban/web/src/features/drawer/IssueSurface.test.tsx
 +++ b/kanban/web/src/features/drawer/IssueSurface.test.tsx
-@@ -2766,6 +2766,59 @@ describe('IssueSurface', () => {
+@@ -2595,7 +2595,7 @@ describe('IssueSurface', () => {
+         project_key: 'KAN',
+         summary: 'Breaker Test Issue',
+         description_markdown: 'Breaker test description',
+-        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
++        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION', 'ADMIN'],
+         rework_tripped_at: '2026-11-22T20:00:00Z',
+         rework_rejection_streak: 3,
+       };
+@@ -2604,6 +2604,7 @@ describe('IssueSurface', () => {
+       const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({ status: 'ok' });
+ 
+       const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      queryClient.setQueryData(qk.me(), { id: 'human-admin-71', principal_type: 'USER', is_agent: false });
+       const { unmount } = render(
+         <QueryClientProvider client={queryClient}>
+           <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71']}>
+@@ -2693,7 +2694,7 @@ describe('IssueSurface', () => {
+         project_key: 'KAN',
+         summary: 'Header Pill Breaker Test',
+         description_markdown: 'Header pill test description',
+-        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
++        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION', 'ADMIN'],
+         rework_tripped_at: '2026-11-22T20:00:00Z',
+         rework_rejection_streak: 3,
+         rework_max_attempts: 3,
+@@ -2739,7 +2740,7 @@ describe('IssueSurface', () => {
+         project_key: 'KAN',
+         summary: 'Agent Guard Test',
+         description_markdown: 'Agent cannot self-unlock',
+-        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
++        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION', 'ADMIN'],
+         rework_tripped_at: '2026-11-22T20:00:00Z',
+         rework_rejection_streak: 3,
+         rework_max_attempts: 3,
+@@ -2766,6 +2767,83 @@ describe('IssueSurface', () => {
        getSpy.mockRestore();
      });
  
-+    it('matches backend ADMIN | EDIT | TRANSITION capability gate for MEMBER without EDIT/ADMIN/TRANSITION vs TRANSITION-only (KAN-984)', async () => {
++    it('enforces backend bitwise-AND ADMIN && EDIT && TRANSITION mask and hydrated human check (KAN-984)', async () => {
 +      const baseBreaker = {
 +        id: '01932e6b-0000-7000-8000-000000000075',
 +        key: 'KAN-71M',
@@ -150,43 +291,67 @@ index 36328efdb..26911a2d1 100644
 +        rework_max_attempts: 3,
 +        rework_remaining_attempts: 0,
 +      };
-+      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue({
-+        ...baseBreaker,
-+        capabilities: ['VIEW', 'COMMENT'],
-+      });
++      const getSpy = vi.spyOn(apiClient, 'get');
 +      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 +      queryClient.setQueryData(qk.me(), { id: 'member-1', principal_type: 'USER', is_agent: false });
 +
-+      const { unmount } = render(
-+        <QueryClientProvider client={queryClient}>
-+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71M']}>
-+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71M" projectKey="KAN" />
++      // All partial capability sets (VIEW+COMMENT, VIEW+TRANSITION, MEMBER EDIT+TRANSITION without ADMIN) MUST hide unlock
++      const disallowedSets: [string, string[]][] = [
++        ['KAN-71M', ['VIEW', 'COMMENT']],
++        ['KAN-71T', ['VIEW', 'TRANSITION']],
++        ['KAN-71E', ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION']],
++      ];
++      for (const [key, capabilities] of disallowedSets) {
++        getSpy.mockResolvedValue({ ...baseBreaker, key, capabilities });
++        const { unmount } = render(
++          <QueryClientProvider client={queryClient}>
++            <MemoryRouter initialEntries={[`/projects/KAN/issues?peek=${key}`]}>
++              <IssueSurfaceRoot mode="drawer" issueKey={key} projectKey="KAN" />
++            </MemoryRouter>
++          </QueryClientProvider>,
++        );
++        expect(await screen.findByTestId('rework-tripped-banner')).toBeDefined();
++        expect(screen.queryByTestId('rework-reset-btn')).toBeNull();
++        fireEvent.focus(screen.getByTestId(`drawer-gate-tripped-${key}`));
++        expect(screen.queryByTestId(`clear-veto-lock-btn-${key}`)).toBeNull();
++        unmount();
++      }
++
++      // Unhydrated qk.me() (undefined) MUST fail closed even with full ADMIN+EDIT+TRANSITION
++      const coldClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
++      getSpy.mockResolvedValue({
++        ...baseBreaker,
++        key: 'KAN-71U',
++        capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'ADMIN'],
++      });
++      const coldRender = render(
++        <QueryClientProvider client={coldClient}>
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71U']}>
++            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71U" projectKey="KAN" />
 +          </MemoryRouter>
 +        </QueryClientProvider>,
 +      );
-+
 +      expect(await screen.findByTestId('rework-tripped-banner')).toBeDefined();
 +      expect(screen.queryByTestId('rework-reset-btn')).toBeNull();
-+      fireEvent.focus(screen.getByTestId('drawer-gate-tripped-KAN-71M'));
-+      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-71M')).toBeNull();
-+      unmount();
++      coldRender.unmount();
 +
++      // Hydrated human with ADMIN + EDIT + TRANSITION MUST show both unlock controls
 +      getSpy.mockResolvedValue({
 +        ...baseBreaker,
-+        key: 'KAN-71T',
-+        capabilities: ['VIEW', 'TRANSITION'],
++        key: 'KAN-71OK',
++        capabilities: ['VIEW', 'EDIT', 'TRANSITION', 'ADMIN'],
 +      });
 +      render(
 +        <QueryClientProvider client={queryClient}>
-+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71T']}>
-+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71T" projectKey="KAN" />
++          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71OK']}>
++            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71OK" projectKey="KAN" />
 +          </MemoryRouter>
 +        </QueryClientProvider>,
 +      );
 +
 +      expect(await screen.findByTestId('rework-reset-btn')).toBeDefined();
-+      fireEvent.focus(screen.getByTestId('drawer-gate-tripped-KAN-71T'));
-+      expect(await screen.findByTestId('clear-veto-lock-btn-KAN-71T')).toBeDefined();
++      fireEvent.focus(screen.getByTestId('drawer-gate-tripped-KAN-71OK'));
++      expect(await screen.findByTestId('clear-veto-lock-btn-KAN-71OK')).toBeDefined();
 +
 +      getSpy.mockRestore();
 +    });
@@ -194,6 +359,287 @@ index 36328efdb..26911a2d1 100644
      it('renders amber rework warning banner when rework_remaining_attempts >= 1', async () => {
        const warningIssue = {
          id: '01932e6b-0000-7000-8000-000000000073',
+diff --git a/kanban/web/src/features/drawer/IssueSurface.tsx b/kanban/web/src/features/drawer/IssueSurface.tsx
+index d561d7656..76f673a88 100644
+--- a/kanban/web/src/features/drawer/IssueSurface.tsx
++++ b/kanban/web/src/features/drawer/IssueSurface.tsx
+@@ -546,10 +546,7 @@ function IssueSurfaceContent({
+     enabled: false,
+   });
+   const currentUserId = typeof cachedMe?.id === 'string' ? cachedMe.id : undefined;
+-  const isHumanUser =
+-    cachedMe?.principal_type?.toUpperCase() !== 'AGENT' &&
+-    cachedMe?.type?.toUpperCase() !== 'AGENT' &&
+-    cachedMe?.is_agent !== true;
++  const isHumanUser = gates.isHydratedHumanPrincipal(cachedMe);
+ 
+   const issueObjectId = typeof issue?.object_id === 'string' ? issue.object_id : undefined;
+   const readObjectId = issueObjectId ?? (typeof issue?.id === 'string' ? issue.id : undefined);
+@@ -1313,6 +1310,7 @@ function IssueSurfaceContent({
+       | undefined;
+ 
+     const canTransition = hasIssuePermission(currentIssue, 'issue:transition');
++    const canResetVetoLock = gates.canResetReworkBreaker(currentIssue.capabilities);
+     const canEdit = canModifyIssueField(currentIssue, 'description');
+     const canComment = hasIssuePermission(currentIssue, 'issue:comment');
+     const canAssign = canModifyIssueField(currentIssue, 'assignees');
+@@ -1406,7 +1404,7 @@ function IssueSurfaceContent({
+             Rework loop limit exceeded. {gates.REWORK_LOCKED_MESSAGE}.
+           </span>
+         </div>
+-        {isHumanUser && canTransition && (
++        {isHumanUser && canResetVetoLock && (
+           <button
+             type="button"
+             className="rework-tripped-banner__reset-btn"
+@@ -2018,7 +2016,7 @@ function IssueSurfaceContent({
+             toggleFullScreen={handleToggleFullScreen}
+             projectStates={projectStates}
+             onStateChange={handleHeaderStateChange}
+-            canClearVetoLock={isHumanUser && canTransition}
++            canClearVetoLock={isHumanUser && canResetVetoLock}
+             onClearVetoLock={() => {
+               setIsClearVetoModalOpen(true);
+             }}
+diff --git a/kanban/web/src/features/gates/__tests__/ClearVetoLockModal.test.tsx b/kanban/web/src/features/gates/__tests__/ClearVetoLockModal.test.tsx
+new file mode 100644
+index 000000000..56a4d4c44
+--- /dev/null
++++ b/kanban/web/src/features/gates/__tests__/ClearVetoLockModal.test.tsx
+@@ -0,0 +1,233 @@
++// Copyright 2026 Kanban Platform Contributors
++// Apache-2.0 License. See LICENSE for details.
++
++import { fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import * as client from '../../../api/client';
++import { ClearVetoLockModal, MAX_VETO_RESET_NOTE_LENGTH } from '../ClearVetoLockModal';
++
++describe('ClearVetoLockModal (KAN-984)', () => {
++  afterEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  it('renders nothing when isOpen is false', () => {
++    const { container } = render(
++      <ClearVetoLockModal isOpen={false} issueKey="KAN-10" onClose={vi.fn()} />,
++    );
++    expect(container.firstChild).toBeNull();
++  });
++
++  it('submits single reset with trimmed note, stops propagation, and focuses confirm button', async () => {
++    const postSpy = vi.spyOn(client.apiClient, 'post').mockResolvedValue({ status: 'reset' });
++    const onCleared = vi.fn();
++    const onClose = vi.fn();
++    const outerClick = vi.fn();
++
++    render(
++      <div onClick={outerClick}>
++        <ClearVetoLockModal
++          isOpen={true}
++          issueKey="KAN-984"
++          onCleared={onCleared}
++          onClose={onClose}
++        />
++      </div>,
++    );
++
++    const modal = screen.getByTestId('clear-veto-lock-modal');
++    expect(modal.textContent).toContain('Clear Veto Lock on KAN-984');
++
++    // Focus lands on Confirm button after setTimeout(0)
++    await waitFor(() => {
++      expect(document.activeElement).toBe(screen.getByTestId('clear-veto-lock-confirm-btn'));
++    });
++
++    // Click and non-Escape keyDown inside modal must not bubble
++    fireEvent.click(modal);
++    fireEvent.pointerDown(modal);
++    fireEvent.keyDown(modal, { key: 'a' });
++    expect(outerClick).not.toHaveBeenCalled();
++
++    // Note is capped at MAX_VETO_RESET_NOTE_LENGTH
++    const noteInput = screen.getByTestId('clear-veto-lock-note-input');
++    fireEvent.change(noteInput, { target: { value: 'x'.repeat(MAX_VETO_RESET_NOTE_LENGTH + 50) } });
++    expect(screen.getByTestId('clear-veto-lock-char-count').textContent).toBe(
++      `${String(MAX_VETO_RESET_NOTE_LENGTH)}/${String(MAX_VETO_RESET_NOTE_LENGTH)}`,
++    );
++
++    fireEvent.change(noteInput, { target: { value: '  Verified fix  ' } });
++    fireEvent.keyDown(noteInput, { key: 'Enter', ctrlKey: true });
++
++    await waitFor(() => {
++      expect(postSpy).toHaveBeenCalledWith('/api/v1/issues/{issue_key}/reset-rework-breaker', {
++        params: { issue_key: 'KAN-984' },
++        body: { note: 'Verified fix' },
++      });
++      expect(onCleared).toHaveBeenCalledWith(['KAN-984']);
++      expect(onClose).toHaveBeenCalledTimes(1);
++    });
++  });
++
++  it('closes on Escape, backdrop click, close button, and cancel button', () => {
++    const onClose = vi.fn();
++    render(<ClearVetoLockModal isOpen={true} issueKey="KAN-11" onClose={onClose} />);
++
++    fireEvent.click(screen.getByTestId('clear-veto-lock-close-btn'));
++    fireEvent.click(screen.getByTestId('clear-veto-lock-cancel-btn'));
++    fireEvent.click(screen.getByTestId('clear-veto-lock-backdrop'));
++    fireEvent.keyDown(screen.getByTestId('clear-veto-lock-backdrop'), { key: 'Escape' });
++    fireEvent.keyDown(document, { key: 'Escape' });
++
++    expect(onClose).toHaveBeenCalledTimes(5);
++  });
++
++  it('extracts API error messages from detail, message, title, Error, and unknown fallback', async () => {
++    const errors: unknown[] = [
++      { detail: 'Server detail error' },
++      { message: 'Server message error' },
++      { title: 'Server title error' },
++      new Error('Native Error text'),
++      new Error('   '),
++      'non-object-failure',
++    ];
++    const expected = [
++      'Server detail error',
++      'Server message error',
++      'Server title error',
++      'Native Error text',
++      'Failed to clear veto lock. Please try again.',
++      'Failed to clear veto lock. Please try again.',
++    ];
++
++    const postSpy = vi.spyOn(client.apiClient, 'post');
++    render(<ClearVetoLockModal isOpen={true} issueKey="KAN-12" onClose={vi.fn()} />);
++
++    for (let i = 0; i < errors.length; i += 1) {
++      postSpy.mockRejectedValueOnce(errors[i]);
++      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
++      await waitFor(() => {
++        expect(screen.getByTestId('clear-veto-lock-error').textContent).toBe(expected[i]);
++      });
++    }
++  });
++
++  it('supports project bulk mode (singular, plural, zero disabled) and calls onBulkCleared + onCleared', async () => {
++    const apiFetchSpy = vi.spyOn(client, 'apiFetch').mockResolvedValue({
++      status: 'reset',
++      project_key: 'KAN',
++      unlocked_count: 2,
++      unlocked_keys: ['KAN-1', 'KAN-2'],
++      skipped_pending_keys: ['KAN-3'],
++    });
++    const onBulkCleared = vi.fn();
++    const onCleared = vi.fn();
++    const onClose = vi.fn();
++
++    const { rerender } = render(
++      <ClearVetoLockModal
++        isOpen={true}
++        mode="bulk"
++        projectKey="KAN"
++        lockedCount={0}
++        onClose={onClose}
++      />,
++    );
++    expect(screen.getByTestId<HTMLButtonElement>('clear-veto-lock-confirm-btn').disabled).toBe(
++      true,
++    );
++
++    rerender(
++      <ClearVetoLockModal
++        isOpen={true}
++        mode="bulk"
++        projectKey="KAN"
++        lockedCount={1}
++        onClose={onClose}
++      />,
++    );
++    expect(screen.getByTestId('clear-veto-lock-modal').textContent).toContain(
++      'Unlock 1 locked ticket in KAN?',
++    );
++
++    rerender(
++      <ClearVetoLockModal
++        isOpen={true}
++        mode="bulk"
++        projectKey="KAN"
++        lockedCount={2}
++        onBulkCleared={onBulkCleared}
++        onCleared={onCleared}
++        onClose={onClose}
++      />,
++    );
++    expect(screen.getByTestId('clear-veto-lock-modal').textContent).toContain(
++      'Unlock 2 locked tickets in KAN?',
++    );
++
++    fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
++
++    await waitFor(() => {
++      expect(apiFetchSpy).toHaveBeenCalledWith(
++        'POST',
++        '/api/v1/projects/{project_ref}/reset-rework-breakers',
++        { params: { project_ref: 'KAN' }, body: { note: null } },
++      );
++      expect(onBulkCleared).toHaveBeenCalledWith(
++        expect.objectContaining({ unlocked_keys: ['KAN-1', 'KAN-2'] }),
++      );
++      expect(onCleared).toHaveBeenCalledWith(['KAN-1', 'KAN-2']);
++      expect(onClose).toHaveBeenCalledTimes(1);
++    });
++  });
++
++  it('supports bulk issueKeys fallback, single-title fallback without key, and custom onConfirm', async () => {
++    const postSpy = vi.spyOn(client.apiClient, 'post').mockResolvedValue({ status: 'reset' });
++    const onConfirm = vi.fn().mockResolvedValue(undefined);
++    const onCleared = vi.fn();
++    const onClose = vi.fn();
++
++    const { rerender } = render(
++      <ClearVetoLockModal isOpen={true} onClose={onClose} />,
++    );
++    expect(screen.getByTestId('clear-veto-lock-modal').textContent).toContain('Clear Veto Lock');
++    expect(screen.getByTestId<HTMLButtonElement>('clear-veto-lock-confirm-btn').disabled).toBe(
++      true,
++    );
++    const form = screen.getByTestId('clear-veto-lock-modal').querySelector('form');
++    if (form) fireEvent.submit(form);
++    expect(postSpy).not.toHaveBeenCalled();
++
++    rerender(
++      <ClearVetoLockModal
++        isOpen={true}
++        mode="bulk"
++        issueKeys={['KAN-1', 'KAN-2', ' ']}
++        onCleared={onCleared}
++        onClose={onClose}
++      />,
++    );
++    expect(screen.getByTestId('clear-veto-lock-modal').textContent).toContain(
++      'Clear Veto Lock (2 tickets)',
++    );
++    fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
++    await waitFor(() => {
++      expect(postSpy).toHaveBeenCalledTimes(2);
++      expect(onCleared).toHaveBeenCalledWith(['KAN-1', 'KAN-2']);
++    });
++
++    rerender(
++      <ClearVetoLockModal
++        isOpen={true}
++        issueKey="KAN-99"
++        onConfirm={onConfirm}
++        onCleared={onCleared}
++        onClose={onClose}
++      />,
++    );
++    fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
++    await waitFor(() => {
++      expect(onConfirm).toHaveBeenCalledWith(null, ['KAN-99']);
++    });
++  });
++});
 diff --git a/kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx b/kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx
 index 3dd9e3800..deaf2e026 100644
 --- a/kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx
@@ -269,3 +715,99 @@ index 3dd9e3800..deaf2e026 100644
 +    });
    });
  });
+diff --git a/kanban/web/src/features/gates/types.ts b/kanban/web/src/features/gates/types.ts
+index 67b2897d1..75b148694 100644
+--- a/kanban/web/src/features/gates/types.ts
++++ b/kanban/web/src/features/gates/types.ts
+@@ -231,3 +231,39 @@ export interface GateTranscriptData {
+     redacted?: boolean | undefined;
+   } | null | undefined;
+ }
++
++export interface MePrincipalLike {
++  principal_type?: string | null | undefined;
++  type?: string | null | undefined;
++  is_agent?: boolean | null | undefined;
++}
++
++/**
++ * Fail-closed check verifying the cached `/api/v1/auth/me` principal is hydrated
++ * and represents a human user (not an agent or unhydrated session).
++ */
++export function isHydratedHumanPrincipal(me: MePrincipalLike | null | undefined): boolean {
++  if (me == null) {
++    return false;
++  }
++  return (
++    me.principal_type?.toUpperCase() !== 'AGENT' &&
++    me.type?.toUpperCase() !== 'AGENT' &&
++    me.is_agent !== true
++  );
++}
++
++/**
++ * Fail-closed RBAC check matching backend `require_capability(
++ *   session, caller, issue.id, Capability.ADMIN | Capability.EDIT | Capability.TRANSITION
++ * )` where Python IntFlag `|` is a required bitmask (`(caps & 76) === 76`).
++ * Every one of ADMIN, EDIT, and TRANSITION must be present.
++ */
++export function canResetReworkBreaker(capabilities: readonly string[] | null | undefined): boolean {
++  return (
++    Array.isArray(capabilities) &&
++    capabilities.includes('ADMIN') &&
++    capabilities.includes('EDIT') &&
++    capabilities.includes('TRANSITION')
++  );
++}
+diff --git a/kanban/web/src/features/workflows/WorkflowStudioPage.tsx b/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
+index 7c5a9e59d..5f8b884cb 100644
+--- a/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
++++ b/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
+@@ -12,6 +12,7 @@ import { NotFoundView } from '../../app/routes';
+ import { useAuth } from '../auth/AuthContext';
+ import { fetchAllBoardIssues } from '../board/boardApi';
+ import { ClearVetoLockModal } from '../gates/ClearVetoLockModal';
++import { isHydratedHumanPrincipal } from '../gates/types';
+ import { TransitionRuleCard } from './TransitionRuleCard';
+ import { AttachHookDialog } from './AttachHookDialog';
+ import { DryRunDrawer } from './DryRunDrawer';
+@@ -113,10 +114,7 @@ export function WorkflowStudioPage({
+     queryFn: () => Promise.resolve(null),
+     enabled: false,
+   });
+-  const isHumanUser =
+-    cachedMe?.principal_type?.toUpperCase() !== 'AGENT' &&
+-    cachedMe?.type?.toUpperCase() !== 'AGENT' &&
+-    cachedMe?.is_agent !== true;
++  const isHumanUser = isHydratedHumanPrincipal(cachedMe);
+ 
+   const [isBulkUnlockOpen, setIsBulkUnlockOpen] = useState(false);
+ 
+diff --git a/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx b/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
+index 8d7cb2bca..ef2c44e4b 100644
+--- a/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
++++ b/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
+@@ -11,6 +11,7 @@ import { AttachHookDialog } from '../AttachHookDialog';
+ import { CustomFieldDefinitionEditor } from '../../custom-fields/CustomFieldDefinitionEditor';
+ import * as api from '../api';
+ import * as client from '../../../api/client';
++import { qk } from '../../../api/queryKeys';
+ import { Aal2StepUpCancelledError } from '../../../api/client';
+ 
+ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
+@@ -719,6 +720,7 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
+         },
+       );
+ 
++      queryClient.setQueryData(qk.me(), { id: 'human-admin-986', principal_type: 'USER', is_agent: false });
+       renderPage({ isAdmin: true });
+ 
+       const unlockBtn = await screen.findByTestId('workflow-unlock-all-vetos-btn');
+@@ -822,6 +824,7 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
+         return Promise.resolve({ is_project_admin: true });
+       });
+ 
++      queryClient.setQueryData(qk.me(), { id: 'human-admin-986', principal_type: 'USER', is_agent: false });
+       renderPage({ isAdmin: true });
+ 
+       const unlockBtn = await screen.findByTestId('workflow-unlock-all-vetos-btn');

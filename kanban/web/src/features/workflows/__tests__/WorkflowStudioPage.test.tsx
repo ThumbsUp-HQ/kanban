@@ -11,6 +11,7 @@ import { AttachHookDialog } from '../AttachHookDialog';
 import { CustomFieldDefinitionEditor } from '../../custom-fields/CustomFieldDefinitionEditor';
 import * as api from '../api';
 import * as client from '../../../api/client';
+import { qk } from '../../../api/queryKeys';
 import { Aal2StepUpCancelledError } from '../../../api/client';
 
 describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
@@ -719,6 +720,7 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
         },
       );
 
+      queryClient.setQueryData(qk.me(), { id: 'human-admin-986', principal_type: 'USER', is_agent: false });
       renderPage({ isAdmin: true });
 
       const unlockBtn = await screen.findByTestId('workflow-unlock-all-vetos-btn');
@@ -822,6 +824,7 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
         return Promise.resolve({ is_project_admin: true });
       });
 
+      queryClient.setQueryData(qk.me(), { id: 'human-admin-986', principal_type: 'USER', is_agent: false });
       renderPage({ isAdmin: true });
 
       const unlockBtn = await screen.findByTestId('workflow-unlock-all-vetos-btn');

@@ -12,6 +12,7 @@ import { NotFoundView } from '../../app/routes';
 import { useAuth } from '../auth/AuthContext';
 import { fetchAllBoardIssues } from '../board/boardApi';
 import { ClearVetoLockModal } from '../gates/ClearVetoLockModal';
+import { isHydratedHumanPrincipal } from '../gates/types';
 import { TransitionRuleCard } from './TransitionRuleCard';
 import { AttachHookDialog } from './AttachHookDialog';
 import { DryRunDrawer } from './DryRunDrawer';
@@ -113,10 +114,7 @@ export function WorkflowStudioPage({
     queryFn: () => Promise.resolve(null),
     enabled: false,
   });
-  const isHumanUser =
-    cachedMe?.principal_type?.toUpperCase() !== 'AGENT' &&
-    cachedMe?.type?.toUpperCase() !== 'AGENT' &&
-    cachedMe?.is_agent !== true;
+  const isHumanUser = isHydratedHumanPrincipal(cachedMe);
 
   const [isBulkUnlockOpen, setIsBulkUnlockOpen] = useState(false);
 

@@ -8,6 +8,7 @@ import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
 import { UserAvatar } from '../../components/user/UserAvatar.tsx';
 import { GateStatusPill } from '../gates/GateStatusPill.tsx';
 import { ClearVetoLockModal } from '../gates/ClearVetoLockModal.tsx';
+import { canResetReworkBreaker, isHydratedHumanPrincipal } from '../gates/types.ts';
 import { qk } from '../../api/queryKeys.ts';
 import { setOpenerElement } from '../drawer/IssueKeyLink.tsx';
 import { QuickFieldPopover } from '../views/QuickFieldPopover.tsx';
@@ -233,12 +234,8 @@ export function BoardCard({
     type?: string | null;
     is_agent?: boolean | null;
   }>(qk.me());
-  const isCachedAgent =
-    cachedMe?.principal_type?.toUpperCase() === 'AGENT' ||
-    cachedMe?.type?.toUpperCase() === 'AGENT' ||
-    cachedMe?.is_agent === true;
-  const effectiveIsHumanUser = isHumanUser ?? !isCachedAgent;
-  const canClearVetoLock = effectiveIsHumanUser && canTransition;
+  const effectiveIsHumanUser = isHumanUser ?? isHydratedHumanPrincipal(cachedMe);
+  const canClearVetoLock = effectiveIsHumanUser && canResetReworkBreaker(rawCaps);
 
   const resolvedStateName =
     issue.state?.name ??
