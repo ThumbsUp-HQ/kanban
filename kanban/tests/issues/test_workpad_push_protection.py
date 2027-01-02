@@ -237,3 +237,34 @@ def test_tree_service_normalizers_enforce_push_protection_post_normalize() -> No
     clean_item: dict[str, Any] = {"assignee_entries": [("Vendor QA", False, None)]}
     _validate_resolved_node_assignees(clean_item, set())
     assert clean_item["free_texts"] == ["Vendor QA"]
+
+
+@pytest.mark.parametrize(
+    ("label", "evasion"),
+    [
+        ("zwsp", "\u200b"),
+        ("bidi_rlo", "\u202e"),
+        ("c1_csi", "\u009b31m"),
+        ("c1_osc", "\u009d0;title\x07"),
+    ],
+)
+def test_tree_service_blocks_evasion_split_secrets_all_fields(label: str, evasion: str) -> None:
+    """Zero-width, BiDi, and C1-ANSI split secrets are blocked across tree_service fields."""
+    ghp = _syn_ghp()
+    split_ghp = f"{ghp[:6]}{evasion}{ghp[6:]}"
+
+    with pytest.raises(ProblemException) as exc_sum:
+        _normalize_summary(f"Task {split_ghp}")
+    assert exc_sum.value.code == "SECRET_DETECTED_IN_PAYLOAD", label
+    assert exc_sum.value.field == "summary"
+
+    with pytest.raises(ProblemException) as exc_desc:
+        _normalize_description(f"```sh\nexport K={split_ghp}\n```")
+    assert exc_desc.value.code == "SECRET_DETECTED_IN_PAYLOAD", label
+    assert exc_desc.value.field == "description_markdown"
+
+    item: dict[str, Any] = {"assignee_entries": [(split_ghp, False, None)]}
+    with pytest.raises(ProblemException) as exc_ft:
+        _validate_resolved_node_assignees(item, set())
+    assert exc_ft.value.code == "SECRET_DETECTED_IN_PAYLOAD", label
+    assert exc_ft.value.field == "assignees"

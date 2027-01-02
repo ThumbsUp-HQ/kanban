@@ -281,6 +281,65 @@ class ScrubResult:
     findings: tuple[ScrubFinding, ...]
 
 
+_MIN_FINGERPRINT_LEN: Final[int] = 8
+KNOWN_SECRET_PREFIXES: Final[tuple[str, ...]] = (
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "glpat-",
+    "xoxb-",
+    "xoxp-",
+    "xoxa-",
+    "xoxr-",
+    "xoxs-",
+    "AIza",
+    "sk-proj-",
+    "sk-ant-api",
+    "sk-live-",
+    "sk-test-",
+    "sk-",
+    "rk_live_",
+    "rk_test_",
+    "kb_pat_",
+    "kb_eat_",
+    "kb_agt_eph_",
+    "kb_agt_val_",
+    "kb_agt_",
+    "kb_adm_",
+    "kb_doc_",
+    "kb_setup_",
+    "kb_rnr_enroll_",
+    "kb_runner_",
+    "kb_",
+    "shr_",
+    "AKIA",
+    "ASIA",
+)
+
+
+def mask_fingerprint(secret: str) -> str:
+    """Mask secret value retaining short prefix and suffix without revealing plaintext."""
+    if not secret:
+        return ""
+    if len(secret) <= _MIN_FINGERPRINT_LEN:
+        return "*" * len(secret)
+
+    prefix_len = 4
+    for p in KNOWN_SECRET_PREFIXES:
+        if secret.startswith(p):
+            prefix_len = len(p)
+            break
+
+    suffix_len = 4
+    if len(secret) <= prefix_len + suffix_len:
+        safe_p = min(prefix_len, 4)
+        return f"{secret[:safe_p]}...{secret[-2:]}"
+    return f"{secret[:prefix_len]}...{secret[-suffix_len:]}"
+
+
 def _next_pem_delimiter(text: str, curr: int, cutoff: int) -> tuple[int, int]:
     """Return (position, length) of the earliest real or escaped newline before cutoff."""
     best_pos = cutoff
