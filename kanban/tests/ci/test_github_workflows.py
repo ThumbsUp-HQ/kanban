@@ -18,7 +18,10 @@ from __future__ import annotations
 
 import os
 import re
+import signal
+import stat
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, cast
 
@@ -235,9 +238,87 @@ def test_dash_upload_graceful_fallback(
         f"upload_dash_log.sh must exit 0 on missing/empty tokens, got {result.returncode}.\n"
         f"stdout: {result.stdout}\nstderr: {result.stderr}"
     )
-    assert expected_notice in result.stdout, (
-        f"Expected notice '{expected_notice}' in stdout, got:\n{result.stdout}"
+    assert result.stdout.strip() == expected_notice, (
+        f"Expected exact notice '{expected_notice}' in stdout, got:\n{result.stdout!r}"
     )
+
+
+def test_dash_upload_sigterm_cleans_up_tmpdir(tmp_path: Path) -> None:
+    """Behavioral: SIGTERM during an in-flight curl removes all temp files from TMPDIR."""
+    assert UPLOAD_DASH_SCRIPT.is_file(), f"Script not found at {UPLOAD_DASH_SCRIPT}"
+
+    iso_tmp = tmp_path / "tmpdir"
+    iso_tmp.mkdir(mode=0o700)
+    marker_dir = tmp_path / "marker"
+    marker_dir.mkdir(mode=0o700)
+    ready_file = marker_dir / "curl-ready"
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir(mode=0o700)
+    (log_dir / "step.log").write_text("sample log line\n", encoding="utf-8")
+    (log_dir / "step.exit").write_text("0\n", encoding="utf-8")
+    lock_dir = tmp_path / "locks"
+    lock_dir.mkdir(mode=0o700)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(mode=0o700)
+
+    stub_curl = bin_dir / "curl"
+    stub_curl.write_text(
+        "#!/usr/bin/env bash\n"
+        "trap 'exit 143' TERM\n"
+        f": > {str(ready_file)!r}\n"
+        "while true; do sleep 0.2; done\n",
+        encoding="utf-8",
+    )
+    stub_curl.chmod(stub_curl.stat().st_mode | stat.S_IXUSR)
+
+    runtime_token = "tok-" + "sigterm-test-value"
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin:/usr/local/bin",
+        "TMPDIR": str(iso_tmp),
+        "CI_LOG_DIR": str(log_dir),
+        "CI_LOCK_DIR": str(lock_dir),
+        "CI_IGNORE_DEFAULT_LOCKS": "1",
+        "DASH_TOKEN": runtime_token,
+        "DASH_ENDPOINT": "http://127.0.0.1:19999",
+    }
+
+    proc = subprocess.Popen(
+        ["bash", str(UPLOAD_DASH_SCRIPT), "lint-type"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 10.0
+        while not ready_file.exists():
+            if proc.poll() is not None:
+                stdout, stderr = proc.communicate(timeout=2)
+                pytest.fail(
+                    f"upload_dash_log.sh exited early ({proc.returncode}): "
+                    f"stdout={stdout!r} stderr={stderr!r}"
+                )
+            if time.monotonic() > deadline:
+                pytest.fail("Timed out waiting for stubbed curl ready marker")
+            time.sleep(0.05)
+
+        inflight_entries = list(iso_tmp.iterdir())
+        assert len(inflight_entries) >= 3, (
+            f"Expected body, get, and curl_cfg temp files in TMPDIR while curl blocked, "
+            f"found: {inflight_entries}"
+        )
+
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.communicate(timeout=10)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate(timeout=5)
+
+    assert proc.returncode != 0, "Expected non-zero exit after SIGTERM"
+    residual = list(iso_tmp.iterdir())
+    assert residual == [], f"Residual temp files left in TMPDIR after SIGTERM: {residual}"
 
 
 def test_zero_private_network_leaks() -> None:

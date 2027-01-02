@@ -1,0 +1,15 @@
+.forgejo/workflows/release.yml: OK
+docs/qa/KAN-973/api-specialist-review.md: OK
+docs/qa/KAN-973/build-check.txt: OK
+docs/qa/KAN-973/git-diff.patch: OK
+docs/qa/KAN-973/message-to-reality-checker.md: OK
+docs/qa/KAN-973/primary-source-excerpts.md: OK
+docs/qa/KAN-973/ui-specialist-review.md: OK
+docs/qa/KAN-973/unit-test-results.txt: OK
+kanban/tests/ci/test_github_workflows.py: OK
+scripts/ci/run_and_log.sh: OK
+scripts/ci/upload_dash_log.sh: OK
+scripts/tests/test_run_and_log.py: OK
+scripts/tests/test_upload_dash_log.py: OK
+FAILED_COUNT=0
+SHA256SUM_EXIT=0

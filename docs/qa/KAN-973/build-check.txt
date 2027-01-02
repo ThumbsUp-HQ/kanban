@@ -1,8 +1,12 @@
+$ bash -n scripts/ci/upload_dash_log.sh scripts/ci/run_and_log.sh
+STEP_EXIT=0
+$ docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:v0.9.0 /mnt/scripts/ci/upload_dash_log.sh /mnt/scripts/ci/run_and_log.sh
+STEP_EXIT=0
 $ uv run ruff check .
 All checks passed!
 STEP_EXIT=0
 $ uv run ruff format --check .
-5103 files already formatted
+5117 files already formatted
 STEP_EXIT=0
 $ uv run mypy
 Success: no issues found in 1963 source files
@@ -23,7 +27,7 @@ $ uv run lint-imports
 Contracts
 ---------
 
-Analyzed 1741 files, 8058 dependencies.
+Analyzed 1741 files, 8063 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)

@@ -119,7 +119,7 @@ fi
 DASH_ENDPOINT="${DASH_ENDPOINT:-${DASH_URL:-https://dash.hackedyour.info}}"
 
 if [[ -z "${DASH_TOKEN:-}" ]] || [[ -z "${DASH_ENDPOINT:-}" ]]; then
-  echo "Notice: DASH_TOKEN missing - Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload"
+  echo "Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload"
   exit 0
 fi
 

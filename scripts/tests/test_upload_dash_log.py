@@ -141,7 +141,9 @@ def test_missing_token_skips_without_failing(tmp_path: Path, dash: _State) -> No
     _write_log(tmp_path, "x", "log\n", "0\n")
     result = _run(tmp_path, "lint-type", token=None, url=dash.url)
     assert result.returncode == 0
-    assert "DASH_TOKEN missing" in result.stdout
+    assert (
+        result.stdout.strip() == "Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload"
+    )
     assert dash.posts == []
 
 
