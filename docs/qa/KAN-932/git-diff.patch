@@ -1,64 +1,39 @@
-diff --git a/kanban/web/src/features/drawer-rail/StatePriorityRows.test.tsx b/kanban/web/src/features/drawer-rail/StatePriorityRows.test.tsx
-index a44122cec..9ed32a7c8 100644
---- a/kanban/web/src/features/drawer-rail/StatePriorityRows.test.tsx
-+++ b/kanban/web/src/features/drawer-rail/StatePriorityRows.test.tsx
-@@ -1,5 +1,5 @@
- import { describe, expect, it, vi } from 'vitest';
--import { render, screen, fireEvent } from '@testing-library/react';
-+import { render, screen, fireEvent, within } from '@testing-library/react';
- import { StatePriorityRows } from './StatePriorityRows';
- import type { ProjectWorkflowState, ProjectPriority } from './railApi';
- import type { IssueDetail } from '../drawer/slots';
-@@ -129,7 +129,7 @@ describe('StatePriorityRows', () => {
-     expect(screen.getByText('bare-prio')).toBeDefined();
-   });
+diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.css b/kanban/web/src/features/drawer-rail/PropertiesRail.css
+index d855c8f4a..13cf05e2d 100644
+--- a/kanban/web/src/features/drawer-rail/PropertiesRail.css
++++ b/kanban/web/src/features/drawer-rail/PropertiesRail.css
+@@ -108,6 +108,18 @@
+   text-overflow: ellipsis;
+ }
  
--  it('displays custom workflow state emoji in StatePriorityRows badge and select options (KAN-582)', () => {
-+  it('omits duplicate state emoji prefix icons in StatePriorityRows select options and badge (KAN-932)', () => {
-     render(
-       <StatePriorityRows
-         issue={{
-@@ -146,12 +146,16 @@ describe('StatePriorityRows', () => {
-         onPriorityChange={vi.fn()}
-       />,
-     );
--    expect(screen.getByRole('option', { name: /💡 Crazy_Ideas/ })).toBeDefined();
-+    const stateSelect = screen.getByLabelText<HTMLSelectElement>('State');
-+    const option = within(stateSelect).getByRole('option', { name: 'Crazy_Ideas' });
-+    expect(option).toBeDefined();
-+    expect(option.textContent).toBe('Crazy_Ideas');
-+    expect(within(stateSelect).queryByRole('option', { name: /💡/ })).toBeNull();
-     // KAN-932 Pass 3: no duplicate StateBadge prefix inside the rail State cell
-     expect(screen.queryByTestId('prop-state-badge')).toBeNull();
-   });
++/* Give long cycle labels and assignee chips full rail width on narrow 320px rail */
++.prop-row[data-prop="cycle"],
++.prop-row[data-prop="assignees"] {
++  grid-template-columns: minmax(0, 1fr);
++  row-gap: 4px;
++}
++
++.prop-row[data-prop="cycle"] .prop-row__value,
++.prop-row[data-prop="assignees"] .prop-row__value {
++  min-height: 30px;
++}
++
+ .prop-row[data-prop="priority"] .prop-row__select {
+   width: auto;
+   flex: 1 1 0;
+diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
+index 58330dd26..d28571937 100644
+--- a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
++++ b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
+@@ -1269,6 +1269,11 @@ describe('PropertiesRail', () => {
  
--  it('omits duplicate prop-state-badge prefix icon so State select retains full width (KAN-932)', () => {
-+  it('omits duplicate prop-state-badge and emoji prefix icon so State select retains full width (KAN-932)', () => {
-     const { container } = render(
-       <StatePriorityRows
-         issue={{
-@@ -174,7 +178,10 @@ describe('StatePriorityRows', () => {
-     expect(screen.queryByTestId('prop-state-badge')).toBeNull();
-     const stateSelect = screen.getByLabelText<HTMLSelectElement>('State');
-     expect(stateSelect.value).toBe('s-inprogress');
--    expect(screen.getByRole('option', { name: '⚡ In Progress' })).toBeDefined();
-+    const option = within(stateSelect).getByRole('option', { name: 'In Progress' });
-+    expect(option).toBeDefined();
-+    expect(option.textContent).toBe('In Progress');
-+    expect(within(stateSelect).queryByRole('option', { name: /⚡/ })).toBeNull();
-   });
+       const pillIconBlock = /\.assignee-pill\s*>\s*:not\(\.assignee-pill__text\)\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+       expect(pillIconBlock).toContain('flex-shrink: 0;');
++
++      const fullWidthRowBlock =
++        /\.prop-row\[data-prop="cycle"\],\s*\.prop-row\[data-prop="assignees"\]\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
++      expect(fullWidthRowBlock).toContain('grid-template-columns: minmax(0, 1fr);');
++      expect(fullWidthRowBlock).toContain('row-gap: 4px;');
+     });
  
-   it('renders pending, rejected, and approved gate status pills inside the State rail row', () => {
-diff --git a/kanban/web/src/features/drawer-rail/StatePriorityRows.tsx b/kanban/web/src/features/drawer-rail/StatePriorityRows.tsx
-index 19b2a11c4..e3e42e832 100644
---- a/kanban/web/src/features/drawer-rail/StatePriorityRows.tsx
-+++ b/kanban/web/src/features/drawer-rail/StatePriorityRows.tsx
-@@ -127,7 +127,7 @@ export function StatePriorityRows({
-                 <optgroup key={group.key} label={group.label}>
-                   {groupStates.map((s) => (
-                     <option key={s.id} value={s.id}>
--                      {s.emoji?.trim() ? `${s.emoji.trim()} ${s.name}` : s.name}
-+                      {s.name}
-                     </option>
-                   ))}
-                 </optgroup>
+     it('renders long email-as-handle assignee and State cell without duplicate badge inside PropertiesRail', async () => {

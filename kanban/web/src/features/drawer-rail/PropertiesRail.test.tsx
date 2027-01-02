@@ -1269,6 +1269,11 @@ describe('PropertiesRail', () => {
 
       const pillIconBlock = /\.assignee-pill\s*>\s*:not\(\.assignee-pill__text\)\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
       expect(pillIconBlock).toContain('flex-shrink: 0;');
+
+      const fullWidthRowBlock =
+        /\.prop-row\[data-prop="cycle"\],\s*\.prop-row\[data-prop="assignees"\]\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
+      expect(fullWidthRowBlock).toContain('grid-template-columns: minmax(0, 1fr);');
+      expect(fullWidthRowBlock).toContain('row-gap: 4px;');
     });
 
     it('renders long email-as-handle assignee and State cell without duplicate badge inside PropertiesRail', async () => {
