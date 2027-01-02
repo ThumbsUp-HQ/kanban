@@ -5,8 +5,9 @@ c061a57c6bf58a3775a777b9fb5b968b32ce7eebab94e11adb7c49a7636868c5  kanban/web/src
 d1fb1f8e3f16db81f5890dc522d2c73c430bc72ccac76ec228b7e798f0ebbb76  docs/qa/KAN-985/api-specialist-review.md
 55be031d1832abffebf5d4cb67735cb45c1bcda96f33e5bfff34b3f148f61a5c  docs/qa/KAN-985/build-check.txt
 7a67374064b6bacd134a67a960d33ac537f067c1d1dd21469f15b1b5319ee62a  docs/qa/KAN-985/git-diff.patch
-948269484aa2404fdcfafaf403324ff07412f1f51d98b5a725a19bfa93c78674  docs/qa/KAN-985/message-to-reality-checker.md
+b0a2406b624e75c2739acaef6be163979cb089c3f795c671ad9cafd86db9274e  docs/qa/KAN-985/message-to-reality-checker.md
 874edc1a4ba0e450f6c4242339bab0337a3786e6627ae41a61c76c4f21cb6b33  docs/qa/KAN-985/playwright-run.log
+d60ffef73ffa07419e8d2130efb478fce641dcc94f0c4989de90084449e4ecaf  docs/qa/KAN-985/primary-source-excerpts.md
 e6cec1504e44bb38d10551dbe3e8c02adf79a540b18c84b46402a9e9ac6d8601  docs/qa/KAN-985/unit-test-results.txt
 c031743e2c3ea0191dd9643168a369b35ceff6e7447db5d5b5fd90112f80135f  docs/qa/KAN-985/screenshots/desktop-light-01-drawer-open.png
 22badb57d0b78c9edde9c1590f118b40be48c8b99f47e317a6eb3c48987fff46  docs/qa/KAN-985/screenshots/desktop-light-02-drawer-dismissed.png

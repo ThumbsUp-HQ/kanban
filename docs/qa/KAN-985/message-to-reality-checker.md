@@ -1,64 +1,46 @@
-# KAN-985 Verification Packet for Reality Checker (Round 4 Prep)
+# KAN-985 Verification Packet for Reality Checker
 
-## 1. Verbatim Primary-Source Citations
+## First-Step Direct Read List (Start Here)
 
-### `hasOutsideDismissedRef` Reset (`kanban/web/src/features/drawer/IssueSurface.tsx:654-659`)
-```tsx
-  const hasOutsideDismissedRef = useRef(false);
+1. **`repo_read_file`** these two files FIRST:
+   - `docs/qa/KAN-985/primary-source-excerpts.md` (`209` lines; programmatically extracted from disk, `VERIFIED_LINES=175`, `EXCERPT_MISMATCHES=0`): full verbatim `OUTSIDE_DISMISS_GUARD_SELECTOR`, `OUTSIDE_DISMISS_DRAG_THRESHOLD_PX = 6`, full `isEventInsideDismissGuard` (`IssueSurface.tsx:67-118`), `hasOutsideDismissedRef` reset and `pointerdown`/`pointercancel`/`click` listeners (`IssueSurface.tsx:653-762`), and verbatim `.clear-veto-modal-backdrop` (`ClearVetoLockModal.tsx:185-189`, `gates.css:765-772`).
+   - `docs/qa/KAN-985/ui-specialist-review.md` (note: will be replaced fresh against the final merged commit SHA).
+2. **`repo_view_image`** these 4 cross-device/theme captures FIRST (exact filenames on disk):
+   - `docs/qa/KAN-985/screenshots/mobile-light-01-drawer-open.png` (`390x844` Light)
+   - `docs/qa/KAN-985/screenshots/mobile-light-02-drawer-dismissed.png` (`390x844` Light)
+   - `docs/qa/KAN-985/screenshots/tablet-light-01-drawer-open.png` (`768x1024` Light)
+   - `docs/qa/KAN-985/screenshots/desktop-dark-01-drawer-open.png` (`1440x900` Dark)
+3. Additional Desktop Light captures (`1440x900`):
+   - `docs/qa/KAN-985/screenshots/desktop-light-01-drawer-open.png`
+   - `docs/qa/KAN-985/screenshots/desktop-light-02-drawer-dismissed.png`
+   - `docs/qa/KAN-985/screenshots/desktop-light-03-mid-drag.png` (recaptured with `KAN-142` fully in frame, `selection_len=0`)
+   - `docs/qa/KAN-985/screenshots/desktop-light-04-second-card-switch.png` (`?peek=KAN-143`, `Verify LDAPS certificate pinning`)
+   - `docs/qa/KAN-985/screenshots/desktop-light-05-full-mode-persists.png` (`FULL_MODE_PERSISTS_AFTER_WHITESPACE_CLICK: true`)
 
-  useEffect(() => {
-    hasOutsideDismissedRef.current = false;
-    pointerDownOriginRef.current = null;
-  }, [mode, issueKey]);
-```
-Verified by explicit test `resets hasOutsideDismissedRef when reopening peek for the same issueKey after whitespace dismiss` in `kanban/web/src/features/drawer/IssueSurface.test.tsx` (open `KAN-142` -> dismiss via whitespace click [`dismissSpy` = 1] -> re-open same `KAN-142` -> dismiss via whitespace click again [`dismissSpy` = 2]).
+Manifest count: **21 files** in `docs/qa/KAN-985/changed-files-manifest.txt` (`sha256sum -c` OK, `0 FAILED`).
 
-### Real Production Backdrop Class (`clear-veto-modal-backdrop`)
-`OUTSIDE_DISMISS_GUARD_SELECTOR` in `kanban/web/src/features/drawer/IssueSurface.tsx:74` uses `.clear-veto-modal-backdrop` (NOT the dead typo `.veto-clear-modal-backdrop`). Verbatim definitions:
+## Ticket Typo vs Real Repo Selector & Test Paths
 
-- `kanban/web/src/features/gates/ClearVetoLockModal.tsx:185-188`:
-  ```tsx
-    <div
-      className="clear-veto-modal-backdrop"
-      role="presentation"
-      data-testid="clear-veto-lock-backdrop"
-  ```
-- `kanban/web/src/features/gates/gates.css:766-768`:
-  ```css
-  .clear-veto-modal-backdrop {
-    position: fixed;
-    inset: 0;
-  ```
-- `git grep -n "veto-clear-modal-backdrop" kanban/web/src/` returns **0 matches** (raw output at the top of `docs/qa/KAN-985/unit-test-results.txt`, `TYPO_GREP_CHECK=PASS`).
+- **Backdrop selector:** Real production class is `.clear-veto-modal-backdrop` (`ClearVetoLockModal.tsx:186`, `gates.css:766`). Ticket typo `.veto-clear-modal-backdrop` has **0 matches** in `kanban/web/src/` (`TYPO_GREP_CHECK=PASS`).
+- **BoardCard test path:** Actual file is `kanban/web/src/features/board/BoardCard.test.tsx` (co-located convention, NOT `__tests__/BoardCard.test.tsx`).
+- **IssueSurface test path:** Actual file is `kanban/web/src/features/drawer/IssueSurface.test.tsx` (co-located convention, NOT `__tests__/IssueSurface.test.tsx`).
 
-### Exact 9 Screenshot Filenames in `docs/qa/KAN-985/screenshots/`
-1. `desktop-dark-01-drawer-open.png`
-2. `desktop-light-01-drawer-open.png`
-3. `desktop-light-02-drawer-dismissed.png`
-4. `desktop-light-03-mid-drag.png`
-5. `desktop-light-04-second-card-switch.png`
-6. `desktop-light-05-full-mode-persists.png`
-7. `mobile-light-01-drawer-open.png`
-8. `mobile-light-02-drawer-dismissed.png`
-9. `tablet-light-01-drawer-open.png`
+## Intentional Safety Rationale
 
-## 2. Co-Located Test Path Honesty & `!target.isConnected` Rationale
-- Pre-existing `IssueSurface.test.tsx` lives at `kanban/web/src/features/drawer/IssueSurface.test.tsx` (co-located convention; `kanban/web/src/features/drawer/__tests__/` holds only `CommentEditorMobile.test.tsx`, `permissions.test.ts`, and `useIssueSurfaceRoute.test.ts`).
-- `!target.isConnected` (`kanban/web/src/features/drawer/IssueSurface.tsx:105`): Clicking an item inside a portaled menu/popover/modal may synchronously unmount the portal before the bubble-phase `document` `click` listener runs. Treating detached nodes as inside the guard prevents portaled actions from accidentally dismissing the peek drawer behind them.
+- **`!target.isConnected` (`kanban/web/src/features/drawer/IssueSurface.tsx:105`):** Clicking an item inside a portaled menu/popover/modal may synchronously unmount the portal before the bubble-phase `document` `click` listener runs. Treating detached nodes as inside the guard prevents portaled actions from accidentally dismissing the peek drawer behind them.
+- **`hasOutsideDismissedRef` (`kanban/web/src/features/drawer/IssueSurface.tsx:654-659, 706, 755`):** Ensures a single outside-click gesture calls `closeSurface(false)` idempotently. Explicitly reset to `false` (with `pointerDownOriginRef.current = null`) in a `useEffect` keyed on `[mode, issueKey]`.
 
-## 3. Scope
-Branch `fix/kan985-r2` rebased onto `main` (`d8989a3b0`).
-Cumulative diff in `docs/qa/KAN-985/git-diff.patch` (from `522d8a428^1`):
-- `kanban/web/src/features/board/BoardCard.tsx`
-- `kanban/web/src/features/board/BoardCard.test.tsx`
-- `kanban/web/src/features/drawer/IssueSurface.tsx`
-- `kanban/web/src/features/drawer/IssueSurface.test.tsx`
+## Scope & Diff Range
 
-## 4. Round-4 Prep Additions
-- Added `resets hasOutsideDismissedRef when reopening peek for the same issueKey after whitespace dismiss` in `kanban/web/src/features/drawer/IssueSurface.test.tsx` (complements existing `< 6px` dismiss, `>= 6px` `pointermove` 8px/6px bail, and second-card `?peek=KAN-142 -> KAN-143` switch tests).
-- No UI code changed, so the existing 9 visually inspected screenshots in `docs/qa/KAN-985/screenshots/` and `docs/qa/KAN-985/playwright-run.log` (`SUMMARY: console_errors=0 page_errors=0 realtime_chips=0`, `PLAYWRIGHT_EXIT=0`) remain valid and exact.
+- `docs/qa/KAN-985/git-diff.patch`: cumulative diff from `522d8a428^1..HEAD` across the 4 KAN-985 code/test files:
+  - `kanban/web/src/features/board/BoardCard.tsx`
+  - `kanban/web/src/features/board/BoardCard.test.tsx`
+  - `kanban/web/src/features/drawer/IssueSurface.tsx`
+  - `kanban/web/src/features/drawer/IssueSurface.test.tsx`
+- Read-only QA gate environment note: all verification logs are pre-generated locally and committed in `docs/qa/KAN-985/`.
 
-## 5. Automated Verification Evidence
+## Automated Verification Evidence
+
 - **Unit Tests & Selector Grep (`docs/qa/KAN-985/unit-test-results.txt`):**
   - `TYPO_GREP_CHECK=PASS` (0 matches for `veto-clear-modal-backdrop` in `kanban/web/src/`).
   - `VITEST_UNIT_EXIT=0` (`pnpm --dir kanban/web exec vitest run BoardCard IssueSurface`).
@@ -68,9 +50,24 @@ Cumulative diff in `docs/qa/KAN-985/git-diff.patch` (from `522d8a428^1`):
   - `BoardCard.tsx`: **96.59%** stmts, **94.78%** branch, **91.11%** funcs, **96.46%** lines (uncovered `604-606,813-818` pre-existing).
   - `IssueSurface.tsx`: **98.83%** stmts, **93.75%** branch, **99.37%** funcs, **99.32%** lines.
   - `OVERALL_EXIT=0`.
+  - Key KAN-985 tests in `kanban/web/src/features/drawer/IssueSurface.test.tsx`:
+    - `< 6px` (`3px`) positive outside-click dismiss
+    - `>= 6px` (`8px` and exact `6px` boundary) `pointermove` drag-bail negative test
+    - `switches ?peek= to a second .board-card without calling onClose or leaving the old drawer stuck`
+    - `resets hasOutsideDismissedRef when reopening peek for the same issueKey after whitespace dismiss`
+    - `does NOT dismiss when clicking inside drawer, portals, alertdialog, toast, cards, or rows` (uses real `.clear-veto-modal-backdrop`)
+    - `stays open on whitespace click in mode="full" and mode="split"`
 - **Build Checks (`docs/qa/KAN-985/build-check.txt`):**
   - `TYPECHECK_EXIT=0`, `LINT_EXIT=0`, `BUILD_EXIT=0`, `DASHES_EXIT=0`, `OVERALL_EXIT=0`.
+- **Playwright Run Log (`docs/qa/KAN-985/playwright-run.log`):**
+  - `DRAG_ATTRS_DESKTOP: {"keyDraggable":"false","summaryDraggable":"false"}`
+  - `POST_DRAG_DRAWER_VISIBLE: false`
+  - `FULL_MODE_PERSISTS_AFTER_WHITESPACE_CLICK: true`
+  - `MID_DRAG_STATE: realtime_chips=0 selection_len=0`
+  - `SUMMARY: console_errors=0 page_errors=0 realtime_chips=0`
+  - `PLAYWRIGHT_EXIT=0`, `PLAYWRIGHT_MID_DRAG_EXIT=0`.
 
-## 6. Specialist Reviews
+## Specialist Reviews
+
 - `docs/qa/KAN-985/api-specialist-review.md`: `N/A - UI-Only Ticket`
-- `docs/qa/KAN-985/ui-specialist-review.md`: Left ready for coordinator complete fresh replacement (no stale Round-1 filenames or SHAs).
+- `docs/qa/KAN-985/ui-specialist-review.md`: Preserved intact; will be replaced fresh against the final merged commit SHA.
