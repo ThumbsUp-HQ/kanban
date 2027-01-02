@@ -1,5 +1,5 @@
 diff --git a/kanban/api/v1/oauth.py b/kanban/api/v1/oauth.py
-index 1e787c4b5..1a20e11fd 100644
+index 1e787c4b5..6804a1f75 100644
 --- a/kanban/api/v1/oauth.py
 +++ b/kanban/api/v1/oauth.py
 @@ -42,6 +42,7 @@ from kanban.logging import sanitize_log_arg
@@ -10,7 +10,7 @@ index 1e787c4b5..1a20e11fd 100644
      get_device_code_info,
      lookup_device_code_for_activation,
      poll_device_code,
-@@ -57,7 +58,8 @@ from kanban.oauth.server import (
+@@ -57,12 +58,14 @@ from kanban.oauth.server import (
      REFRESH_TOKEN_TTL_DAYS,
      SURFACE_SCOPES,
      OAuth2Error,
@@ -20,7 +20,13 @@ index 1e787c4b5..1a20e11fd 100644
      generate_client_secret,
      generate_consent_csrf_token,
      hash_client_secret,
-@@ -74,7 +76,14 @@ from kanban.oauth.server import (
+     hash_token,
+     mask_client_secret_prefix,
++    parse_consent_csrf_scopes,
+     parse_resource_target,
+     parse_surface_from_resource,
+     render_consent_screen,
+@@ -74,7 +77,14 @@ from kanban.oauth.server import (
      verify_consent_csrf_token,
      verify_pkce_s256,
  )
@@ -35,7 +41,7 @@ index 1e787c4b5..1a20e11fd 100644
  from kanban.services.activity import ActivityEventType, record_activity
  
  
-@@ -551,12 +560,46 @@ async def oauth_jwks(request: Request) -> JSONResponse:
+@@ -551,12 +561,46 @@ async def oauth_jwks(request: Request) -> JSONResponse:
      )
  
  
@@ -83,7 +89,7 @@ index 1e787c4b5..1a20e11fd 100644
      request: Request,
      payload: OAuthClientRegisterRequest,
      session: UnauthSession,
-@@ -564,9 +607,14 @@ async def oauth_register_client(
+@@ -564,9 +608,14 @@ async def oauth_register_client(
      """Register public or confidential OAuth 2.1 client with strict validation."""
      _check_no_token_in_query(request)
  
@@ -101,7 +107,7 @@ index 1e787c4b5..1a20e11fd 100644
  
      # 2. Redirect URI validation with structured rejection logging
      safe_ip = sanitize_log_arg(client_ip)
-@@ -719,6 +767,15 @@ async def oauth_device_authorize(
+@@ -719,6 +768,15 @@ async def oauth_device_authorize(
      session: UnauthSession,
  ) -> JSONResponse:
      """Initiate RFC 8628 Device Authorization Flow for headless clients."""
@@ -117,7 +123,176 @@ index 1e787c4b5..1a20e11fd 100644
      form = await _parse_request_payload(request)
      client_id = str(form.get("client_id", ""))
      resource = str(form.get("resource", ""))
-@@ -1540,6 +1597,15 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -1108,6 +1166,9 @@ async def oauth_authorize(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915, PL
+         code_challenge=code_challenge,
+         state=state,
+         surface=surface,
++        resource=effective_resource,
++        code_challenge_method=code_challenge_method,
++        requested_scopes=requested_scopes,
+     )
+ 
+     return render_consent_screen(
+@@ -1153,6 +1214,16 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
+         selected_scopes = [scopes_val]
+     else:
+         selected_scopes = []
++    has_requested_scopes_field = "requested_scopes" in form
++    req_scopes_val = form.get("requested_scopes")
++    if isinstance(req_scopes_val, list):
++        form_requested_scopes: list[str] | None = [
++            part for item in req_scopes_val for part in str(item).split()
++        ]
++    elif isinstance(req_scopes_val, str):
++        form_requested_scopes = req_scopes_val.split()
++    else:
++        form_requested_scopes = [] if has_requested_scopes_field else None
+     allowed_project_id = str(form.get("allowed_project_id", "__ALL__"))
+ 
+     # 1. Same-origin Sec-Fetch-Site and Origin verification (403 CSRF_INVALID on mismatch)
+@@ -1198,6 +1269,9 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
+         code_challenge=code_challenge,
+         state=state,
+         surface=surface,
++        resource=resource,
++        code_challenge_method=code_challenge_method,
++        requested_scopes=form_requested_scopes,
+     ):
+         raise ProblemException(
+             code="CSRF_INVALID",
+@@ -1206,6 +1280,12 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
+             detail="OAuth consent CSRF token is invalid, expired, or tampered.",
+         )
+ 
++    bound_requested_scopes = (
++        form_requested_scopes
++        if form_requested_scopes is not None
++        else (parse_consent_csrf_scopes(csrf_token) or [])
++    )
++
+     # 4. Lookup client cross-workspace and validate redirect URI exact string match
+     client_record = await _lookup_oauth_client_by_client_id_rpc(session, client_id)
+     registered_redirect_uri = (
+@@ -1247,13 +1327,21 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
+         }
+         return _redirect_with_params(registered_redirect_uri, params)
+ 
+-    # 8. Scope validation and rejection of empty approved scopes
+-    allowed_surface_scopes = SURFACE_SCOPES[surface]
+-    approved_scopes = [s for s in selected_scopes if s in allowed_surface_scopes]
+-    if not approved_scopes:
++    # 8. Scope validation and strict intersection with requested_scopes bounds
++    allowed_surface_scopes = set(SURFACE_SCOPES[surface])
++    requested_scope_set = set(bound_requested_scopes)
++    deduped_selected = list(dict.fromkeys(selected_scopes))
++    approved_scopes = [
++        s for s in deduped_selected if s in allowed_surface_scopes and s in requested_scope_set
++    ]
++    if (
++        not approved_scopes
++        or len(approved_scopes) != len(deduped_selected)
++        or not requested_scope_set
++    ):
+         params = {
+             "error": "invalid_scope",
+-            "error_description": "At least one valid scope must be approved",
++            "error_description": "Approved scopes must be a non-empty subset of requested scopes",
+             "state": state,
+         }
+         return _redirect_with_params(registered_redirect_uri, params)
+@@ -1287,18 +1375,28 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
+         }
+         return _redirect_with_params(registered_redirect_uri, params)
+ 
+-    # 9. Project narrowing (fail closed on malformed UUID instead of widening to all projects)
++    # 9. Project narrowing (fail closed on malformed UUID or foreign project ownership)
+     parsed_form_project = (
+         _parse_uuid_param(allowed_project_id, param_name="allowed_project_id")
+         if allowed_project_id and allowed_project_id != "__ALL__"
+         else None
+     )
+     if req_projects:
++        if parsed_form_project is not None and parsed_form_project not in req_projects:
++            params = {
++                "error": "access_denied",
++                "error_description": "project_out_of_bounds",
++                "state": state,
++            }
++            return _redirect_with_params(registered_redirect_uri, params)
+         allowed_projects = req_projects
++        eff_scope_tier = "project"
+     elif parsed_form_project is not None:
+         allowed_projects = [parsed_form_project]
++        eff_scope_tier = "project"
+     else:
+         allowed_projects = None
++        eff_scope_tier = _scope_tier
+ 
+     # 10. Bind effective target workspace & principal RLS context on session
+     await session.execute(
+@@ -1314,12 +1412,30 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
+         },
+     )
+ 
+-    if surface == "admin":
+-        target_proj_id = req_projects[0] if _scope_tier == "project" and req_projects else None
++    if parsed_form_project is not None and _is_real_pg_session(session):
++        proj_owner_row = (
++            await session.execute(
++                text("SELECT id FROM projects WHERE workspace_id = :ws_id AND id = :pid"),
++                {"ws_id": eff_ws_id, "pid": parsed_form_project},
++            )
++        ).first()
++        if proj_owner_row is None:
++            params = {
++                "error": "access_denied",
++                "error_description": "project_not_found",
++                "state": state,
++            }
++            return _redirect_with_params(registered_redirect_uri, params)
++
++    has_destructive_scope = "admin:destructive" in approved_scopes
++    if surface == "admin" or has_destructive_scope:
++        target_proj_id = (
++            allowed_projects[0] if eff_scope_tier == "project" and allowed_projects else None
++        )
+         admin_err = await _check_admin_oauth_access(
+             session,
+             caller,
+-            project_id=target_proj_id,
++            project_id=None if has_destructive_scope else target_proj_id,
+             check_role=True,
+         )
+         if admin_err is not None:
+@@ -1330,6 +1446,18 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
+             }
+             return _redirect_with_params(registered_redirect_uri, params)
+ 
++    if eff_scope_tier == "server" and _is_real_pg_session(session):
++        is_srv_admin = bool(
++            (
++                await session.execute(
++                    text("SELECT app_principal_has_role(NULL, CAST(:roles AS text[]))"),
++                    {"roles": ["SERVER_ADMIN"]},
++                )
++            ).scalar_one()
++        )
++        if not is_srv_admin:
++            eff_scope_tier = "workspace"
++
+     # 11. Create or lookup OAuthGrant
+     grant = OAuthGrant(
+         workspace_id=eff_ws_id,
+@@ -1338,7 +1466,7 @@ async def oauth_authorize_decision(  # noqa: C901, PLR0911, PLR0912, PLR0915
+         surface=surface,
+         scopes=approved_scopes,
+         allowed_projects=allowed_projects,
+-        scope_tier=_scope_tier,
++        scope_tier=eff_scope_tier,
+         resource=resource or f"{base_url}/mcp/{surface}",
+     )
+     session.add(grant)
+@@ -1540,6 +1668,15 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
      """Exchange authorization code or refresh token for ES256 JWT access token."""
      _check_no_token_in_query(request)
  
@@ -133,7 +308,7 @@ index 1e787c4b5..1a20e11fd 100644
      form = await _parse_request_payload(request)
      eff_grant_type = str(form.get("grant_type", ""))
      err_inv_client = "invalid_client"
-@@ -2036,22 +2102,14 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -2036,22 +2173,14 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
          if matched_policy.allowed_cidrs:
              import ipaddress  # noqa: PLC0415
  
@@ -159,7 +334,7 @@ index 1e787c4b5..1a20e11fd 100644
                  cidr_allowed = any(
                      ip_obj in ipaddress.ip_network(str(c), strict=False)
                      for c in matched_policy.allowed_cidrs
-@@ -2062,7 +2120,8 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
+@@ -2062,7 +2191,8 @@ async def oauth_token_endpoint(  # noqa: C901, PLR0912, PLR0915
              if not cidr_allowed:
                  err = "invalid_grant"
                  desc = (
@@ -169,7 +344,7 @@ index 1e787c4b5..1a20e11fd 100644
                  )
                  raise OAuth2Error(err, desc, 403)
  
-@@ -2273,6 +2332,15 @@ async def oauth_revoke_endpoint(
+@@ -2273,6 +2403,15 @@ async def oauth_revoke_endpoint(
      """Revoke an access token or refresh token per RFC 7009."""
      _check_no_token_in_query(request)
  
@@ -185,7 +360,18 @@ index 1e787c4b5..1a20e11fd 100644
      form = await _parse_request_payload(request)
      eff_token = str(form.get("token", ""))
  
-@@ -2971,7 +3039,13 @@ async def get_device_info(
+@@ -2938,6 +3077,10 @@ class DeviceActivateRequest(BaseModel):
+     allowed_projects: list[uuid.UUID] | None = Field(
+         default=None, description="Optional list of project UUIDs granted to the device session"
+     )
++    scope_tier_opt_in: Literal["workspace", "server"] | None = Field(
++        default=None,
++        description="Explicit opt-in required for all-project workspace or server tier grants",
++    )
+ 
+ 
+ class PersonalMcpKeyMintRequest(BaseModel):
+@@ -2971,8 +3114,49 @@ async def get_device_info(
      user_code: Annotated[str, Query(description="User code in format XXXX-XXXX")],
  ) -> JSONResponse:
      """Retrieve metadata for a pending device authorization request."""
@@ -198,12 +384,76 @@ index 1e787c4b5..1a20e11fd 100644
 +        session_hmac_key=session_hmac_key,
 +    )
      info = await get_device_code_info(session, user_code, rate_limit_key=client_ip)
++    is_server_admin = False
++    is_workspace_admin = False
++    is_workspace_member = False
++    if _is_real_pg_session(session):
++        is_server_admin = bool(
++            (
++                await session.execute(
++                    text("SELECT app_principal_has_role(NULL, CAST(:roles AS text[]))"),
++                    {"roles": ["SERVER_ADMIN"]},
++                )
++            ).scalar_one()
++        )
++        is_workspace_admin = bool(
++            (
++                await session.execute(
++                    text("SELECT app_principal_has_role(NULL, CAST(:roles AS text[]))"),
++                    {"roles": ["SERVER_ADMIN", "WORKSPACE_ADMIN"]},
++                )
++            ).scalar_one()
++        )
++        is_workspace_member = bool(
++            (
++                await session.execute(
++                    text("SELECT app_principal_has_role(NULL, CAST(:roles AS text[]))"),
++                    {"roles": ["SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER"]},
++                )
++            ).scalar_one()
++        )
++    has_destructive = "admin:destructive" in info.requested_scopes
++    is_admin_req = info.surface == "admin" or "/mcp/admin" in (info.resource or "")
++    is_project_bound = info.scope_tier == "project"
++    can_opt_in_workspace = not is_project_bound and (
++        is_workspace_admin if (is_admin_req or has_destructive) else is_workspace_member
++    )
++    can_opt_in_server = not is_project_bound and is_server_admin
      return JSONResponse(
          {
-@@ -3007,6 +3081,13 @@ async def activate_device(
+             "user_code": info.user_code,
+@@ -2985,6 +3169,10 @@ async def get_device_info(
+                 [str(p) for p in info.allowed_projects] if info.allowed_projects else None
+             ),
+             "expires_at": info.expires_at.isoformat(),
++            "scope_tier": info.scope_tier,
++            "can_opt_in_workspace_tier": can_opt_in_workspace,
++            "can_opt_in_server_tier": can_opt_in_server,
++            "requires_aal2": info.requires_aal2,
+         }
+     )
+ 
+@@ -2993,7 +3181,7 @@ async def get_device_info(
+     "/oauth/device/activate",
+     summary="Activate or deny RFC 8628 device code",
+ )
+-async def activate_device(
++async def activate_device(  # noqa: C901, PLR0912
+     request: Request,
+     body: DeviceActivateRequest,
+     caller: Caller,
+@@ -3007,6 +3195,21 @@ async def activate_device(
      across all surfaces (agent, docs, admin). This prevents headless tokens from
      self-approving persistent refresh grants without changing browser-based interaction.
      """
++    if not verify_same_origin_request(request):
++        raise ProblemException(
++            code="CSRF_INVALID",
++            status=403,
++            title="CSRF Validation Failed",
++            detail="Cross-origin device activation request rejected.",
++        )
++
 +    client_ip = _resolve_oauth_client_ip(request)
 +    rate_limiter, session_hmac_key = _get_oauth_rate_limit_deps(request)
 +    await enforce_device_rate_limit(
@@ -214,14 +464,86 @@ index 1e787c4b5..1a20e11fd 100644
      if (
          caller.is_mcp_credential
          or caller.session_id is None
-@@ -3021,7 +3102,6 @@ async def activate_device(
+@@ -3021,14 +3224,21 @@ async def activate_device(
                  "(RFC 8628 Section 3.3 / 5.4)."
              ),
          )
 -    client_ip = request.client.host if request.client else "unknown"
      if body.approved:
          code_row = await lookup_device_code_for_activation(session, body.user_code)
++        has_destructive_scope = code_row is not None and (
++            (body.scopes is not None and "admin:destructive" in body.scopes)
++            or (body.scopes is None and "admin:destructive" in (code_row.requested_scopes or ()))
++        )
          if (
+             code_row is not None
+             and code_row.status == "pending"
+             and code_row.expires_at > datetime.now(UTC)
+-            and (code_row.surface == "admin" or "/mcp/admin" in (code_row.resource or ""))
++            and (
++                code_row.surface == "admin"
++                or "/mcp/admin" in (code_row.resource or "")
++                or has_destructive_scope
++            )
+         ):
+             _t_surf, _t_ws, t_proj_key = parse_resource_target(code_row.resource or "")
+             eff_projs = (
+@@ -3053,11 +3263,18 @@ async def activate_device(
+                         if isinstance(raw_proj_id, uuid.UUID)
+                         else uuid.UUID(str(raw_proj_id))
+                     )
++            per_project_admin_check = (
++                not has_destructive_scope
++                and target_proj_id is None
++                and body.scope_tier_opt_in is None
++                and bool(eff_projs)
++                and _is_real_pg_session(session)
++            )
+             admin_err = await _check_admin_oauth_access(
+                 session,
+                 caller,
+-                project_id=target_proj_id,
+-                check_role=not missing_target_proj,
++                project_id=None if has_destructive_scope else target_proj_id,
++                check_role=not missing_target_proj and not per_project_admin_check,
+             )
+             if admin_err is not None:
+                 err_code, err_detail = admin_err
+@@ -3074,6 +3291,24 @@ async def activate_device(
+                     title="Admin Authorization Denied",
+                     detail="Target project in device authorization resource was not found.",
+                 )
++            if per_project_admin_check and eff_projs:
++                for pid in eff_projs:
++                    proj_admin_err = await _check_admin_oauth_access(
++                        session,
++                        caller,
++                        project_id=pid,
++                        check_role=True,
++                    )
++                    if proj_admin_err is not None:
++                        raise ProblemException(
++                            code=proj_admin_err[0],
++                            status=403,
++                            title="Admin Authorization Denied",
++                            detail=(
++                                "Admin device approval requires ADMIN dominance on every "
++                                "requested project."
++                            ),
++                        )
+             if (
+                 target_proj_id is not None
+                 and eff_projs is not None
+@@ -3098,6 +3333,9 @@ async def activate_device(
+         approved=body.approved,
+         allowed_scopes=body.scopes,
+         allowed_projects=body.allowed_projects,
++        scope_tier_opt_in=body.scope_tier_opt_in,
++        session_id=caller.session_id,
++        aal2_verified_at=caller.aal2_verified_at,
+         rate_limit_key=client_ip,
+         is_aal2=is_aal2,
+     )
 diff --git a/kanban/auth/ldap/router.py b/kanban/auth/ldap/router.py
 index 36c9ee240..99bdc4ed6 100644
 --- a/kanban/auth/ldap/router.py
@@ -418,18 +740,29 @@ index 36c9ee240..99bdc4ed6 100644
      async with timing_floor(floor_ms=120.0):
          # Reject empty password prior to network I/O
 diff --git a/kanban/oauth/device.py b/kanban/oauth/device.py
-index c87c60b25..08ef49058 100644
+index c87c60b25..3e124a024 100644
 --- a/kanban/oauth/device.py
 +++ b/kanban/oauth/device.py
-@@ -7,7 +7,6 @@ from __future__ import annotations
+@@ -7,8 +7,7 @@ from __future__ import annotations
  import logging
  import re
  import secrets
 -import time
- import uuid  # noqa: TC003  # Runtime import required for Pydantic / dataclass type annotations
+-import uuid  # noqa: TC003  # Runtime import required for Pydantic / dataclass type annotations
++import uuid  # Runtime import required for Pydantic / dataclass type annotations
  from dataclasses import dataclass
  from datetime import UTC, datetime, timedelta
-@@ -30,10 +29,13 @@ from kanban.oauth.server import (
+ from types import SimpleNamespace
+@@ -23,17 +22,22 @@ from database.models.oauth import (
+     OAuthGrant,
+ )
+ from kanban.api.problems import ProblemException
++from kanban.auth.mfa.policy import ADMIN_AAL2_MAX_AGE_SECONDS
+ from kanban.oauth.server import (
+     SURFACE_SCOPES,
+     OAuth2Error,
+     hash_token,
++    parse_resource_target,
      parse_surface_from_resource,
      verify_client_secret,
  )
@@ -443,7 +776,7 @@ index c87c60b25..08ef49058 100644
  _logger: Final[logging.Logger] = logging.getLogger(__name__)
  
  # Base-20 consonant-safe alphabet (RFC 8628 section 6.1 recommendation)
-@@ -49,9 +51,6 @@ DEFAULT_POLL_INTERVAL_SECONDS: Final[int] = 5
+@@ -49,9 +53,6 @@ DEFAULT_POLL_INTERVAL_SECONDS: Final[int] = 5
  MAX_INVALID_ATTEMPTS: Final[int] = 5
  RATE_LIMIT_WINDOW_SECONDS: Final[int] = 300
  
@@ -453,7 +786,7 @@ index c87c60b25..08ef49058 100644
  
  def generate_device_code() -> str:
      """Generate a high-entropy URL-safe device code."""
-@@ -73,30 +72,58 @@ def normalize_user_code(raw_code: str) -> str:
+@@ -73,30 +74,58 @@ def normalize_user_code(raw_code: str) -> str:
      return raw_code.strip().upper()
  
  
@@ -533,7 +866,72 @@ index c87c60b25..08ef49058 100644
  
  
  @dataclass(frozen=True, slots=True)
-@@ -594,20 +621,19 @@ async def get_device_code_info(
+@@ -123,6 +152,10 @@ class DeviceCodeInfo:
+     requested_scopes: list[str]
+     allowed_projects: list[uuid.UUID] | None
+     expires_at: datetime
++    scope_tier: str = "workspace"
++    can_opt_in_workspace_tier: bool = False
++    can_opt_in_server_tier: bool = False
++    requires_aal2: bool = False
+ 
+ 
+ def _is_real_pg_session(session: AsyncSession) -> bool:
+@@ -145,9 +178,9 @@ async def _update_device_state_rpc(  # noqa: PLR0913
+     approved_scopes: list[str] | None = None,
+     allowed_projects: list[uuid.UUID] | None = None,
+     workspace_id: uuid.UUID | None = None,
+-) -> None:
++) -> bool:
+     """Persist device code state mutation via narrowly keyed SECURITY DEFINER RPC."""
+-    await session.execute(
++    res = await session.execute(
+         text(
+             "SELECT update_oauth_device_code_state("
+             "  :id, :status, :last_polled_at, :interval_sec, :approved_grant_id,"
+@@ -166,6 +199,8 @@ async def _update_device_state_rpc(  # noqa: PLR0913
+             "workspace_id": workspace_id,
+         },
+     )
++    val = res.scalar_one_or_none()
++    return True if val is None else bool(val)
+ 
+ 
+ async def _lookup_device_client(session: AsyncSession, client_id_str: str) -> OAuthClient | None:
+@@ -589,25 +624,52 @@ async def poll_device_code(  # noqa: C901, PLR0912, PLR0915
+     raise OAuth2Error(err, desc, 400)
+ 
+ 
++def _build_device_code_info(info_code: Any, info_client: Any) -> DeviceCodeInfo:  # noqa: ANN401
++    """Build DeviceCodeInfo with derived scope tier and AAL2 requirement."""
++    _t_surface, t_ws_slug, t_proj_key = parse_resource_target(info_code.resource or "")
++    if info_code.allowed_projects or t_proj_key is not None:
++        info_scope_tier = "project"
++    elif t_ws_slug is not None:
++        info_scope_tier = "workspace"
++    else:
++        info_scope_tier = "server"
++    requires_aal2 = (
++        info_code.surface == "admin"
++        or "/mcp/admin" in (info_code.resource or "")
++        or "admin:destructive" in info_code.requested_scopes
++    )
++    return DeviceCodeInfo(
++        user_code=info_code.user_code,
++        client_name=info_client.client_name,
++        client_id=info_client.client_id,
++        resource=info_code.resource,
++        surface=info_code.surface,
++        requested_scopes=info_code.requested_scopes,
++        allowed_projects=info_code.allowed_projects,
++        expires_at=info_code.expires_at,
++        scope_tier=info_scope_tier,
++        requires_aal2=requires_aal2,
++    )
++
++
+ async def get_device_code_info(
+     session: AsyncSession,
      raw_user_code: str,
      *,
      rate_limit_key: str,
@@ -561,7 +959,7 @@ index c87c60b25..08ef49058 100644
          msg = "User code must match format XXXX-XXXX using consonant alphabet."
          raise ProblemException(
              code="INVALID_USER_CODE",
-@@ -632,7 +658,6 @@ async def get_device_code_info(
+@@ -632,7 +694,6 @@ async def get_device_code_info(
              )
          ).first()
          if u_row is None:
@@ -569,7 +967,7 @@ index c87c60b25..08ef49058 100644
              msg = "No device authorization request found for this code."
              raise ProblemException(
                  code="NOT_FOUND",
-@@ -662,7 +687,6 @@ async def get_device_code_info(
+@@ -662,7 +723,6 @@ async def get_device_code_info(
          )
          res_info = (await session.execute(stmt_info)).first()
          if res_info is None:
@@ -577,14 +975,41 @@ index c87c60b25..08ef49058 100644
              msg = "No device authorization request found for this code."
              raise ProblemException(
                  code="NOT_FOUND",
-@@ -763,20 +787,19 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
-     allowed_projects: list[uuid.UUID] | None,
-     rate_limit_key: str,
-     is_aal2: bool = False,
-+    rate_limiter: RateLimiter | None = None,
-+    session_hmac_key: bytes | None = None,
- ) -> OAuthGrant | None:
-     """Process user consent decision on the /activate screen."""
+@@ -697,16 +757,7 @@ async def get_device_code_info(
+         )
+ 
+     # Valid lookup; do not clear failed attempts yet until submission or pass
+-    return DeviceCodeInfo(
+-        user_code=info_code.user_code,
+-        client_name=info_client.client_name,
+-        client_id=info_client.client_id,
+-        resource=info_code.resource,
+-        surface=info_code.surface,
+-        requested_scopes=info_code.requested_scopes,
+-        allowed_projects=info_code.allowed_projects,
+-        expires_at=info_code.expires_at,
+-    )
++    return _build_device_code_info(info_code, info_client)
+ 
+ 
+ async def lookup_device_code_for_activation(
+@@ -752,43 +803,16 @@ async def lookup_device_code_for_activation(
+     return (await session.execute(stmt)).scalar_one_or_none()
+ 
+ 
+-async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+-    session: AsyncSession,
+-    *,
+-    raw_user_code: str,
+-    principal_id: uuid.UUID,
+-    workspace_id: uuid.UUID,
+-    approved: bool,
+-    allowed_scopes: list[str] | None,
+-    allowed_projects: list[uuid.UUID] | None,
+-    rate_limit_key: str,
+-    is_aal2: bool = False,
+-) -> OAuthGrant | None:
+-    """Process user consent decision on the /activate screen."""
 -    if is_rate_limited(rate_limit_key):
 -        msg = "Too many invalid code verification attempts. Please wait 5 minutes."
 -        raise ProblemException(
@@ -592,50 +1017,763 @@ index c87c60b25..08ef49058 100644
 -            status=429,
 -            title="Too Many Attempts",
 -            detail=msg,
+-        )
++_VALID_SCOPE_TIER_OPT_INS: Final[frozenset[str]] = frozenset({"workspace", "server"})
+ 
+-    norm_code = normalize_user_code(raw_user_code)
+-    if not USER_CODE_PATTERN.match(norm_code):
+-        record_failed_attempt(rate_limit_key)
+-        msg = "User code must match format XXXX-XXXX using consonant alphabet."
+-        raise ProblemException(
+-            code="INVALID_USER_CODE",
+-            status=400,
+-            title="Invalid User Code",
+-            detail=msg,
+-        )
+ 
+-    is_pg = _is_real_pg_session(session)
+-    now = datetime.now(UTC)
+-    code_record: Any
+-    client_record: Any
++async def _fetch_device_code_for_activation(
++    session: AsyncSession,
++    *,
++    is_pg: bool,
++    norm_code: str,
++) -> tuple[Any, Any] | None:
++    """Fetch (code_record, client_record) for activation lookup."""
+     if is_pg:
+         u_row = (
+             await session.execute(
+@@ -803,14 +827,7 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+             )
+         ).first()
+         if u_row is None:
+-            record_failed_attempt(rate_limit_key)
+-            msg = "No device authorization request found for this code."
+-            raise ProblemException(
+-                code="NOT_FOUND",
+-                status=404,
+-                title="Device Code Not Found",
+-                detail=msg,
+-            )
++            return None
+         code_record = SimpleNamespace(
+             id=u_row[0],
+             user_code=u_row[1],
+@@ -834,24 +851,496 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+             client_id=u_row[3],
+             client_name=u_row[4],
+         )
+-    else:
+-        stmt = (
+-            select(OAuthDeviceCode, OAuthClient)
+-            .join(OAuthClient, OAuthClient.id == OAuthDeviceCode.client_id)
+-            .where(OAuthDeviceCode.user_code == norm_code)
++        return code_record, client_record
++
++    stmt = (
++        select(OAuthDeviceCode, OAuthClient)
++        .join(OAuthClient, OAuthClient.id == OAuthDeviceCode.client_id)
++        .where(OAuthDeviceCode.user_code == norm_code)
++        .with_for_update()
++    )
++    res = (await session.execute(stmt)).first()
++    if res is None:
++        return None
++    return res[0], res[1]
++
++
++async def _enforce_fresh_aal2(
++    session: AsyncSession,
++    *,
++    is_pg: bool,
++    is_aal2: bool,
++    session_id: uuid.UUID | None,
++    aal2_verified_at: datetime | None,
++) -> None:
++    """Verify AAL2 level and freshness via kb_auth.session_touch_aal2."""
++    if not is_aal2:
++        raise ProblemException(
++            code="AAL2_REQUIRED",
++            status=403,
++            title="AAL2 Step-Up Required",
++            detail="Device approval for privileged access requires AAL2 Passkey or TOTP.",
+         )
+-        res = (await session.execute(stmt)).first()
+-        if res is None:
+-            record_failed_attempt(rate_limit_key)
+-            msg = "No device authorization request found for this code."
++
++    if is_pg and session_id is not None:
++        touch_res = await session.execute(
++            text("SELECT aal2_active FROM kb_auth.session_touch_aal2(:sid, :idle, 14400, FALSE)"),
++            {"sid": session_id, "idle": ADMIN_AAL2_MAX_AGE_SECONDS},
++        )
++        row = touch_res.mappings().first()
++        if not (bool(row["aal2_active"]) if row else False):
++            raise ProblemException(
++                code="AAL2_STALE",
++                status=403,
++                title="AAL2 Session Expired",
++                detail="Your AAL2 session has expired; please re-verify MFA to continue.",
++            )
++    elif aal2_verified_at is not None:
++        verified_at = aal2_verified_at
++        if verified_at.tzinfo is None:
++            verified_at = verified_at.replace(tzinfo=UTC)
++        if (datetime.now(UTC) - verified_at).total_seconds() > ADMIN_AAL2_MAX_AGE_SECONDS:
++            raise ProblemException(
++                code="AAL2_STALE",
++                status=403,
++                title="AAL2 Session Expired",
++                detail="Your AAL2 session has expired; please re-verify MFA to continue.",
++            )
++
++
++async def _caller_has_any_role(
++    session: AsyncSession,
++    *,
++    is_pg: bool,
++    roles: list[str],
++    project_id: uuid.UUID | None = None,
++) -> bool:
++    """Check whether caller holds any of the specified roles in the current RLS context."""
++    if not is_pg:
++        return False
++    stmt_role = text("SELECT app_principal_has_role(:p_id, CAST(:roles AS text[]))")
++    return bool(
++        (await session.execute(stmt_role, {"p_id": project_id, "roles": roles})).scalar_one()
++    )
++
++
++def _validate_and_narrow_device_scopes(
++    *,
++    surface: str,
++    requested_scopes: list[str],
++    allowed_scopes: list[str] | None,
++) -> list[str]:
++    """Validate and strictly intersect approved scopes with surface and requested bounds."""
++    valid_surface_scopes = set(SURFACE_SCOPES[surface])
++    requested_set = set(requested_scopes)
++
++    if allowed_scopes is None:
++        final_scopes = list(dict.fromkeys(s for s in requested_scopes if s in valid_surface_scopes))
++        if not final_scopes:
++            raise ProblemException(
++                code="INVALID_SCOPE",
++                status=422,
++                title="Invalid Scope",
++                detail="Device authorization request contains no valid scopes.",
++            )
++        return final_scopes
++
++    if len(allowed_scopes) == 0:
++        raise ProblemException(
++            code="INVALID_SCOPE",
++            status=422,
++            title="Invalid Scope",
++            detail="At least one valid scope must be selected when approving a device code.",
++        )
++
++    deduped = list(dict.fromkeys(allowed_scopes))
++    out_of_bounds = [s for s in deduped if s not in valid_surface_scopes or s not in requested_set]
++    if out_of_bounds:
++        raise ProblemException(
++            code="INVALID_SCOPE",
++            status=422,
++            title="Invalid Scope",
++            detail="Approved scopes must be a non-empty subset of requested surface scopes.",
++        )
++    return deduped
++
++
++async def _validate_projects_belong_to_workspace(
++    session: AsyncSession,
++    *,
++    is_pg: bool,
++    workspace_id: uuid.UUID,
++    project_ids: list[uuid.UUID],
++) -> None:
++    """Verify every approved project UUID belongs to the caller workspace."""
++    if not is_pg:
++        return
++    rows = (
++        await session.execute(
++            text(
++                "SELECT id FROM projects "
++                "WHERE workspace_id = :ws_id AND id = ANY(CAST(:pids AS uuid[]))"
++            ),
++            {"ws_id": workspace_id, "pids": project_ids},
++        )
++    ).all()
++    found_ids = {r[0] if isinstance(r[0], uuid.UUID) else uuid.UUID(str(r[0])) for r in rows}
++    if any(pid not in found_ids for pid in project_ids):
++        raise ProblemException(
++            code="FORBIDDEN",
++            status=403,
++            title="Invalid Project Scope",
++            detail="One or more requested projects do not belong to the active workspace.",
++        )
++
++
++async def _enforce_admin_project_roles(  # noqa: PLR0913
++    session: AsyncSession,
++    *,
++    is_pg: bool,
++    project_ids: list[uuid.UUID],
++    is_admin_target: bool,
++    final_scopes: list[str],
++    is_workspace_admin: bool | None = None,
++) -> None:
++    """Enforce admin role dominance for project-tier admin or destructive device approvals."""
++    has_destructive = "admin:destructive" in final_scopes
++    if has_destructive:
++        has_ws_admin = (
++            is_workspace_admin
++            if is_workspace_admin is not None
++            else await _caller_has_any_role(
++                session,
++                is_pg=is_pg,
++                roles=["SERVER_ADMIN", "WORKSPACE_ADMIN"],
++            )
++        )
++        if not has_ws_admin:
++            raise ProblemException(
++                code="FORBIDDEN",
++                status=403,
++                title="Workspace Admin Required",
++                detail=(
++                    "Approving admin:destructive requires WORKSPACE_ADMIN or SERVER_ADMIN "
++                    "(never PROJECT_ADMIN)."
++                ),
++            )
++        return
++
++    if is_admin_target and is_pg:
++        for pid in project_ids:
++            has_proj_admin = await _caller_has_any_role(
++                session,
++                is_pg=True,
++                roles=["SERVER_ADMIN", "WORKSPACE_ADMIN", "PROJECT_ADMIN"],
++                project_id=pid,
++            )
++            if not has_proj_admin:
++                raise ProblemException(
++                    code="FORBIDDEN",
++                    status=403,
++                    title="Project Admin Required",
++                    detail=(
++                        "Approving /mcp/admin for a project requires ADMIN dominance on every "
++                        "requested project."
++                    ),
++                )
++
++
++async def _validate_device_projects_and_tier(  # noqa: C901, PLR0912, PLR0913
++    session: AsyncSession,
++    *,
++    is_pg: bool,
++    workspace_id: uuid.UUID,
++    code_record: Any,  # noqa: ANN401
++    final_scopes: list[str],
++    allowed_projects: list[uuid.UUID] | None,
++    scope_tier_opt_in: str | None,
++    is_admin_target: bool,
++    is_workspace_admin: bool | None = None,
++    is_server_admin: bool | None = None,
++) -> tuple[list[uuid.UUID] | None, str]:
++    """Enforce non-empty project narrowing or authorized explicit workspace/server tier opt-in."""
++    if scope_tier_opt_in is not None and scope_tier_opt_in not in _VALID_SCOPE_TIER_OPT_INS:
++        raise ProblemException(
++            code="INVALID_SCOPE_TIER",
++            status=422,
++            title="Invalid Scope Tier",
++            detail="scope_tier_opt_in must be either 'workspace' or 'server'.",
++        )
++
++    if allowed_projects is not None and len(allowed_projects) == 0:
++        raise ProblemException(
++            code="INVALID_PROJECT_SCOPE",
++            status=422,
++            title="Project Selection Required",
++            detail=(
++                "allowed_projects cannot be empty; select at least one project or explicitly "
++                "provide scope_tier_opt_in."
++            ),
++        )
++
++    if allowed_projects is not None and scope_tier_opt_in is not None:
++        raise ProblemException(
++            code="INVALID_SCOPE_TIER",
++            status=422,
++            title="Conflicting Scope Selection",
++            detail="Cannot combine allowed_projects with workspace or server scope_tier_opt_in.",
++        )
++
++    _t_surface, _t_ws_slug, t_proj_key = parse_resource_target(code_record.resource or "")
++    target_proj_id: uuid.UUID | None = None
++    if t_proj_key is not None and is_pg:
++        raw_proj_id = (
++            await session.execute(
++                text("SELECT resolve_project_id_by_key_or_id(:ws_id, :ident)"),
++                {"ws_id": workspace_id, "ident": t_proj_key},
++            )
++        ).scalar_one_or_none()
++        if raw_proj_id is None:
++            raise ProblemException(
++                code="FORBIDDEN",
++                status=403,
++                title="Invalid Project Scope",
++                detail="Target project in device authorization resource was not found.",
++            )
++        target_proj_id = (
++            raw_proj_id if isinstance(raw_proj_id, uuid.UUID) else uuid.UUID(str(raw_proj_id))
++        )
++
++    code_projects: list[uuid.UUID] | None = (
++        list(dict.fromkeys(code_record.allowed_projects)) if code_record.allowed_projects else None
++    )
++
++    if allowed_projects is not None:
++        deduped_projects = list(dict.fromkeys(allowed_projects))
++        if code_projects is not None and any(p not in code_projects for p in deduped_projects):
++            raise ProblemException(
++                code="FORBIDDEN",
++                status=403,
++                title="Project Out of Bounds",
++                detail="Approved projects must be a subset of the device request project bounds.",
++            )
++        if target_proj_id is not None and deduped_projects != [target_proj_id]:
++            raise ProblemException(
++                code="FORBIDDEN",
++                status=403,
++                title="Project Out of Bounds",
++                detail=(
++                    "Allowed projects must match the project targeted by the device authorization "
++                    "resource."
++                ),
++            )
++        await _validate_projects_belong_to_workspace(
++            session,
++            is_pg=is_pg,
++            workspace_id=workspace_id,
++            project_ids=deduped_projects,
++        )
++        await _enforce_admin_project_roles(
++            session,
++            is_pg=is_pg,
++            project_ids=deduped_projects,
++            is_admin_target=is_admin_target,
++            final_scopes=final_scopes,
++            is_workspace_admin=is_workspace_admin,
++        )
++        return deduped_projects, "project"
++
++    if code_projects is not None:
++        if scope_tier_opt_in is not None:
++            raise ProblemException(
++                code="INVALID_SCOPE_TIER",
++                status=422,
++                title="Conflicting Scope Selection",
++                detail="Project-bound device codes cannot be widened via scope_tier_opt_in.",
++            )
++        if target_proj_id is not None and code_projects != [target_proj_id]:
++            raise ProblemException(
++                code="FORBIDDEN",
++                status=403,
++                title="Project Out of Bounds",
++                detail="Device code project bounds do not match the requested resource project.",
++            )
++        await _validate_projects_belong_to_workspace(
++            session,
++            is_pg=is_pg,
++            workspace_id=workspace_id,
++            project_ids=code_projects,
++        )
++        await _enforce_admin_project_roles(
++            session,
++            is_pg=is_pg,
++            project_ids=code_projects,
++            is_admin_target=is_admin_target,
++            final_scopes=final_scopes,
++            is_workspace_admin=is_workspace_admin,
++        )
++        return code_projects, "project"
++
++    if target_proj_id is not None:
++        if scope_tier_opt_in is not None:
++            raise ProblemException(
++                code="INVALID_SCOPE_TIER",
++                status=422,
++                title="Conflicting Scope Selection",
++                detail="Project-targeted device codes cannot be widened via scope_tier_opt_in.",
++            )
++        await _enforce_admin_project_roles(
++            session,
++            is_pg=is_pg,
++            project_ids=[target_proj_id],
++            is_admin_target=is_admin_target,
++            final_scopes=final_scopes,
++            is_workspace_admin=is_workspace_admin,
++        )
++        return [target_proj_id], "project"
++
++    if scope_tier_opt_in is None:
++        raise ProblemException(
++            code="SCOPE_TIER_OPT_IN_REQUIRED",
++            status=422,
++            title="Scope Tier Opt-In Required",
++            detail=(
++                "Select at least one project or explicitly opt into workspace or server tier "
++                "via scope_tier_opt_in."
++            ),
++        )
++
++    if scope_tier_opt_in == "server":
++        has_server_admin = (
++            is_server_admin
++            if is_server_admin is not None
++            else await _caller_has_any_role(session, is_pg=is_pg, roles=["SERVER_ADMIN"])
++        )
++        if not has_server_admin:
++            raise ProblemException(
++                code="FORBIDDEN",
++                status=403,
++                title="Server Admin Required",
++                detail="Approving server-tier all-project device grants requires SERVER_ADMIN.",
++            )
++        return None, "server"
++
++    has_destructive = "admin:destructive" in final_scopes
++    if is_admin_target or has_destructive:
++        has_ws_admin = (
++            is_workspace_admin
++            if is_workspace_admin is not None
++            else await _caller_has_any_role(
++                session,
++                is_pg=is_pg,
++                roles=["SERVER_ADMIN", "WORKSPACE_ADMIN"],
++            )
++        )
++        if not has_ws_admin:
++            raise ProblemException(
++                code="FORBIDDEN",
++                status=403,
++                title="Workspace Admin Required",
++                detail=(
++                    "Workspace-tier /mcp/admin and admin:destructive grants require "
++                    "WORKSPACE_ADMIN or SERVER_ADMIN."
++                ),
++            )
++    elif is_pg:
++        has_ws_member = await _caller_has_any_role(
++            session,
++            is_pg=True,
++            roles=["SERVER_ADMIN", "WORKSPACE_ADMIN", "WORKSPACE_MEMBER"],
++        )
++        if not has_ws_member:
++            raise ProblemException(
++                code="FORBIDDEN",
++                status=403,
++                title="Workspace Member Required",
++                detail=(
++                    "Workspace-tier all-project device grants require WORKSPACE_MEMBER, "
++                    "WORKSPACE_ADMIN, or SERVER_ADMIN."
++                ),
++            )
++    return None, "workspace"
++
++
++async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
++    session: AsyncSession,
++    *,
++    raw_user_code: str,
++    principal_id: uuid.UUID,
++    workspace_id: uuid.UUID,
++    approved: bool,
++    allowed_scopes: list[str] | None,
++    allowed_projects: list[uuid.UUID] | None,
++    rate_limit_key: str,
++    is_aal2: bool = False,
++    scope_tier_opt_in: str | None = None,
++    session_id: uuid.UUID | None = None,
++    aal2_verified_at: datetime | None = None,
++    is_workspace_admin: bool | None = None,
++    is_server_admin: bool | None = None,
++    rate_limiter: RateLimiter | None = None,
++    session_hmac_key: bytes | None = None,
++) -> OAuthGrant | None:
++    """Process user consent decision on the /activate screen."""
 +    if rate_limiter is not None:
 +        await enforce_device_rate_limit(
 +            rate_limiter,
 +            rate_limit_key,
 +            session_hmac_key=session_hmac_key,
-         )
- 
-     norm_code = normalize_user_code(raw_user_code)
-     if not USER_CODE_PATTERN.match(norm_code):
--        record_failed_attempt(rate_limit_key)
-         msg = "User code must match format XXXX-XXXX using consonant alphabet."
-         raise ProblemException(
-             code="INVALID_USER_CODE",
-@@ -803,7 +826,6 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
++        )
++
++    norm_code = normalize_user_code(raw_user_code)
++    if not USER_CODE_PATTERN.match(norm_code):
++        msg = "User code must match format XXXX-XXXX using consonant alphabet."
++        raise ProblemException(
++            code="INVALID_USER_CODE",
++            status=400,
++            title="Invalid User Code",
++            detail=msg,
++        )
++
++    is_pg = _is_real_pg_session(session)
++    now = datetime.now(UTC)
++    fetched = await _fetch_device_code_for_activation(session, is_pg=is_pg, norm_code=norm_code)
++    if fetched is None:
++        msg = "No device authorization request found for this code."
++        raise ProblemException(
++            code="NOT_FOUND",
++            status=404,
++            title="Device Code Not Found",
++            detail=msg,
++        )
++    code_record, client_record = fetched
++
++    if is_pg:
++        # Serialize concurrent activation attempts across pending codes (including NULL workspace).
++        await session.execute(
++            text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
++            {"lock_key": f"oauth_device_code:{code_record.id}"},
++        )
++        refetched = await _fetch_device_code_for_activation(
++            session, is_pg=True, norm_code=norm_code
++        )
++        if refetched is None:
+             raise ProblemException(
+                 code="NOT_FOUND",
+                 status=404,
+                 title="Device Code Not Found",
+-                detail=msg,
++                detail="No device authorization request found for this code.",
              )
-         ).first()
-         if u_row is None:
--            record_failed_attempt(rate_limit_key)
-             msg = "No device authorization request found for this code."
-             raise ProblemException(
-                 code="NOT_FOUND",
-@@ -842,7 +864,6 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
-         )
-         res = (await session.execute(stmt)).first()
-         if res is None:
--            record_failed_attempt(rate_limit_key)
-             msg = "No device authorization request found for this code."
-             raise ProblemException(
-                 code="NOT_FOUND",
-@@ -876,8 +897,7 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
++        code_record, client_record = refetched
+ 
+-        code_record, client_record = res
++    if (
++        code_record.workspace_id is not None
++        and not _is_mock_attr(code_record.workspace_id)
++        and code_record.workspace_id != workspace_id
++    ):
++        raise ProblemException(
++            code="FORBIDDEN",
++            status=403,
++            title="Workspace Mismatch",
++            detail="Device code does not belong to the active workspace.",
++        )
+ 
+     if code_record.expires_at <= now or code_record.status == "expired":
+         if code_record.status != "expired":
+@@ -876,61 +1365,86 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
              detail=msg,
          )
  
 -    # Success: clear failed attempts
 -    clear_failed_attempts(rate_limit_key)
++    if is_pg:
++        await session.execute(
++            text(
++                "SELECT set_config('app.workspace_id', :ws, true), "
++                "set_config('app.principal_id', :pid, true)"
++            ),
++            {"ws": str(workspace_id), "pid": str(principal_id)},
++        )
++        if code_record.workspace_id == workspace_id:
++            locked_status = (
++                await session.execute(
++                    text(
++                        "SELECT status FROM oauth_device_codes "
++                        "WHERE id = :id AND status = 'pending' FOR UPDATE"
++                    ),
++                    {"id": code_record.id},
++                )
++            ).scalar_one_or_none()
++            if locked_status != "pending":
++                raise ProblemException(
++                    code="ALREADY_PROCESSED",
++                    status=409,
++                    title="Device Code Already Processed",
++                    detail="This device code has already been processed.",
++                )
++
 +    # Do NOT reset the IP rate-limit bucket on valid code lookup/submission.
  
      if not approved:
          code_record.status = "denied"
+         if is_pg:
+-            await _update_device_state_rpc(session, device_id=code_record.id, status="denied")
++            updated = await _update_device_state_rpc(
++                session, device_id=code_record.id, status="denied"
++            )
++            if not updated:
++                await session.rollback()
++                raise ProblemException(
++                    code="ALREADY_PROCESSED",
++                    status=409,
++                    title="Device Code Already Processed",
++                    detail="This device code has already been processed.",
++                )
+         await session.commit()
+         return None
+ 
+-    # Enforce AAL2 Gate if resource targets /mcp/admin
+-    is_admin_target = code_record.surface == "admin" or "/mcp/admin" in code_record.resource
+-    if is_admin_target and not is_aal2:
+-        msg = "Device approval for /mcp/admin requires AAL2 Passkey or TOTP verification."
+-        raise ProblemException(
+-            code="AAL2_REQUIRED",
+-            status=403,
+-            title="AAL2 Step-Up Required",
+-            detail=msg,
+-        )
+-
+-    # Filter and narrow scopes
+-    valid_surface_scopes = SURFACE_SCOPES[code_record.surface]
+-    if allowed_scopes:
+-        final_scopes = [s for s in allowed_scopes if s in valid_surface_scopes]
+-    else:
+-        final_scopes = list(code_record.requested_scopes)
+-
+-    if not final_scopes:
+-        final_scopes = [valid_surface_scopes[0]]
+-
+-    # Narrow projects
+-    final_projects = (
+-        allowed_projects if allowed_projects is not None else code_record.allowed_projects
++    # Validate and strictly intersect approved scopes with requested surface bounds.
++    final_scopes = _validate_and_narrow_device_scopes(
++        surface=code_record.surface,
++        requested_scopes=list(code_record.requested_scopes),
++        allowed_scopes=allowed_scopes,
+     )
+ 
+-    from kanban.oauth.server import parse_resource_target  # noqa: PLC0415
+-
+-    _t_surface, t_ws_slug, t_proj_key = parse_resource_target(code_record.resource or "")
+-    if t_ws_slug is None:
+-        grant_scope_tier = "server"
+-    elif final_projects or t_proj_key:
+-        grant_scope_tier = "project"
+-    else:
+-        grant_scope_tier = "workspace"
+-
+-    if is_pg:
+-        await session.execute(
+-            text(
+-                "SELECT set_config('app.workspace_id', :ws, true), "
+-                "set_config('app.principal_id', :pid, true)"
+-            ),
+-            {"ws": str(workspace_id), "pid": str(principal_id)},
++    # Enforce fresh AAL2 Gate if resource targets /mcp/admin or admin:destructive scope.
++    is_admin_target = (
++        code_record.surface == "admin"
++        or "/mcp/admin" in (code_record.resource or "")
++        or "admin:destructive" in final_scopes
++    )
++    if is_admin_target:
++        await _enforce_fresh_aal2(
++            session,
++            is_pg=is_pg,
++            is_aal2=is_aal2,
++            session_id=session_id,
++            aal2_verified_at=aal2_verified_at,
+         )
+ 
++    final_projects, grant_scope_tier = await _validate_device_projects_and_tier(
++        session,
++        is_pg=is_pg,
++        workspace_id=workspace_id,
++        code_record=code_record,
++        final_scopes=final_scopes,
++        allowed_projects=allowed_projects,
++        scope_tier_opt_in=scope_tier_opt_in,
++        is_admin_target=is_admin_target,
++        is_workspace_admin=is_workspace_admin,
++        is_server_admin=is_server_admin,
++    )
++
+     grant = OAuthGrant(
+         workspace_id=workspace_id,
+         principal_id=principal_id,
+@@ -952,16 +1466,50 @@ async def activate_device_code(  # noqa: C901, PLR0912, PLR0913, PLR0915
+         code_record.allowed_projects = final_projects
+ 
+     if is_pg:
+-        await _update_device_state_rpc(
+-            session,
+-            device_id=code_record.id,
+-            status="approved",
+-            approved_grant_id=grant.id,
+-            approved_by_user_id=principal_id,
+-            approved_scopes=final_scopes,
+-            allowed_projects=final_projects,
+-            workspace_id=workspace_id,
+-        )
++        if code_record.workspace_id == workspace_id:
++            upd_res = await session.execute(
++                text(
++                    "UPDATE oauth_device_codes "
++                    "SET status = 'approved', approved_grant_id = :gid, "
++                    "approved_by_user_id = :pid, approved_scopes = :scopes, "
++                    "allowed_projects = :projects "
++                    "WHERE id = :id AND status = 'pending'"
++                ),
++                {
++                    "id": code_record.id,
++                    "gid": grant.id,
++                    "pid": principal_id,
++                    "scopes": final_scopes,
++                    "projects": final_projects,
++                },
++            )
++            if not getattr(upd_res, "rowcount", 0):
++                await session.rollback()
++                raise ProblemException(
++                    code="ALREADY_PROCESSED",
++                    status=409,
++                    title="Device Code Already Processed",
++                    detail="This device code has already been processed.",
++                )
++        else:
++            updated = await _update_device_state_rpc(
++                session,
++                device_id=code_record.id,
++                status="approved",
++                approved_grant_id=grant.id,
++                approved_by_user_id=principal_id,
++                approved_scopes=final_scopes,
++                allowed_projects=final_projects,
++                workspace_id=workspace_id,
++            )
++            if not updated:
++                await session.rollback()
++                raise ProblemException(
++                    code="ALREADY_PROCESSED",
++                    status=409,
++                    title="Device Code Already Processed",
++                    detail="This device code has already been processed.",
++                )
+ 
+     await session.commit()
+     return grant
 diff --git a/kanban/oauth/server.py b/kanban/oauth/server.py
-index 8329e4b22..ade0c6b1f 100644
+index 8329e4b22..89d8c743b 100644
 --- a/kanban/oauth/server.py
 +++ b/kanban/oauth/server.py
-@@ -34,6 +34,11 @@ if TYPE_CHECKING:
+@@ -8,6 +8,7 @@ import base64
+ import hashlib
+ import hmac
+ import html
++import json
+ import logging
+ import os
+ import secrets
+@@ -34,6 +35,11 @@ if TYPE_CHECKING:
      from sqlalchemy.ext.asyncio import AsyncSession
      from starlette.requests import Request
  
@@ -647,7 +1785,171 @@ index 8329e4b22..ade0c6b1f 100644
  _logger: Final[logging.Logger] = logging.getLogger(__name__)
  
  CODE_TTL_SECONDS: Final[int] = 300
-@@ -421,10 +426,8 @@ def validate_registration_redirect_uris(uris: list[str]) -> None:
+@@ -211,6 +217,59 @@ CONSENT_STYLE_SHA256: Final[str] = base64.b64encode(
+ ).decode("ascii")
+ 
+ 
++def _build_consent_csrf_message(  # noqa: PLR0913, PLR0917
++    session_id: uuid.UUID | str | None,
++    client_id: str,
++    redirect_uri: str,
++    code_challenge: str,
++    state: str,
++    surface: str,
++    exp: int,
++    *,
++    resource: str = "",
++    code_challenge_method: str = "",
++    requested_scopes: Sequence[str] = (),
++) -> bytes:
++    """Build delimiter-unambiguous v2 canonical JSON payload for consent CSRF HMAC."""
++    canonical_scopes = sorted(set(requested_scopes))
++    payload = {
++        "v": 2,
++        "sid": str(session_id or ""),
++        "cid": client_id,
++        "ruri": redirect_uri,
++        "cc": code_challenge,
++        "ccm": code_challenge_method,
++        "st": state,
++        "surf": surface,
++        "res": resource,
++        "scopes": canonical_scopes,
++        "exp": exp,
++    }
++    encoded = json.dumps(payload, separators=(",", ":"), sort_keys=True, ensure_ascii=True)
++    return f"v2|{encoded}".encode()
++
++
++def parse_consent_csrf_scopes(token: str) -> list[str] | None:
++    """Extract canonical requested_scopes embedded inside a v2 consent CSRF token."""
++    if not token:
++        return None
++    parts = token.split(".")
++    if len(parts) != 3:  # noqa: PLR2004
++        return None
++    b64_scopes = parts[1].strip()
++    if not b64_scopes:
++        return None
++    try:
++        padded = b64_scopes + ("=" * (-len(b64_scopes) % 4))
++        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
++        parsed = json.loads(raw.decode("utf-8"))
++    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
++        return None
++    if not isinstance(parsed, list) or not all(isinstance(s, str) for s in parsed):
++        return None
++    return sorted(set(parsed))
++
++
+ def generate_consent_csrf_token(  # noqa: PLR0913, PLR0917
+     session_hmac_key: bytes,
+     session_id: uuid.UUID | str | None,
+@@ -221,20 +280,37 @@ def generate_consent_csrf_token(  # noqa: PLR0913, PLR0917
+     surface: str,
+     ttl_seconds: int = OAUTH_CONSENT_CSRF_MAX_TTL,
+     now: float | None = None,
++    *,
++    resource: str = "",
++    code_challenge_method: str = "",
++    requested_scopes: Sequence[str] = (),
+ ) -> str:
+-    """Generate short-TTL HMAC-SHA256 token binding caller session and authorization parameters."""
++    """Generate short-TTL v2 HMAC-SHA256 token binding caller session and OAuth parameters."""
+     current_time = int(time.time() if now is None else now)
+     effective_ttl = min(max(ttl_seconds, 1), OAUTH_CONSENT_CSRF_MAX_TTL)
+     exp = current_time + effective_ttl
+-    sess_str = str(session_id or "")
++    canonical_scopes = sorted(set(requested_scopes))
++    scopes_json = json.dumps(canonical_scopes, separators=(",", ":"), ensure_ascii=True).encode(
++        "utf-8"
++    )
++    b64_scopes = base64.urlsafe_b64encode(scopes_json).decode("ascii").rstrip("=")
+ 
+     subkey = derive_subkey(session_hmac_key, OAUTH_CONSENT_CSRF_PURPOSE)
+-    msg = (
+-        f"v1|{sess_str}|{client_id}|{redirect_uri}|{code_challenge}|{state}|{surface}|{exp}"
+-    ).encode()
++    msg = _build_consent_csrf_message(
++        session_id=session_id,
++        client_id=client_id,
++        redirect_uri=redirect_uri,
++        code_challenge=code_challenge,
++        state=state,
++        surface=surface,
++        exp=exp,
++        resource=resource,
++        code_challenge_method=code_challenge_method,
++        requested_scopes=canonical_scopes,
++    )
+     raw_sig = hmac.new(subkey, msg, "sha256").digest()
+     sig = base64.urlsafe_b64encode(raw_sig).decode("ascii").rstrip("=")
+-    return f"{exp}.{sig}"
++    return f"{exp}.{b64_scopes}.{sig}"
+ 
+ 
+ def verify_consent_csrf_token(  # noqa: PLR0913, PLR0917
+@@ -247,12 +323,14 @@ def verify_consent_csrf_token(  # noqa: PLR0913, PLR0917
+     state: str,
+     surface: str,
+     now: float | None = None,
++    *,
++    resource: str = "",
++    code_challenge_method: str = "",
++    requested_scopes: Sequence[str] | None = None,
+ ) -> bool:
+-    """Cryptographically verify authenticity and expiration of OAuth consent CSRF token."""
+-    if not token or "." not in token:
+-        return False
+-    parts = token.split(".", 1)
+-    if len(parts) != 2:  # noqa: PLR2004
++    """Cryptographically verify authenticity and expiration of v2 OAuth consent CSRF token."""
++    parts = token.split(".") if token else []
++    if len(parts) != 3:  # noqa: PLR2004
+         return False
+     try:
+         exp = int(parts[0])
+@@ -260,17 +338,33 @@ def verify_consent_csrf_token(  # noqa: PLR0913, PLR0917
+         return False
+ 
+     current_time = int(time.time() if now is None else now)
+-    if current_time > exp:
++    token_scopes = parse_consent_csrf_scopes(token)
++    if current_time > exp or token_scopes is None:
+         return False
+ 
+-    sess_str = str(session_id or "")
++    if requested_scopes is not None:
++        effective_scopes = sorted(set(requested_scopes))
++        if effective_scopes != token_scopes:
++            return False
++    else:
++        effective_scopes = token_scopes
++
+     subkey = derive_subkey(session_hmac_key, OAUTH_CONSENT_CSRF_PURPOSE)
+-    msg = (
+-        f"v1|{sess_str}|{client_id}|{redirect_uri}|{code_challenge}|{state}|{surface}|{exp}"
+-    ).encode()
++    msg = _build_consent_csrf_message(
++        session_id=session_id,
++        client_id=client_id,
++        redirect_uri=redirect_uri,
++        code_challenge=code_challenge,
++        state=state,
++        surface=surface,
++        exp=exp,
++        resource=resource,
++        code_challenge_method=code_challenge_method,
++        requested_scopes=effective_scopes,
++    )
+     raw_sig = hmac.new(subkey, msg, "sha256").digest()
+     expected_sig = base64.urlsafe_b64encode(raw_sig).decode("ascii").rstrip("=")
+-    return hmac.compare_digest(expected_sig, parts[1].strip().rstrip("="))
++    return hmac.compare_digest(expected_sig, parts[2].strip().rstrip("="))
+ 
+ 
+ class OAuth2Error(Exception):
+@@ -421,10 +515,8 @@ def validate_registration_redirect_uris(uris: list[str]) -> None:
          )
  
  
@@ -660,7 +1962,7 @@ index 8329e4b22..ade0c6b1f 100644
      import ipaddress  # noqa: PLC0415
  
      scope = getattr(request, "scope", None)
-@@ -433,7 +436,7 @@ def _is_trusted_proxy_peer(  # noqa: PLR0911
+@@ -433,7 +525,7 @@ def _is_trusted_proxy_peer(  # noqa: PLR0911
      client = scope.get("client")
      if not client:
          return True
@@ -669,7 +1971,7 @@ index 8329e4b22..ade0c6b1f 100644
      if peer_ip_str in ("testclient", "localhost"):
          return True
      raw_proxies = (
-@@ -443,22 +446,16 @@ def _is_trusted_proxy_peer(  # noqa: PLR0911
+@@ -443,22 +535,16 @@ def _is_trusted_proxy_peer(  # noqa: PLR0911
          or os.environ.get("KB_FORWARDED_ALLOW_IPS")
          or "127.0.0.1/32,::1/128"
      ).strip()
@@ -698,7 +2000,7 @@ index 8329e4b22..ade0c6b1f 100644
  
  
  def _extract_request_origin_candidate(
-@@ -623,43 +620,98 @@ def parse_surface_from_resource(resource: str, base_url: str | None = None) -> s
+@@ -623,43 +709,98 @@ def parse_surface_from_resource(resource: str, base_url: str | None = None) -> s
      return surface
  
  
@@ -826,6 +2128,15 @@ index 8329e4b22..ade0c6b1f 100644
  
  
  async def revoke_grant_family(
+@@ -803,6 +944,8 @@ def render_consent_screen(  # noqa: PLR0913
+       <input type="hidden" name="code_challenge" value="{html.escape(code_challenge)}" />
+       <input type="hidden" name="code_challenge_method"
+              value="{html.escape(code_challenge_method)}" />
++      <input type="hidden" name="requested_scopes"
++             value="{html.escape(" ".join(sorted(set(requested_scopes))))}" />
+       <input type="hidden" name="state" value="{html.escape(state)}" />
+       <input type="hidden" name="csrf_token" value="{html.escape(csrf_token)}" />
+ 
 diff --git a/kanban/security/client_ip.py b/kanban/security/client_ip.py
 index 826e64927..fe7e1cccf 100644
 --- a/kanban/security/client_ip.py
@@ -975,7 +2286,7 @@ index 5cf4da3d7..729a53302 100644
  
      async def reset(
 diff --git a/kanban/tests/api/test_sec_auth_015.py b/kanban/tests/api/test_sec_auth_015.py
-index 7b0aa6ed6..b9f6f4879 100644
+index 7b0aa6ed6..089f7aed5 100644
 --- a/kanban/tests/api/test_sec_auth_015.py
 +++ b/kanban/tests/api/test_sec_auth_015.py
 @@ -104,9 +104,22 @@ from kanban.oauth.server import (
@@ -1001,7 +2312,83 @@ index 7b0aa6ed6..b9f6f4879 100644
  def _bind_dev_csrf(api_env: ApiEnv, sid: uuid.UUID) -> None:
      csrf = generate_csrf_token(sid, b"\x00" * 32)
      api_env.client.headers[CSRF_HEADER_NAME] = csrf
-@@ -1618,6 +1631,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+@@ -281,6 +294,7 @@ async def _create_and_approve_device_code(
+             "user_code": user_code,
+             "approved": True,
+             "scopes": scopes or ["agent:read"],
++            "scope_tier_opt_in": "workspace",
+         },
+     )
+     assert r_act.status_code == 200, r_act.text
+@@ -896,7 +910,12 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
+     )
+     r_act = await api_env.client.post(
+         "/api/v1/oauth/device/activate",
+-        json={"user_code": user_code, "approved": True, "scopes": ["agent:read"]},
++        json={
++            "user_code": user_code,
++            "approved": True,
++            "scopes": ["agent:read"],
++            "scope_tier_opt_in": "workspace",
++        },
+     )
+     assert r_act.status_code == 200
+     api_env.resolver.principal = None
+@@ -997,18 +1016,39 @@ async def test_sec_auth_015_confidential_and_inactive_device_polling_rejected(
+     api_env.seed.add(cross_client)
+     await api_env.seed.commit()
+ 
+-    cross_dev_code, cross_user_code = await _create_and_approve_device_code(
+-        api_env,
+-        user,
+-        client_id=cross_client.client_id,
+-        resource=ws_resource,
++    r_cross_dev = await api_env.client.post(
++        "/oauth/device/authorize",
++        data={"client_id": cross_client.client_id, "resource": ws_resource},
+     )
++    assert r_cross_dev.status_code == 200
++    cross_dev_code = r_cross_dev.json()["device_code"]
++    cross_user_code = r_cross_dev.json()["user_code"]
+     await api_env.seed.execute(
+         update(OAuthDeviceCode)
+         .where(OAuthDeviceCode.user_code == cross_user_code)
+         .values(workspace_id=user.workspace_id)
+     )
+     await api_env.seed.commit()
++    dev_sid = uuid.uuid4()
++    _bind_dev_csrf(api_env, dev_sid)
++    api_env.resolver.principal = PrincipalContext(
++        principal_id=user.id,
++        workspace_id=user.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
++        session_id=dev_sid,
++    )
++    r_cross_act = await api_env.client.post(
++        "/api/v1/oauth/device/activate",
++        json={
++            "user_code": cross_user_code,
++            "approved": True,
++            "scopes": ["agent:read"],
++            "scope_tier_opt_in": "workspace",
++        },
++    )
++    assert r_cross_act.status_code == 200, r_cross_act.text
++    api_env.resolver.principal = None
+     r_cross_bad = await api_env.client.post(
+         "/oauth/token",
+         data={
+@@ -1385,6 +1425,8 @@ async def test_sec_auth_015_pg_for_update_row_locks_and_boundary_cases(  # noqa:
+         approved=True,
+         allowed_scopes=None,
+         allowed_projects=None,
++        scope_tier_opt_in="server",
++        is_server_admin=True,
+         rate_limit_key="m_k4",
+     )
+     assert grant_srv is not None
+@@ -1618,6 +1660,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
              "type": "http",
              "method": "POST",
              "path": "/oauth/authorize",
@@ -1009,7 +2396,15 @@ index 7b0aa6ed6..b9f6f4879 100644
              "client": ("10.1.2.3", 1234),
              "query_string": b"",
              "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
-@@ -1759,6 +1773,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+@@ -1732,6 +1775,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+         code_challenge="a" * 43,
+         state="st",
+         surface="agent",
++        resource="http://test/mcp/agent",
+     )
+     req_dec.body = AsyncMock(  # type: ignore[method-assign]
+         return_value=(
+@@ -1759,6 +1803,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
                  "type": "http",
                  "method": "POST",
                  "path": "/oauth/token",
@@ -1017,7 +2412,7 @@ index 7b0aa6ed6..b9f6f4879 100644
                  "query_string": b"",
                  "headers": [
                      (b"content-type", b"application/x-www-form-urlencoded"),
-@@ -1776,6 +1791,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+@@ -1776,6 +1821,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
              "type": "http",
              "method": "POST",
              "path": "/oauth/token",
@@ -1025,7 +2420,7 @@ index 7b0aa6ed6..b9f6f4879 100644
              "query_string": b"",
              "headers": [
                  (b"content-type", b"application/x-www-form-urlencoded"),
-@@ -1793,6 +1809,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+@@ -1793,6 +1839,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
              "type": "http",
              "method": "POST",
              "path": "/oauth/token",
@@ -1033,7 +2428,7 @@ index 7b0aa6ed6..b9f6f4879 100644
              "query_string": b"",
              "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
          }
-@@ -1849,6 +1866,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+@@ -1849,6 +1896,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
              "type": "http",
              "method": "POST",
              "path": "/oauth/revoke",
@@ -1041,7 +2436,7 @@ index 7b0aa6ed6..b9f6f4879 100644
              "query_string": b"",
              "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
          }
-@@ -1860,6 +1878,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
+@@ -1860,6 +1908,7 @@ async def test_sec_auth_015_oauth_endpoint_defensive_branches(  # noqa: PLR0915
      ):
          req_rev.body = AsyncMock(return_value=rev_body)  # type: ignore[method-assign]
          sess_rev = AsyncMock()
@@ -1049,7 +2444,7 @@ index 7b0aa6ed6..b9f6f4879 100644
          res_rev_none = MagicMock()
          res_rev_none.scalar_one_or_none.return_value = None
          sess_rev.execute.return_value = res_rev_none
-@@ -1876,6 +1895,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
+@@ -1876,6 +1925,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
              "type": "http",
              "method": "POST",
              "path": "/oauth/token",
@@ -1057,7 +2452,7 @@ index 7b0aa6ed6..b9f6f4879 100644
              "client": ("127.0.0.1", 8080),
              "query_string": b"",
              "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
-@@ -2041,6 +2061,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
+@@ -2041,6 +2091,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
              "type": "http",
              "method": "POST",
              "path": "/oauth/revoke",
@@ -1065,7 +2460,7 @@ index 7b0aa6ed6..b9f6f4879 100644
              "query_string": b"",
              "headers": [(b"content-type", b"application/x-www-form-urlencoded")],
          }
-@@ -2053,6 +2074,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
+@@ -2053,6 +2104,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
      mock_nested.__aenter__ = AsyncMock(return_value=None)
      mock_nested.__aexit__ = AsyncMock(return_value=None)
      sess_adm = AsyncMock()
@@ -1073,6 +2468,40 @@ index 7b0aa6ed6..b9f6f4879 100644
      sess_adm.begin_nested = MagicMock(return_value=mock_nested)
      res_grant_hit = MagicMock()
      res_grant_hit.scalar_one_or_none.return_value = MagicMock(
+@@ -2161,6 +2213,7 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
+         code_challenge="a" * 43,
+         state="st",
+         surface="agent",
++        resource="http://test/mcp/agent",
+     )
+     cli_patch.status = "active"
+     res_cli_active = MagicMock()
+@@ -2178,13 +2231,24 @@ async def test_sec_auth_015_oauth_coverage_completeness() -> None:  # noqa: PLR0
+     assert "invalid_scope" in resp_empty_sc.headers["location"]
+ 
+     # _resolve_target_scope raises OAuth2Error -> redirect access_denied
++    csrf_tok_ws = generate_consent_csrf_token(
++        session_hmac_key=b"s" * 32,
++        session_id=caller.session_id,
++        client_id="p_cli",
++        redirect_uri="https://b.example/cb",
++        code_challenge="a" * 43,
++        state="st",
++        surface="agent",
++        resource="http://test/mcp/agent/w/no-ws",
++        requested_scopes=["agent:read"],
++    )
+     sess_dec2 = AsyncMock()
+     sess_dec2.execute.side_effect = [res_cli_active, MagicMock(), res_none]
+     req_dec.body = AsyncMock(  # type: ignore[method-assign]
+         return_value=(
+             f"client_id=p_cli&redirect_uri=https://b.example/cb"
+             f"&resource=http://test/mcp/agent/w/no-ws"
+-            f"&code_challenge={'a' * 43}&state=st&action=approve&csrf_token={csrf_tok}"
++            f"&code_challenge={'a' * 43}&state=st&action=approve&csrf_token={csrf_tok_ws}"
+             f"&scopes=agent:read"
+         ).encode()
+     )
 diff --git a/kanban/tests/auth/test_ldap_ratelimit.py b/kanban/tests/auth/test_ldap_ratelimit.py
 new file mode 100644
 index 000000000..eac35ebd8
@@ -1524,9 +2953,36 @@ index 000000000..eac35ebd8
 +        assert out.status_code == 200
 +        assert f'"error_code":"{expected_code}"' in bytes(out.body).decode()
 diff --git a/kanban/tests/auth/test_ldap_tls_and_bind.py b/kanban/tests/auth/test_ldap_tls_and_bind.py
-index dc32ce16f..e0e3b28ac 100644
+index dc32ce16f..253eb43bf 100644
 --- a/kanban/tests/auth/test_ldap_tls_and_bind.py
 +++ b/kanban/tests/auth/test_ldap_tls_and_bind.py
+@@ -923,7 +923,7 @@ async def test_admin_ldap_test_connection_endpoint(
+                 principal_id=member_id,
+                 workspace_id=ws_id,
+                 aal_level=2,
+-                token_scopes=("workspace",),
++                token_scopes=("session",),
+             )
+             resp_member = await client.post(f"/api/v1/admin/auth-cards/{card_id}/ldap-test")
+             assert resp_member.status_code == 403
+@@ -934,7 +934,7 @@ async def test_admin_ldap_test_connection_endpoint(
+                 principal_id=admin_id,
+                 workspace_id=ws_id,
+                 aal_level=1,
+-                token_scopes=("server",),
++                token_scopes=("session",),
+             )
+             resp_aal1 = await client.post(f"/api/v1/admin/auth-cards/{card_id}/ldap-test")
+             assert resp_aal1.status_code == 403
+@@ -945,7 +945,7 @@ async def test_admin_ldap_test_connection_endpoint(
+                 principal_id=admin_id,
+                 workspace_id=ws_id,
+                 aal_level=2,
+-                token_scopes=("server",),
++                token_scopes=("session",),
+             )
+             resp_ok = await client.post(f"/api/v1/admin/auth-cards/{card_id}/ldap-test")
+             assert resp_ok.status_code == 200
 @@ -1024,6 +1024,7 @@ async def test_ldap_alias_endpoint(
          app.include_router(auth_ldap_router, prefix="/api/v1")
          app.state.key_material = key_material
@@ -1591,7 +3047,7 @@ index 8b8e1fab6..d5435c0eb 100644
      policy = WorkloadIdentityPolicy(
          workspace_id=ws_id,
 diff --git a/kanban/tests/oauth/test_device_flow.py b/kanban/tests/oauth/test_device_flow.py
-index c2e1c9fa1..4fdbd54c9 100644
+index c2e1c9fa1..649523edf 100644
 --- a/kanban/tests/oauth/test_device_flow.py
 +++ b/kanban/tests/oauth/test_device_flow.py
 @@ -27,19 +27,20 @@ from kanban.oauth.device import (
@@ -1692,7 +3148,68 @@ index c2e1c9fa1..4fdbd54c9 100644
      _bind_interactive_session(api_env)
  
      # 4. User Denies authorization
-@@ -933,6 +950,7 @@ async def test_rfc8628_device_activate_rejects_non_interactive_credentials(  # n
+@@ -409,6 +426,7 @@ async def test_case_2_device_flow_abuse_and_security(  # noqa: PLR0915
+             "user_code": admin_user_code,
+             "approved": True,
+             "scopes": ["admin:read"],
++            "scope_tier_opt_in": "workspace",
+         },
+     )
+     assert resp_act_aal2.status_code == 200
+@@ -515,6 +533,7 @@ async def test_case_3_personal_mcp_keys_lifecycle(
+         approved=True,
+         allowed_scopes=["agent:read"],
+         allowed_projects=None,
++        scope_tier_opt_in="workspace",
+         rate_limit_key="app_test_key",
+     )
+     assert grant is not None
+@@ -722,16 +741,33 @@ async def test_device_flow_edge_cases(  # noqa: PLR0915
+         scope_str="agent:read",
+         base_url="http://test",
+     )
+-    # Activate with invalid scope list that gets stripped to empty -> falls back to surface default
++    # Activate with invalid scope list -> strictly rejected (KAN-967: never falls back)
++    with pytest.raises(ProblemException) as prob_scope:
++        await activate_device_code(
++            api_env.seed,
++            raw_user_code=fresh_dev.user_code,
++            principal_id=user.id,
++            workspace_id=user.workspace_id,
++            approved=True,
++            allowed_scopes=["unknown:scope"],
++            allowed_projects=None,
++            scope_tier_opt_in="workspace",
++            rate_limit_key="edge_key_7",
++        )
++    assert prob_scope.value.code == "INVALID_SCOPE"
++    assert prob_scope.value.status == 422
++
++    # Valid approval with explicit workspace tier opt-in succeeds
+     grant = await activate_device_code(
+         api_env.seed,
+         raw_user_code=fresh_dev.user_code,
+         principal_id=user.id,
+         workspace_id=user.workspace_id,
+         approved=True,
+-        allowed_scopes=["unknown:scope"],
++        allowed_scopes=["agent:read"],
+         allowed_projects=None,
+-        rate_limit_key="edge_key_7",
++        scope_tier_opt_in="workspace",
++        rate_limit_key="edge_key_7_ok",
+     )
+     assert grant is not None
+     assert "agent:read" in grant.scopes
+@@ -826,6 +862,7 @@ async def test_device_flow_edge_cases(  # noqa: PLR0915
+         approved=True,
+         allowed_scopes=None,
+         allowed_projects=None,
++        scope_tier_opt_in="workspace",
+         rate_limit_key="edge_key_10",
+     )
+     assert grant_default is not None
+@@ -933,6 +970,7 @@ async def test_rfc8628_device_activate_rejects_non_interactive_credentials(  # n
              ),
          ]
  
@@ -1700,7 +3217,7 @@ index c2e1c9fa1..4fdbd54c9 100644
          for bad_principal, auth_header in bad_cases:
              api_env.resolver.principal = bad_principal
              client.headers.pop("Authorization", None)
-@@ -972,6 +990,7 @@ async def test_rfc8628_device_activate_rejects_non_interactive_credentials(  # n
+@@ -972,6 +1010,7 @@ async def test_rfc8628_device_activate_rejects_non_interactive_credentials(  # n
  
          # Positive interactive browser activation + token exchange for docs surface
          if surface == "docs":
@@ -1708,6 +3225,20 @@ index c2e1c9fa1..4fdbd54c9 100644
              interactive_sid = uuid.uuid4()
              api_env.resolver.principal = PrincipalContext(
                  principal_id=user.id,
+@@ -985,7 +1024,12 @@ async def test_rfc8628_device_activate_rejects_non_interactive_credentials(  # n
+             client.cookies.set(CSRF_COOKIE_NAME, csrf_token)
+             resp_ok = await client.post(
+                 "/api/v1/oauth/device/activate",
+-                json={"user_code": user_code, "approved": True, "scopes": ["docs:read"]},
++                json={
++                    "user_code": user_code,
++                    "approved": True,
++                    "scopes": ["docs:read"],
++                    "scope_tier_opt_in": "workspace",
++                },
+             )
+             assert resp_ok.status_code == 200, resp_ok.text
+             assert resp_ok.json()["status"] == "approved"
 diff --git a/kanban/tests/oauth/test_oauth_coverage.py b/kanban/tests/oauth/test_oauth_coverage.py
 index 2100e050b..449a351de 100644
 --- a/kanban/tests/oauth/test_oauth_coverage.py
@@ -1744,7 +3275,7 @@ index 2100e050b..449a351de 100644
  def _b64(b: bytes) -> str:
 diff --git a/kanban/tests/oauth/test_oauth_ratelimit.py b/kanban/tests/oauth/test_oauth_ratelimit.py
 new file mode 100644
-index 000000000..6b9665400
+index 000000000..4e8581724
 --- /dev/null
 +++ b/kanban/tests/oauth/test_oauth_ratelimit.py
 @@ -0,0 +1,508 @@
@@ -2081,7 +3612,7 @@ index 000000000..6b9665400
 +        cast("AsyncSession", sess_hit),
 +        raw_user_code=valid_code,
 +        principal_id=uuid.uuid4(),
-+        workspace_id=uuid.uuid4(),
++        workspace_id=code_rec.workspace_id,
 +        approved=False,
 +        allowed_scopes=None,
 +        allowed_projects=None,

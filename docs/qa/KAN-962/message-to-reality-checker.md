@@ -1,45 +1,64 @@
 # KAN-962 Forensic QA Evidence Packet
 
 **Ticket:** KAN-962 (`[SEC-AUTH-002] Enforce Proxy-Aware Client IP and Fail-Closed Atomic Rate Limits Across LDAP and OAuth`)
-**Branch:** `fix/KAN-962-r2` (proof-packet remediation on top of `main` `192a7b78f`)
-**Environment & Safety:** All tests executed locally against hermetic `FakeValkey` doubles and isolated PostgreSQL worker DB (`FORCE ROW LEVEL SECURITY`). Zero destructive or administrative probes were executed against `k.hackedyour.info` or `192.168.1.101`.
+**Branch:** `fix/kan962-drift` (drift refresh on top of `main` `2f4733a04178ca20e13b07054f8cfeb84b44a3ef`)
+**Environment & Safety:** Read-only QA gate environment. All tests executed locally against hermetic `FakeValkey` doubles and an isolated `pgvector/pgvector:pg16` container (`COMPOSE_PROJECT_NAME=kan962r2`, `FORCE ROW LEVEL SECURITY`, torn down cleanly after execution). Zero destructive or administrative probes were executed against `k.hackedyour.info` or `192.168.1.101`.
+**Screenshots:** `screenshots/ = N/A - Non-UI Ticket` (see `docs/qa/KAN-962/ui-specialist-review.md`).
+**Specialist Review Note:** `docs/qa/KAN-962/api-specialist-review.md` is preserved intact for fresh replacement against the final merged HEAD SHA.
+**Manifest:** `docs/qa/KAN-962/changed-files-manifest.txt` tracks **17/17** SHA-256 entries (7 QA proof files, 7 target source modules, and 3 mandatory test files).
 
-> **Auditor Bounded-Read Note:** Read `docs/qa/KAN-962/primary-source-excerpts.md` (`L1-L83`) first for verbatim line-numbered excerpts of the key security changes across `client_ip.py`, `ratelimit/base.py`, `ratelimit/valkey.py`, and `auth/ldap/router.py` without loading full source files.
-> Pair with the compact verbatim logs `docs/qa/KAN-962/unit-test-results.txt` (`L1-L4`, exit 0, `-W error`) and `docs/qa/KAN-962/build-check.txt` (`L1-L39`, `make check` exit 0); zero `git-diff.patch` read is needed in Turn 1.
+## First-Step Direct Read List
 
-## Turn-1 Primary Source Files
+Read these exact files on disk first (line counts verified via `wc -l`):
 
-Summed targeted line count: **200 lines** (strictly `<= 220` lines; zero `git-diff.patch` in Turn-1).
+- `docs/qa/KAN-962/primary-source-excerpts.md` (`L1-L250`, 250 lines) - generated programmatically straight from disk at `2f4733a04178ca20e13b07054f8cfeb84b44a3ef` (`VERIFIED_LINES=225`, `EXCERPT_MISMATCHES=0`): wildcard/`/0` rejection in `kanban/security/client_ip.py` (`L74-L83`), all 5 `fail_mode="closed"` `OAUTH_*` policies in `kanban/security/ratelimit/base.py` (`L145-L178`), fail-closed Lua reply validation in `kanban/security/ratelimit/valkey.py` (`L433-L456`), NFKC + `.strip().casefold()` + hostile Unicode rejection and fail-closed LDAP limit in `kanban/auth/ldap/router.py` (`L142-L170`, `L190-L204`, `L226-L234`), `_is_trusted_proxy_peer` in `kanban/oauth/server.py` (`L518-L547`), `enforce_device_rate_limit` + `Retry-After` clamp in `kanban/oauth/device.py` (`L81-L128`), and `_resolve_oauth_client_ip` + `bucket_ipv6=False` workload CIDR enforcement in `kanban/api/v1/oauth.py` (`L571-L584`, `L2173-L2184`).
+- `docs/qa/KAN-962/api-specialist-review.md` (`L1-L28`, 28 lines) - preserved prior `backend-architect` `APPROVED` review (to be replaced fresh against merged HEAD).
+- `docs/qa/KAN-962/build-check.txt` (`L1-L41`, 41 lines) - verbatim `make check` (`7/7`, `EXIT=0`: `ruff check .`, `ruff format --check .` 5102 files, `mypy` 1963 files, `lint-imports` 2 kept / 0 broken, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only` 139 migrations, single head `p6_72_customizable_rework_breaker_bounds`).
+- `docs/qa/KAN-962/unit-test-results.txt` (`L1-L395`, 395 lines) - verbatim `COVERAGE_CORE=ctrace` branch-coverage run under `pytest -v -W error` across 19 test files on isolated PG16 (including `kanban/tests/api/test_sec_auth_004.py`, `kanban/tests/api/test_sec_auth_010.py`, and `kanban/tests/contracts/test_storage_and_url_contracts.py` 11/11): **226 passed in 103.36s, 0 failed, 0 warnings, literal `EXIT=0`**. Branch coverage (`>=95%` on all 7/7 modules): `base.py` `100%`, `ldap/router.py` `98%`, `valkey.py` `98%`, `oauth/server.py` `97%`, `client_ip.py` `96%`, `oauth/device.py` `95%`, `api/v1/oauth.py` `95%`, **`TOTAL` `96%`**.
+- `docs/qa/KAN-962/ui-specialist-review.md` (`L1-L1`, 1 line) - `N/A - Non-UI Ticket`.
 
-- `docs/qa/KAN-962/primary-source-excerpts.md` (`L1-L83`, 83 lines) - verbatim line-numbered excerpts of proxy-aware client IP wildcard/`/0` rejection (`client_ip.py`), `fail_mode="closed"` OAuth policies (`ratelimit/base.py`), atomic Lua reply validation and backend fail-closed handling (`ratelimit/valkey.py`), and LDAP fail-closed rate limiting + `resolve_client_ip` (`auth/ldap/router.py`)
-- `docs/qa/KAN-962/unit-test-results.txt` (`L1-L4`, 4 lines) - verbatim pytest `-W error` run across KAN-962 rate-limit/LDAP/auth suites (`68 passed in 7.79s`, exit 0, zero `-W ignore`/`-k` deselections)
-- `docs/qa/KAN-962/build-check.txt` (`L1-L39`, 39 lines) - verbatim `make check` exit 0 (`ruff check .`, `ruff format --check .`, `mypy` 1940 files, `lint-imports` 2 kept / 0 broken, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only`)
-- `kanban/oauth/device.py` (`L79-L120`, 42 lines) - `enforce_device_rate_limit` atomic fail-closed helper (replaces removed `_failed_attempts` unbounded dict)
-- `kanban/oauth/device.py` (`L895-L905`, 11 lines) - removal of `clear_failed_attempts(rate_limit_key)` so valid device code lookup/submission never resets the IP bucket
-- `kanban/api/v1/oauth.py` (`L570-L590`, 21 lines) - `_resolve_oauth_client_ip(request, *, bucket_ipv6=True)` supporting `/64` rate-limit bucketing and exact IPv6 host resolution
+Zero `git-diff.patch` read is needed in Turn 1.
 
-## Definition of Done Traceability
+## AST-Verified Case-Level Test Mapping
 
-1. **Proxy-aware client IP & wildcard/`/0` rejection:**
-   - `kanban/security/client_ip.py` rejects `*`, partial wildcards, `0.0.0.0/0`, `::/0`, and `/0` network objects; `resolve_client_ip(scope, trusted_proxies=..., bucket_ipv6=...)` signature remains backward-compatible for `mcp/` (`mcp/` untouched).
-   - `kanban/oauth/server.py` (`_is_trusted_proxy_peer`, `L429-L458`) removes `if raw_proxies == "*": return True` and delegates to `_parse_trusted_networks` / `_is_trusted`.
-   - `kanban/auth/ldap/router.py` and `kanban/api/v1/oauth.py` replace all raw `request.client.host` reads with `resolve_client_ip(request.scope, trusted_proxies=...)` across LDAP login, alias login, `/oauth/register`, `/oauth/device/authorize`, `/api/v1/oauth/device/info`, `/api/v1/oauth/device/activate`, `/oauth/token`, workload policy CIDR enforcement (`bucket_ipv6=False`), and `/oauth/revoke`.
-2. **NFKC normalization & fail-closed rate limiting:**
-   - `_normalize_ldap_username` runs `unicodedata.normalize("NFKC", raw_username)` and rejects UTF-16 lone surrogates (`400 INVALID_UTF8_SURROGATE`) and NUL/control chars (`400 VALIDATION_ERROR`) before `.strip().casefold()`.
-   - `CRYP-03` HMAC keying (`ratelimit/key` subkey via `make_key(..., session_hmac_key=...)`) is preserved and verified across LDAP and all 5 OAuth policies.
-   - Missing `app.state.rate_limiter`, backend error, or short/malformed Lua reply (`len(res) < 3`) fails closed with `503` under `fail_mode="closed"`, and `retry_after_seconds` clamps to `>= 1`.
-3. **Atomic OAuth limiters & non-reset on valid device code:**
-   - Removed `RegistrationRateLimiter._history` and device `_failed_attempts` unbounded dicts, plus `is_rate_limited`, `record_failed_attempt`, and `clear_failed_attempts` (keeping `reset_rate_limits()` as a no-op for `test_sec_auth_015.py` import compatibility).
-   - Legacy sync `check_registration_rate_limit` fails closed with `503 OAuth2Error("temporarily_unavailable")`.
-   - Removed `clear_failed_attempts(rate_limit_key)` in `activate_device_code` (`kanban/oauth/device.py:L900`).
-4. **Tests & coverage (`-W error`, 0 failures, 0 warnings):**
-   - Added `kanban/tests/auth/test_ldap_ratelimit.py` (incl. `Retry-After` clamp, `get_ldap_service`, `ldap_test_connection` error branches) and `kanban/tests/oauth/test_oauth_ratelimit.py` (incl. exact IPv6 `/128` allow and `/64` neighbor rejection for workload identity CIDR checks).
-   - Updated 6 pre-KAN-962 test fixtures relying on removed in-memory dicts, missing `app.state.rate_limiter`, or implicit loopback trusted proxy fallback: `kanban/tests/auth/test_ldap_tls_and_bind.py`, `kanban/tests/oauth/test_oauth_unit.py`, `kanban/tests/oauth/test_oauth_coverage.py`, `kanban/tests/oauth/test_device_flow.py`, `kanban/tests/api/test_sec_auth_015.py` (incl. `sess_adm.info = {}`), and `kanban/tests/auth/test_workload_oidc_exchange.py` (`KB_TRUSTED_PROXIES="127.0.0.1/32"`).
-   - Branch coverage across all 7 target modules: `client_ip.py` 100%, `ldap/router.py` 98%, `valkey.py` 98%, `api/v1/oauth.py` 97%, `oauth/device.py` 97%, `ratelimit/base.py` 96%, `oauth/server.py` 95%, `TOTAL` 97%.
+| Case Type | DoD Requirement | Exact Test Function (`path::name`) | AST Lines |
+| :--- | :--- | :--- | :--- |
+| Negative | Wildcard `*` and `/0` CIDR rejection in trusted proxy parsing | `kanban/tests/auth/test_ldap_ratelimit.py::test_parse_trusted_networks_rejects_wildcards_and_zero_prefix` | `L110-L133` |
+| Boundary | NFKC normalization, lone surrogate & control-char rejection | `kanban/tests/auth/test_ldap_ratelimit.py::test_normalize_ldap_username_nfkc_and_hostile_chars` | `L136-L158` |
+| Positive / Negative | Trusted proxy IP resolution and spoofed `X-Forwarded-For` rejection (LDAP) | `kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_trusted_proxy_and_spoofed_xff_rejection` | `L162-L198` |
+| Positive | NFKC bucket equivalence across primary and alias LDAP login routes | `kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_nfkc_bucket_equivalence_and_alias_route` | `L202-L238` |
+| Negative | Missing `app.state.rate_limiter` and Valkey outage fail closed (`503`) | `kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_missing_limiter_and_valkey_outage_fail_closed` | `L242-L281` |
+| Negative | Hostile Unicode username rejected with `400` | `kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_hostile_username_rejected_with_400` | `L285-L295` |
+| Boundary | Concurrent async burst atomicity (LDAP) | `kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_concurrent_async_burst_atomicity` | `L299-L319` |
+| Negative | `fail_mode="open"` preserves original backend exception | `kanban/tests/auth/test_ldap_ratelimit.py::test_valkey_fail_open_preserves_backend_exception` | `L323-L334` |
+| Boundary | `Retry-After` clamped `>= 1` and LDAP router error/helper branches | `kanban/tests/auth/test_ldap_ratelimit.py::test_ldap_retry_after_clamped_and_router_edge_branches` | `L338-L444` |
+| Negative | Removed unbounded in-memory `_history` / `_failed_attempts` dicts | `kanban/tests/oauth/test_oauth_ratelimit.py::test_no_unbounded_in_memory_dicts_remain` | `L156-L173` |
+| Negative | `_is_trusted_proxy_peer` rejects wildcards and `/0` CIDRs | `kanban/tests/oauth/test_oauth_ratelimit.py::test_oauth_is_trusted_proxy_peer_rejects_wildcards_and_zero_prefix` | `L176-L190` |
+| Negative | All 6 OAuth routes fail closed (`503`) when limiter missing or broken | `kanban/tests/oauth/test_oauth_ratelimit.py::test_all_six_oauth_routes_fail_closed_when_limiter_missing_or_broken` | `L194-L239` |
+| Positive | All 6 OAuth routes use trusted proxy IP and `CRYP-03` HMAC keying | `kanban/tests/oauth/test_oauth_ratelimit.py::test_all_six_oauth_routes_use_trusted_proxy_ip_and_cryp03_keys` | `L243-L285` |
+| Negative | Valid device code lookup/activation does not reset IP brute-force bucket | `kanban/tests/oauth/test_oauth_ratelimit.py::test_device_valid_code_does_not_reset_ip_brute_force_bucket` | `L289-L355` |
+| Boundary | Device spoofed XFF rejection and concurrent async burst atomicity | `kanban/tests/oauth/test_oauth_ratelimit.py::test_device_spoofed_xff_and_concurrent_burst_atomicity` | `L359-L378` |
+| Boundary | Registration limiter atomic burst and sync fail-closed `503` | `kanban/tests/oauth/test_oauth_ratelimit.py::test_registration_rate_limiter_atomic_burst_and_fail_closed` | `L382-L411` |
+| Positive / Negative | Exact IPv6 `/128` workload CIDR check without `/64` bucketing | `kanban/tests/oauth/test_oauth_ratelimit.py::test_workload_cidr_uses_exact_ipv6_without_64_bucketing` | `L415-L508` |
+| Negative | Spoofed XFF traversal across trusted proxy hops | `kanban/tests/security/test_client_ip.py::test_case_04_xff_spoof_and_trusted_traversal` | `L34-L57` |
+| Boundary | IPv6 `/64` subnet bucketing for rate-limit keys | `kanban/tests/security/test_client_ip.py::test_case_05_ipv6_rotation_subnet_bucketing` | `L60-L82` |
+| Positive | Valkey sliding-window rate-limit positive contract | `kanban/tests/security/test_ratelimit_valkey.py::test_case_02_valkey_positive_sliding_window` | `L32-L47` |
+| Positive | Shared contract parity across PG and Valkey backends | `kanban/tests/security/test_ratelimit_valkey.py::test_shared_contract_pg_and_valkey` | `L130-L154` |
+| Positive | Frozen `CRYP-03` HKDF and storage/URL contract parity (11/11) | `kanban/tests/contracts/test_storage_and_url_contracts.py::test_frozen_hkdf_and_aes_gcm_aad_kat_vectors` | `L690-L736` |
+
+## Current Line-Number Drift Summary (Since `85d68746d`)
+
+Subsequent merge `KAN-967` modified `kanban/api/v1/oauth.py`, `kanban/oauth/device.py`, and `kanban/oauth/server.py`. All KAN-962 invariants were re-verified intact at `2f4733a04178ca20e13b07054f8cfeb84b44a3ef`:
+
+- `kanban/security/client_ip.py` (219 lines): `_is_overbroad_network` (`L27, L66, L81`), wildcard rejection (`L74`), `resolve_client_ip` (`L185`).
+- `kanban/security/ratelimit/base.py` (178 lines): all 5 `OAUTH_*` policies declare `fail_mode="closed"` (`L145-L178`).
+- `kanban/security/ratelimit/valkey.py` (482 lines): `fail_mode == "closed"` wrapping and Lua reply check (`L433-L456`).
+- `kanban/auth/ldap/router.py` (462 lines): `_normalize_ldap_username` (`L142-L170`), fail-closed `RATE_LIMIT_UNAVAILABLE` (`L190-L204`), `resolve_client_ip` (`L226-L234`), zero `request.client.host` reads.
+- `kanban/oauth/server.py` (994 lines): `_is_trusted_proxy_peer` shifted to `L518-L547` (zero `_history`, zero `raw_proxies == "*"`).
+- `kanban/oauth/device.py` (1515 lines): `enforce_device_rate_limit` shifted to `L81-L128` (zero `_failed_attempts`, zero `clear_failed_attempts`).
+- `kanban/api/v1/oauth.py` (3342 lines): `_resolve_oauth_client_ip` at `L571-L584`, `bucket_ipv6=False` workload CIDR enforcement shifted to `L2173-L2184`, zero `request.client.host` reads.
 
 ## Additional Proof Artifacts
 
-- `docs/qa/KAN-962/git-diff.patch` - full diff excluding `docs/qa`
-- `docs/qa/KAN-962/ui-specialist-review.md` - `N/A - Non-UI Ticket`
-- `kanban/tests/auth/test_ldap_ratelimit.py` - trusted proxy, spoofed XFF, `*`/`/0` rejection, NFKC equivalence, hostile Unicode, `CRYP-03` keying, missing/errored/short-Lua fail-closed, `Retry-After` clamp, router helper/error branches, concurrent async burst atomicity
-- `kanban/tests/oauth/test_oauth_ratelimit.py` - all 6 OAuth routes fail-closed & `CRYP-03` keying, `_is_trusted_proxy_peer` wildcard rejection, no `_history`/`_failed_attempts`, valid device code non-reset, concurrent async burst atomicity, IPv6 `/128` workload CIDR check without `/64` stripping
+- `docs/qa/KAN-962/git-diff.patch` - refreshed scoped diff against `1b50ab3bd^1..2f4733a04178ca20e13b07054f8cfeb84b44a3ef` for KAN-962 files (excluding `docs/qa`)
+- `docs/qa/KAN-962/changed-files-manifest.txt` - SHA-256 manifest recomputed last across all 17 entries (7 QA proof files + 7 target modules + 3 mandatory test files)
