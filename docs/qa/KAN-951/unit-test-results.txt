@@ -1,40 +1,42 @@
 $ cd kanban/web && npx vitest run --coverage --coverage.include=src/editor/media/MediaViewport.tsx --coverage.include=src/features/docs-center/DocsCenterPage.tsx src/editor/media/MediaViewport.test.tsx src/editor/__tests__/MarkdownEditor.test.tsx src/features/docs-center/__tests__/DocsCenter.test.tsx src/features/docs-center/__tests__/DocsA11yAudit.test.tsx src/features/docs-center/__tests__/DocsCenterImages.test.tsx
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan951-71f029dc/kanban/web
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan951-d09264f8/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 485ms
+stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > updates backdrop when initialBackdrop prop changes and clears copy announce on timer
+An update to MediaViewport inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > updates backdrop when initialBackdrop prop changes and clears copy announce on timer
+An update to MediaViewport inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
+
+ ✓ src/features/docs-center/__tests__/DocsCenterImages.test.tsx (24 tests) 524ms
    ✓ DocsCenterImages & Visual Media Tests (KAN-323 / KAN-311) (24)
      ✓ Wiki Manifest Image Audit & DocsCenterPage integration (2)
-       ✓ renders DocsCenterPage on a chapter with embedded images without crashes 337ms
-stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > updates backdrop when initialBackdrop prop changes and clears copy announce on timer
-An update to MediaViewport inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
-stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > updates backdrop when initialBackdrop prop changes and clears copy announce on timer
-An update to MediaViewport inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
-
+       ✓ renders DocsCenterPage on a chapter with embedded images without crashes 395ms
 stderr | src/editor/media/MediaViewport.test.tsx > MediaViewport & Lightbox Components > KAN-583: hides controls & lightbox on external error, links to originalUrl with _blank, and guards pointer/wheel
 An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
 
- ✓ src/editor/media/MediaViewport.test.tsx (22 tests) 730ms
+ ✓ src/editor/media/MediaViewport.test.tsx (22 tests) 778ms
+   ✓ MediaViewport & Lightbox Components (22)
+     ✓ propagates backdrop changes from inside lightbox portal back to parent 309ms
 stderr | src/editor/__tests__/MarkdownEditor.test.tsx > MediaViewport & MarkdownEditor Theme Cadence (KAN-444) > renders MarkdownEditor containing markdown content cleanly in light and dark themes
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -137,48 +139,63 @@ act(() => {
 
 This ensures that you're testing the behavior the user would see in the browser. Learn more at https://react.dev/link/wrap-tests-with-act
 
- ✓ src/editor/__tests__/MarkdownEditor.test.tsx (4 tests) 428ms
-   ✓ MediaViewport & MarkdownEditor Theme Cadence (KAN-444) (4)
-     ✓ renders MarkdownEditor containing markdown content cleanly in light and dark themes 302ms
- ✓ src/features/docs-center/__tests__/DocsA11yAudit.test.tsx (12 tests) 3133ms
+ ✓ src/editor/__tests__/MarkdownEditor.test.tsx (4 tests) 398ms
+ ✓ src/features/docs-center/__tests__/DocsA11yAudit.test.tsx (12 tests) 5918ms
    ✓ KAN-908 WCAG 2.2 AA, CLS, Focus Trap, Combobox/Tablist ARIA & SEO Remediation (Docs & Shell) (12)
-     ✓ renders single content <h1> and removes contradicting aria-label on a.kb-docs-logo 364ms
-     ✓ implements WAI-ARIA 1.2 combobox and keyboard navigation on DocsCenterPage search 1148ms
-     ✓ covers ResizeObserver header measurement, resize fallback, table ResizeObserver, depth cap, and combobox re-focus 879ms
+     ✓ renders single content <h1> and removes contradicting aria-label on a.kb-docs-logo 311ms
+     ✓ implements WAI-ARIA 1.2 combobox and keyboard navigation on DocsCenterPage search 1510ms
+     ✓ completes tablist/tabpanel ARIA and roving keyboard navigation on DocsCenterPage filter tabs and mobile drawer focus trap 642ms
+     ✓ honors prefers-reduced-motion: reduce in HelpDrawer anchor scrolling 390ms
+     ✓ enforces useFocusTrap Tab cycling across MediaLightbox, DocsMobileDiagramViewer, ShortcutsCheatSheetModal, AppErrorModal, WebSudoModalHost, and CommandPalette 959ms
+     ✓ covers ResizeObserver header measurement, resize fallback, table ResizeObserver, depth cap, and combobox re-focus 1651ms
 Not implemented: navigation to another Document
- ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (68 tests) 18368ms
-   ✓ DocsCenter & Help System (KAN-16) (68)
-     ✓ DocMarkdownViewer Component (8)
-       ✓ renders headings with generated anchor IDs and handles anchor navigation 314ms
+ ✓ src/features/docs-center/__tests__/DocsCenter.test.tsx (71 tests) 21846ms
+   ✓ DocsCenter & Help System (KAN-16) (71)
      ✓ DocsCenterPage Component (13)
-       ✓ performs instant search, handles onFocus, empty queries, and navigates on result click 319ms
-       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 796ms
-       ✓ displays category badge pills in chapter meta bar, sidebar, and search results 323ms
-     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (31)
-       ✓ opens mobile chapters drawer, selects a chapter to auto-close, and dismisses on Escape or backdrop click 565ms
-       ✓ manages WAI-ARIA modal dialog focus, traps Tab/Shift+Tab, restores trigger focus on close, and resyncs on arg change 470ms
-       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 3282ms
-       ✓ renders <details> blocks, nested-bracket bare wiki links, and Home cross-chapter navigation in DocsCenterPage 499ms
-       ✓ covers DocsCenterPage skip to main link, category filter tabs, and copy agent prompt 565ms
-       ✓ covers DocsCenterPage mobile chapters drawer, last chapter, search click outside and selection 380ms
-       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 2119ms
-       ✓ asserts resolveSectionElement resolves Studio-Configuration-Reference Slice-2 section anchors 386ms
-       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 3859ms
-       ✓ asserts resolveSectionElement and parseDocHref resolve all Wave B4b docHref targets to real rendered heading IDs (KAN-494) 431ms
+       ✓ copies agent onboarding prompt when clicking copy prompt button 389ms
+       ✓ performs instant search, handles onFocus, empty queries, and navigates on result click 885ms
+       ✓ navigates next and previous chapters, TOC rail sections, and markdown anchor links 2053ms
+       ✓ handles click outside to dismiss search results 336ms
+       ✓ renders category filter tabs and filters sidebar categories and chapters 329ms
+       ✓ displays category badge pills in chapter meta bar, sidebar, and search results 385ms
+     ✓ Release Candidate Polish & Accessibility (KAN-16 RC1) (34)
+       ✓ opens mobile chapters drawer, selects a chapter to auto-close, and dismisses on Escape or backdrop click 559ms
+       ✓ manages WAI-ARIA modal dialog focus, traps Tab/Shift+Tab, restores trigger focus on close, and resyncs on arg change 306ms
+       ✓ renders the 50-feature comparison matrix, non-goal compatibility tables, and clean day-2 operations in DocsCenterPage 2602ms
+       ✓ renders <details> blocks, nested-bracket bare wiki links, and Home cross-chapter navigation in DocsCenterPage 627ms
+       ✓ covers DocsCenterPage skip to main link, category filter tabs, and copy agent prompt 614ms
+       ✓ covers DocsCenterPage mobile chapters drawer, last chapter, search click outside and selection 460ms
+       ✓ asserts resolveSectionElement resolves every Slice-1 docHref anchor in rendered chapter DOM 2382ms
+       ✓ asserts resolveSectionElement resolves Studio-Configuration-Reference Slice-2 section anchors 345ms
+       ✓ resolves all Slice-5 docHref anchors against rendered chapter DOM 4686ms
+       ✓ asserts resolveSectionElement and parseDocHref resolve all Wave B4b docHref targets to real rendered heading IDs (KAN-494) 459ms
 
  Test Files  5 passed (5)
-      Tests  130 passed (130)
-   Start at  20:18:33
-   Duration  21.03s (tests 69%, environment 18%, import 8%, transform 4%, worker 1%)
+      Tests  133 passed (133)
+   Start at  07:58:20
+   Duration  25.55s (tests 67%, transform 15%, environment 11%, import 6%, worker 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |   99.67 |    97.43 |     100 |     100 |                   
+All files          |   99.68 |    97.81 |     100 |     100 |                   
  editor/media      |     100 |      100 |     100 |     100 |                   
   ...aViewport.tsx |     100 |      100 |     100 |     100 |                   
- ...es/docs-center |    99.4 |       95 |     100 |     100 |                   
-  ...enterPage.tsx |    99.4 |       95 |     100 |     100 | 60-63,96,222-225  
+ ...es/docs-center |   99.42 |    95.77 |     100 |     100 |                   
+  ...enterPage.tsx |   99.42 |    95.77 |     100 |     100 | 74,108,235-238    
 -------------------|---------|----------|---------|---------|-------------------
 vitest_exit=0
+
+--- Playwright E2E / Visual Layout Verification (vite preview) ---
+$ node /home/adamoutler/.gemini/antigravity-cli/brain/7bd687bc-76c6-4336-81fa-6c720aca4cae/scratch/capture-kan951.mjs
+docs-home-desktop-light-1440x900.png: errors=2 overflowX=false metaTrack=Overview metaSubtracks=0 stackedBadgesOk=true
+docs-home-desktop-dark-1440x900.png: errors=2 overflowX=false metaTrack=Overview metaSubtracks=0 stackedBadgesOk=true
+docs-mermaid-desktop-light-1440x900.png: errors=2 overflowX=false metaTrack="Boards, Sprints & Docs" metaSubtracks=1 stackedBadgesOk=true viewportTag=figure controlsPosition=static controlsBelowCanvas=true svgCountInViewport=0 altBadgeTag=figcaption altBadgeRect={w:1,h:1} controlsHeight=41
+docs-mermaid-desktop-dark-1440x900.png: errors=2 overflowX=false metaTrack="Boards, Sprints & Docs" metaSubtracks=1 stackedBadgesOk=true viewportTag=figure controlsPosition=static controlsBelowCanvas=true svgCountInViewport=0 altBadgeTag=figcaption altBadgeRect={w:1,h:1} controlsHeight=41
+docs-mermaid-tablet-light-1024x768.png: errors=2 overflowX=false metaTrack="Boards, Sprints & Docs" metaSubtracks=1 stackedBadgesOk=true viewportTag=figure controlsPosition=static controlsBelowCanvas=true svgCountInViewport=0 altBadgeTag=figcaption altBadgeRect={w:1,h:1} controlsHeight=41
+docs-mermaid-mobile-light-390x844.png: errors=2 overflowX=false metaTrack="Boards, Sprints & Docs" metaSubtracks=1 stackedBadgesOk=true viewportTag=figure controlsPosition=static controlsBelowCanvas=true svgCountInViewport=0 altBadgeTag=figcaption altBadgeRect={w:1,h:1} controlsHeight=57
+Verbatim console.error output (all 6 captures; 0 pageerrors; attributed to kanban/web/e2e/support/csp.ts:6 PRODUCTION_CSP served by vite.config.ts, NOT index.html):
+  console.error: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  console.error: The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+playwright_exit=0
