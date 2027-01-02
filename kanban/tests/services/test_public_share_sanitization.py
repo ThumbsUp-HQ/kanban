@@ -450,6 +450,11 @@ def test_strip_inline_attachments_comprehensive_uri02_vectors() -> None:
         f"Enc <&#97;ttachment://att_{att}> end",
         f'<img src="attachment://att_{att}" alt="x">',
         f'<img srcset="https://safe.example/a.png 1x, /api/v1/./attachments/{att} 2x">',
+        (
+            '<link rel="preload" as="image" '
+            f'imagesrcset="https://safe.example/a.png 200w, /api/v1/attachments/{att} 400w">'
+        ),
+        f'<div data-srcset="/api/v1/attachments/{att} 1x, https://safe.example/b.png 2x">Hi</div>',
         f'<a href="https://k.example.com/api/v1/attachments/{att}">Click</a>',
         f'<table background="/api/v1/attachments/{att}"><tr><td>Cell</td></tr></table>',
         f"<div style=\"background-image: url('/api/v1/./attachments/{att}')\">Hi</div>",

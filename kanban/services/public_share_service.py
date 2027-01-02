@@ -768,7 +768,7 @@ def _attr_value_has_attachment_uri(attr_name: str, attr_val: str) -> bool:
     """Return True if a single HTML attribute value references a URI-02 attachment."""
     if attr_name in _ATTACHMENT_URL_ATTRS:
         return _is_attachment_uri(attr_val)
-    if attr_name == "srcset":
+    if attr_name in {"srcset", "imagesrcset", "data-srcset"}:
         for entry in attr_val.split(","):
             parts = entry.strip().split()
             if parts and _is_attachment_uri(parts[0]):
