@@ -18,3 +18,9 @@
 - Read-only review in this harness did not scan past line 260 of the 4274-line `public_share_service.py`, so `policy_hash` cache-key assembly and invalidation hooks were confirmed only via module header/imports and test documentation (`test_public_share_sanitization.py:16-17`), not re-read line-by-line in the service body.
 
 **Verdict:** `APPROVED`
+
+## Round-3 Security Re-Audit (2b310e0d3)
+
+Verdict: **APPROVED**
+
+- Negative PG16 RLS assertions exclude `Private View A`, `Workspace View A`, and `Cross Project View B` + UUIDs; exact `p1_10_views.up.sql:139-140,157`, `public_share_service.py:3280,3473-3482`, `public_shares.py:768-786` citations; 119/119 PG16 `-W error`, 96%/96% / TOTAL 95%; repo-wide `uv run mypy` 1977 files EXIT 0 on `main`.
