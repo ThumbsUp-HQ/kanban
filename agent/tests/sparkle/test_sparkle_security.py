@@ -1267,6 +1267,35 @@ async def test_provider_router_locks_residency_regardless_of_air_gap_mode(
 
 
 @pytest.mark.asyncio
+async def test_provider_router_open_primary_breaker_never_fails_over_cross_residency() -> None:
+    """OPEN breaker on Priority 0 local-eu never fails over to Priority 1 cloud-us."""
+    ws_id = uuid.uuid4()
+    primary_id = uuid.uuid4()
+    primary = _SimpleStreamProvider(tier="local-eu", kind="ollama", text_chunks=("local",))
+    cloud = _SimpleStreamProvider(tier="cloud-us", kind="openai", text_chunks=("leaked",))
+    router = ProviderRouter(
+        ws_id,
+        [
+            RouteCandidate(primary_id, primary, "local-eu", 0),
+            RouteCandidate(uuid.uuid4(), cloud, "cloud-us", 1),
+        ],
+        air_gap_mode=False,
+        required_residency_tier=None,
+    )
+    # Force Priority 0 circuit breaker OPEN
+    for _ in range(5):
+        router._breakers.record_failure(ws_id, primary_id)  # noqa: SLF001
+
+    with pytest.raises(AllProvidersUnavailable) as exc_info:
+        async for _ in router.stream_complete(CompletionRequest(model="m", prompt="hi")):
+            pass
+
+    assert exc_info.value.code == "NO_PROVIDER_IN_RESIDENCY_TIER"
+    assert primary.call_count == 0
+    assert cloud.call_count == 0
+
+
+@pytest.mark.asyncio
 async def test_sparkle_reads_workspace_air_gap_mode_and_fails_closed(  # noqa: PLR0915
     pg_worker_db: AsyncEngine,
 ) -> None:

@@ -1,8 +1,8 @@
-# Primary Source Excerpts: KAN-970 (Round 3)
+# Primary Source Excerpts: KAN-970 (Round 4)
 
 Programmatically extracted verbatim from disk (`read_text().splitlines()`, 1-indexed). `EXCERPT_MISMATCHES=0`.
 
-## 1. Residency Lock (`agent/providers/router.py`, L190-L227)
+## 1. Residency Lock Fixed (`agent/providers/router.py`, L190-L226)
 ```python
  190:     def _select_eligible_from_candidates(
  191:         self,
@@ -16,32 +16,31 @@ Programmatically extracted verbatim from disk (`read_text().splitlines()`, 1-ind
  199: 
  200:         sorted_candidates = sorted(candidates, key=lambda c: c.priority)
  201: 
- 202:         first_candidate: RouteCandidate | None = None
- 203:         for c in sorted_candidates:
- 204:             st = self._breakers.get_state(self.workspace_id, c.provider_config_id)
- 205:             if st != CircuitBreakerState.OPEN:
- 206:                 first_candidate = c
- 207:                 break
- 208: 
- 209:         if first_candidate is None:
- 210:             msg = "All candidate providers unavailable (circuit breakers OPEN)"
- 211:             raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
+ 202:         # Lock residency strictly BEFORE inspecting circuit breakers so an OPEN
+ 203:         # primary candidate can never cause cross-residency failover to Priority 1+.
+ 204:         target_tier = required_residency_tier or self.required_residency_tier
+ 205:         if target_tier is not None:
+ 206:             tier_candidates = [c for c in sorted_candidates if c.residency_tier == target_tier]
+ 207:         else:
+ 208:             primary_residency = sorted_candidates[0].residency_tier
+ 209:             tier_candidates = [
+ 210:                 c for c in sorted_candidates if c.residency_tier == primary_residency
+ 211:             ]
  212: 
- 213:         target_tier = required_residency_tier or self.required_residency_tier
- 214:         if target_tier is not None:
- 215:             eligible = [c for c in sorted_candidates if c.residency_tier == target_tier]
- 216:         else:
- 217:             # Always lock failover strictly to primary candidate residency tier regardless
- 218:             # of air_gap_mode so cross-residency cloud failover can never occur.
- 219:             target_residency = first_candidate.residency_tier
- 220:             eligible = [c for c in sorted_candidates if c.residency_tier == target_residency]
- 221: 
- 222:         if not eligible:
- 223:             msg = "No provider available in residency tier"
- 224:             raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
- 225: 
- 226:         return eligible[:MAX_FAILOVER_CANDIDATES]
- 227: 
+ 213:         if not tier_candidates:
+ 214:             msg = "No provider available in residency tier"
+ 215:             raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
+ 216: 
+ 217:         if not any(
+ 218:             self._breakers.get_state(self.workspace_id, c.provider_config_id)
+ 219:             != CircuitBreakerState.OPEN
+ 220:             for c in tier_candidates
+ 221:         ):
+ 222:             msg = "All candidate providers unavailable (circuit breakers OPEN)"
+ 223:             raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
+ 224: 
+ 225:         return tier_candidates[:MAX_FAILOVER_CANDIDATES]
+ 226: 
 ```
 ## 2. Metadata IPs (`kanban/security/ssrf.py`, L36-L47)
 ```python

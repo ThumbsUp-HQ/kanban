@@ -1,22 +1,56 @@
 diff --git a/agent/providers/router.py b/agent/providers/router.py
-index 3b2b6cd83..f3f468837 100644
+index 3b2b6cd83..486a43e4c 100644
 --- a/agent/providers/router.py
 +++ b/agent/providers/router.py
-@@ -213,11 +213,11 @@ class ProviderRouter:
+@@ -199,31 +199,30 @@ class ProviderRouter:
+ 
+         sorted_candidates = sorted(candidates, key=lambda c: c.priority)
+ 
+-        first_candidate: RouteCandidate | None = None
+-        for c in sorted_candidates:
+-            st = self._breakers.get_state(self.workspace_id, c.provider_config_id)
+-            if st != CircuitBreakerState.OPEN:
+-                first_candidate = c
+-                break
+-
+-        if first_candidate is None:
+-            msg = "All candidate providers unavailable (circuit breakers OPEN)"
+-            raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
+-
++        # Lock residency strictly BEFORE inspecting circuit breakers so an OPEN
++        # primary candidate can never cause cross-residency failover to Priority 1+.
          target_tier = required_residency_tier or self.required_residency_tier
          if target_tier is not None:
-             eligible = [c for c in sorted_candidates if c.residency_tier == target_tier]
+-            eligible = [c for c in sorted_candidates if c.residency_tier == target_tier]
 -        elif self.air_gap_mode is True:
-+        else:
-+            # Always lock failover strictly to primary candidate residency tier regardless
-+            # of air_gap_mode so cross-residency cloud failover can never occur.
-             target_residency = first_candidate.residency_tier
-             eligible = [c for c in sorted_candidates if c.residency_tier == target_residency]
--        else:
+-            target_residency = first_candidate.residency_tier
+-            eligible = [c for c in sorted_candidates if c.residency_tier == target_residency]
++            tier_candidates = [c for c in sorted_candidates if c.residency_tier == target_tier]
+         else:
 -            eligible = sorted_candidates
++            primary_residency = sorted_candidates[0].residency_tier
++            tier_candidates = [
++                c for c in sorted_candidates if c.residency_tier == primary_residency
++            ]
  
-         if not eligible:
+-        if not eligible:
++        if not tier_candidates:
              msg = "No provider available in residency tier"
+             raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
+ 
+-        return eligible[:MAX_FAILOVER_CANDIDATES]
++        if not any(
++            self._breakers.get_state(self.workspace_id, c.provider_config_id)
++            != CircuitBreakerState.OPEN
++            for c in tier_candidates
++        ):
++            msg = "All candidate providers unavailable (circuit breakers OPEN)"
++            raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
++
++        return tier_candidates[:MAX_FAILOVER_CANDIDATES]
+ 
+     def _get_eligible_candidates(
+         self,
 diff --git a/agent/sparkle/pipeline.py b/agent/sparkle/pipeline.py
 index 02b703376..f75c5c147 100644
 --- a/agent/sparkle/pipeline.py
@@ -844,10 +878,10 @@ index 4df3d77ec..66cbf798a 100644
      mock_req_canc.app.state.sparkle_route_candidates = []
 diff --git a/agent/tests/sparkle/test_sparkle_security.py b/agent/tests/sparkle/test_sparkle_security.py
 new file mode 100644
-index 000000000..0642be1e3
+index 000000000..730d89226
 --- /dev/null
 +++ b/agent/tests/sparkle/test_sparkle_security.py
-@@ -0,0 +1,1990 @@
+@@ -0,0 +1,2019 @@
 +# Copyright 2026 Kanban Platform Contributors
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -2114,6 +2148,35 @@ index 000000000..0642be1e3
 +    ]
 +    assert "".join(out) == "same"
 +    assert other_tier_cloud.call_count == 0
++
++
++@pytest.mark.asyncio
++async def test_provider_router_open_primary_breaker_never_fails_over_cross_residency() -> None:
++    """OPEN breaker on Priority 0 local-eu never fails over to Priority 1 cloud-us."""
++    ws_id = uuid.uuid4()
++    primary_id = uuid.uuid4()
++    primary = _SimpleStreamProvider(tier="local-eu", kind="ollama", text_chunks=("local",))
++    cloud = _SimpleStreamProvider(tier="cloud-us", kind="openai", text_chunks=("leaked",))
++    router = ProviderRouter(
++        ws_id,
++        [
++            RouteCandidate(primary_id, primary, "local-eu", 0),
++            RouteCandidate(uuid.uuid4(), cloud, "cloud-us", 1),
++        ],
++        air_gap_mode=False,
++        required_residency_tier=None,
++    )
++    # Force Priority 0 circuit breaker OPEN
++    for _ in range(5):
++        router._breakers.record_failure(ws_id, primary_id)  # noqa: SLF001
++
++    with pytest.raises(AllProvidersUnavailable) as exc_info:
++        async for _ in router.stream_complete(CompletionRequest(model="m", prompt="hi")):
++            pass
++
++    assert exc_info.value.code == "NO_PROVIDER_IN_RESIDENCY_TIER"
++    assert primary.call_count == 0
++    assert cloud.call_count == 0
 +
 +
 +@pytest.mark.asyncio

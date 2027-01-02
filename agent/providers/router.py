@@ -199,31 +199,30 @@ class ProviderRouter:
 
         sorted_candidates = sorted(candidates, key=lambda c: c.priority)
 
-        first_candidate: RouteCandidate | None = None
-        for c in sorted_candidates:
-            st = self._breakers.get_state(self.workspace_id, c.provider_config_id)
-            if st != CircuitBreakerState.OPEN:
-                first_candidate = c
-                break
-
-        if first_candidate is None:
-            msg = "All candidate providers unavailable (circuit breakers OPEN)"
-            raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
-
+        # Lock residency strictly BEFORE inspecting circuit breakers so an OPEN
+        # primary candidate can never cause cross-residency failover to Priority 1+.
         target_tier = required_residency_tier or self.required_residency_tier
         if target_tier is not None:
-            eligible = [c for c in sorted_candidates if c.residency_tier == target_tier]
+            tier_candidates = [c for c in sorted_candidates if c.residency_tier == target_tier]
         else:
-            # Always lock failover strictly to primary candidate residency tier regardless
-            # of air_gap_mode so cross-residency cloud failover can never occur.
-            target_residency = first_candidate.residency_tier
-            eligible = [c for c in sorted_candidates if c.residency_tier == target_residency]
+            primary_residency = sorted_candidates[0].residency_tier
+            tier_candidates = [
+                c for c in sorted_candidates if c.residency_tier == primary_residency
+            ]
 
-        if not eligible:
+        if not tier_candidates:
             msg = "No provider available in residency tier"
             raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
 
-        return eligible[:MAX_FAILOVER_CANDIDATES]
+        if not any(
+            self._breakers.get_state(self.workspace_id, c.provider_config_id)
+            != CircuitBreakerState.OPEN
+            for c in tier_candidates
+        ):
+            msg = "All candidate providers unavailable (circuit breakers OPEN)"
+            raise AllProvidersUnavailable(msg, code="NO_PROVIDER_IN_RESIDENCY_TIER")
+
+        return tier_candidates[:MAX_FAILOVER_CANDIDATES]
 
     def _get_eligible_candidates(
         self,
