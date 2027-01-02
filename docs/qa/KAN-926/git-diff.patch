@@ -1,5 +1,5 @@
 diff --git a/kanban/web/src/features/board/BoardCard.test.tsx b/kanban/web/src/features/board/BoardCard.test.tsx
-index 0d72ecad8..45ad23c06 100644
+index 0d72ecad8..6ba79be32 100644
 --- a/kanban/web/src/features/board/BoardCard.test.tsx
 +++ b/kanban/web/src/features/board/BoardCard.test.tsx
 @@ -5,7 +5,7 @@ import {
@@ -11,7 +11,7 @@ index 0d72ecad8..45ad23c06 100644
  
  function fireAnimationEnd(el: Element, animationName: string, eventType: 'animationend' | 'webkitAnimationEnd' = 'animationend'): void {
    const ev = Object.assign(new Event(eventType, { bubbles: true }), {
-@@ -798,4 +798,203 @@ describe('BoardCard Component', () => {
+@@ -798,4 +798,372 @@ describe('BoardCard Component', () => {
        expect(card.className).not.toContain('board-card--flipping-forward');
      });
    });
@@ -213,21 +213,208 @@ index 0d72ecad8..45ad23c06 100644
 +        unmount();
 +      }
 +    });
++
++    it('renders tripped veto lock pill, stops card click bubbling, and gates Clear Veto Lock on human admins (KAN-984)', () => {
++      const onOpenPeek = vi.fn();
++      const trippedIssue: BoardIssue = {
++        ...baseIssue,
++        key: 'KAN-984',
++        rework_tripped_at: '2026-12-31T00:00:00Z',
++        rework_rejection_streak: 3,
++        rework_max_attempts: 3,
++        rework_remaining_attempts: 0,
++        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
++      };
++
++      const { rerender } = render(
++        <BoardCard
++          issue={trippedIssue}
++          stateGroup="started"
++          isHumanUser={false}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++
++      const pill = screen.getByTestId('gate-tripped-KAN-984');
++      fireEvent.click(pill);
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // Agent user must NOT see Clear Veto Lock button
++      fireEvent.focus(pill);
++      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
++
++      // Read-only viewer must NOT see Clear Veto Lock button
++      rerender(
++        <BoardCard
++          issue={{ ...trippedIssue, capabilities: ['VIEW'] }}
++          stateGroup="started"
++          isHumanUser={true}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
++      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-984')).toBeNull();
++
++      // Human admin sees Clear Veto Lock button and opens ClearVetoLockModal without opening peek
++      rerender(
++        <BoardCard
++          issue={trippedIssue}
++          stateGroup="started"
++          isHumanUser={true}
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
++      fireEvent.click(screen.getByTestId('clear-veto-lock-btn-KAN-984'));
++      expect(screen.getByTestId('clear-veto-lock-modal')).toBeDefined();
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // Escape closes modal
++      fireEvent.keyDown(screen.getByTestId('clear-veto-lock-modal'), { key: 'Escape' });
++      expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
++    });
++  });
++
++  describe('KAN-985 text drag and synthetic post-drag click guard', () => {
++    it('sets draggable="false" on key anchor, summary anchor, and priority icon while preserving href, modifiers, and Enter', () => {
++      const onOpenPeek = vi.fn();
++      render(
++        <BoardCard
++          issue={baseIssue}
++          stateGroup="started"
++          workspaceSlug="acme"
++          projectKey="KAN"
++          onOpenPeek={onOpenPeek}
++        />,
++      );
++
++      const keyLink = screen.getByTestId('board-card-key-KAN-142');
++      const summaryLink = screen.getByTestId('board-card-summary-KAN-142');
++      const priorityIcon = screen.getByTestId('priority-KAN-142');
++
++      expect(keyLink.getAttribute('draggable')).toBe('false');
++      expect(summaryLink.getAttribute('draggable')).toBe('false');
++      expect(priorityIcon.getAttribute('draggable')).toBe('false');
++      expect(keyLink.getAttribute('href')).toBe('/w/acme/p/KAN/issues/KAN-142');
++      expect(summaryLink.getAttribute('href')).toBe('/w/acme/p/KAN/issues/KAN-142');
++
++      // Meta+Click (Cmd+Click) is NOT prevented
++      const metaClick = new MouseEvent('click', {
++        bubbles: true,
++        cancelable: true,
++        button: 0,
++        metaKey: true,
++      });
++      const metaPrevent = vi.spyOn(metaClick, 'preventDefault');
++      summaryLink.dispatchEvent(metaClick);
++      expect(metaPrevent).not.toHaveBeenCalled();
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // Right-click (button 2) is NOT prevented
++      const rightClick = new MouseEvent('click', {
++        bubbles: true,
++        cancelable: true,
++        button: 2,
++      });
++      const rightPrevent = vi.spyOn(rightClick, 'preventDefault');
++      keyLink.dispatchEvent(rightClick);
++      expect(rightPrevent).not.toHaveBeenCalled();
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // Enter key still opens peek
++      fireEvent.keyDown(screen.getByTestId('board-card-KAN-142'), { key: 'Enter' });
++      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
++    });
++
++    it('does not suppress dragstart at the card root and blocks synthetic post-drag click navigation', () => {
++      const onOpenPeek = vi.fn();
++      let capturedOnDragStart: (() => void) | undefined;
++      const mockDraggable: typeof draggable = (opts) => {
++        capturedOnDragStart = opts.onDragStart
++          ? () => {
++              opts.onDragStart?.({
++                location: {} as never,
++                source: {} as never,
++              });
++            }
++          : undefined;
++        return () => {
++          /* cleanup */
++        };
++      };
++
++      render(
++        <BoardCard
++          issue={baseIssue}
++          stateGroup="started"
++          onOpenPeek={onOpenPeek}
++          draggableFactory={mockDraggable}
++        />,
++      );
++
++      const card = screen.getByTestId('board-card-KAN-142');
++      const summaryLink = screen.getByTestId('board-card-summary-KAN-142');
++
++      // 1. dragstart at root is NOT suppressed
++      const dragStartEvent = new Event('dragstart', { bubbles: true, cancelable: true });
++      card.dispatchEvent(dragStartEvent);
++      expect(dragStartEvent.defaultPrevented).toBe(false);
++
++      // Synthetic click immediately after dragstart on summary anchor is suppressed
++      fireEvent.click(summaryLink);
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // 2. Pragmatic DnD onDragStart also blocks synthetic post-drag click on card body
++      expect(capturedOnDragStart).toBeDefined();
++      capturedOnDragStart?.();
++      fireEvent.click(card);
++      expect(onOpenPeek).not.toHaveBeenCalled();
++
++      // 3. New pointerdown resets guard so genuine click opens peek again
++      fireEvent.pointerDown(card);
++      fireEvent.click(card);
++      expect(onOpenPeek).toHaveBeenCalledWith('KAN-142');
++
++      // 4. Pre-prevented click does not toggle peek
++      onOpenPeek.mockClear();
++      const preventedClick = new MouseEvent('click', { bubbles: true, cancelable: true });
++      preventedClick.preventDefault();
++      card.dispatchEvent(preventedClick);
++      expect(onOpenPeek).not.toHaveBeenCalled();
++    });
 +  });
  });
 diff --git a/kanban/web/src/features/board/BoardCard.tsx b/kanban/web/src/features/board/BoardCard.tsx
-index 82de0c3ea..fa1f54c62 100644
+index 82de0c3ea..368937e32 100644
 --- a/kanban/web/src/features/board/BoardCard.tsx
 +++ b/kanban/web/src/features/board/BoardCard.tsx
-@@ -5,7 +5,6 @@ import {
+@@ -1,12 +1,14 @@
+-import React, { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
++import React, { useContext, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react';
++import { QueryClientContext } from '@tanstack/react-query';
+ import {
+   draggable,
+   dropTargetForElements,
  } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
  import { EmojiHint } from '../../components/emoji/EmojiHint.tsx';
  import { UserAvatar } from '../../components/user/UserAvatar.tsx';
 -import type { EmojiKey } from '../../components/emoji/emojiRegistry.ts';
  import { GateStatusPill } from '../gates/GateStatusPill.tsx';
++import { ClearVetoLockModal } from '../gates/ClearVetoLockModal.tsx';
++import { qk } from '../../api/queryKeys.ts';
  import { setOpenerElement } from '../drawer/IssueKeyLink.tsx';
  import { QuickFieldPopover } from '../views/QuickFieldPopover.tsx';
-@@ -80,21 +79,78 @@ function checkIsOverdue(rawDate: string): boolean {
+ import { useTouchDragSensor } from '../views/useTouchDragSensor.ts';
+@@ -39,6 +41,8 @@ export interface BoardCardProps {
+   liveActivity?: CardLiveVisualState | undefined;
+   onSweepComplete?: ((issueKey: string, seq: number) => void) | undefined;
+   onArrivalComplete?: ((issueKey: string) => void) | undefined;
++  isHumanUser?: boolean | undefined;
++  onVetoLockCleared?: ((issueKey: string) => void) | undefined;
+ }
+ 
+ export function getCardDragData(issue: BoardIssue) {
+@@ -80,21 +84,79 @@ function checkIsOverdue(rawDate: string): boolean {
    return time < Date.now();
  }
  
@@ -255,6 +442,7 @@ index 82de0c3ea..fa1f54c62 100644
 +      aria-label={label}
 +      data-testid={testId}
 +      data-priority-icon={level}
++      draggable={false}
 +    >
 +      <svg
 +        width="12"
@@ -313,7 +501,76 @@ index 82de0c3ea..fa1f54c62 100644
  }
  
  /**
-@@ -365,7 +421,7 @@ export function BoardCard({
+@@ -124,9 +186,15 @@ export function BoardCard({
+   liveActivity,
+   onSweepComplete,
+   onArrivalComplete,
++  isHumanUser,
++  onVetoLockCleared,
+ }: BoardCardProps): JSX.Element {
+   const cardRef = useRef<HTMLDivElement | null>(null);
++  const didDragRef = useRef(false);
++  const queryClient = useContext(QueryClientContext);
+   const isGatePending = issue.gate_status === 'pending' || Boolean(issue.pending_gate);
++  const isReworkTripped = Boolean(issue.rework_tripped_at);
++  const [isClearVetoModalOpen, setIsClearVetoModalOpen] = useState(false);
+   const [isStatePopoverOpen, setIsStatePopoverOpen] = useState(false);
+   const [popoverAnchor, setPopoverAnchor] = useState<DOMRect | null>(null);
+   const [isTouchPopoverOpen, setIsTouchPopoverOpen] = useState(false);
+@@ -160,6 +228,18 @@ export function BoardCard({
+     capabilities.includes('EDIT') ||
+     capabilities.includes('ADMIN');
+ 
++  const cachedMe = queryClient?.getQueryData<{
++    principal_type?: string | null;
++    type?: string | null;
++    is_agent?: boolean | null;
++  }>(qk.me());
++  const isCachedAgent =
++    cachedMe?.principal_type?.toUpperCase() === 'AGENT' ||
++    cachedMe?.type?.toUpperCase() === 'AGENT' ||
++    cachedMe?.is_agent === true;
++  const effectiveIsHumanUser = isHumanUser ?? !isCachedAgent;
++  const canClearVetoLock = effectiveIsHumanUser && canTransition;
++
+   const resolvedStateName =
+     issue.state?.name ??
+     projectStates?.find((s) => s.id === issue.state_id)?.name ??
+@@ -194,6 +274,12 @@ export function BoardCard({
+   };
+ 
+   const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>): void => {
++    if (e.defaultPrevented || didDragRef.current) {
++      e.preventDefault();
++      e.stopPropagation();
++      didDragRef.current = false;
++      return;
++    }
+     // Normal left-click without modifier keys toggles peek drawer in-page
+     if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+       e.preventDefault();
+@@ -254,6 +340,9 @@ export function BoardCard({
+       element: el,
+       canDrag: () => !isGatePending && !isScrollingRef.current,
+       getInitialData: () => getCardDragData(issue),
++      onDragStart: () => {
++        didDragRef.current = true;
++      },
+     });
+ 
+     const cleanupDropTarget = dropTargetFactory({
+@@ -322,6 +411,10 @@ export function BoardCard({
+   };
+ 
+   const handleCardClick = (e: React.MouseEvent<HTMLDivElement>): void => {
++    if (e.defaultPrevented || didDragRef.current) {
++      didDragRef.current = false;
++      return;
++    }
+     const target = e.target as HTMLElement | null;
+     if (
+       target?.closest(
+@@ -365,7 +458,7 @@ export function BoardCard({
      }
    };
  
@@ -322,7 +579,84 @@ index 82de0c3ea..fa1f54c62 100644
  
    // Overdue style suppressed when completed or cancelled (S7.2 8e)
    const isOverdue = Boolean(issue.due_date && checkIsOverdue(issue.due_date));
-@@ -542,13 +598,14 @@ export function BoardCard({
+@@ -429,6 +522,12 @@ export function BoardCard({
+       data-drop-target={dropEdge ?? undefined}
+       data-touch-lifted={isTouchLifted ? 'true' : undefined}
+       onKeyDown={handleKeyDown}
++      onPointerDown={() => {
++        didDragRef.current = false;
++      }}
++      onDragStart={() => {
++        didDragRef.current = true;
++      }}
+       onClick={handleCardClick}
+       onAnimationEnd={handleAnimationEnd}
+       aria-label={`${issue.key} ${issue.summary}`.trim()}
+@@ -462,6 +561,7 @@ export function BoardCard({
+           href={canonicalHref}
+           className="board-card-key mono"
+           data-testid={`board-card-key-${issue.key}`}
++          draggable={false}
+           onClick={handleAnchorClick}
+         >
+           {issue.key}
+@@ -498,7 +598,24 @@ export function BoardCard({
+               </button>
+             </>
+           )}
+-          {isGatePending && (
++          {isReworkTripped && (
++            <span
++              className="board-card-tripped-pill-guard"
++              onClick={(e) => { e.stopPropagation(); }}
++              onPointerDown={(e) => { e.stopPropagation(); }}
++              onKeyDown={(e) => { e.stopPropagation(); }}
++            >
++              <GateStatusPill
++                status="tripped"
++                issueKey={issue.key}
++                reworkRejectionStreak={issue.rework_rejection_streak}
++                reworkMaxAttempts={issue.rework_max_attempts}
++                canClearVetoLock={canClearVetoLock}
++                onClearVetoLock={() => { setIsClearVetoModalOpen(true); }}
++              />
++            </span>
++          )}
++          {!isReworkTripped && isGatePending && (
+             <GateStatusPill
+               status="pending"
+               pendingGate={issue.pending_gate}
+@@ -507,17 +624,20 @@ export function BoardCard({
+               onCancelGate={onCancelGate}
+             />
+           )}
+-          {!isGatePending &&
++          {!isReworkTripped &&
++            !isGatePending &&
+             (issue.gate_status === 'rejected' ||
+               issue.latest_gate_verdict?.decision === 'reject') && (
+               <GateStatusPill
+                 status="rejected"
+                 latestVerdict={issue.latest_gate_verdict}
+                 issueKey={issue.key}
++                reworkRemainingAttempts={issue.rework_remaining_attempts}
+                 onJumpToComment={onJumpToComment}
+               />
+             )}
+-          {!isGatePending &&
++          {!isReworkTripped &&
++            !isGatePending &&
+             (issue.gate_status === 'approved' ||
+               issue.latest_gate_verdict?.decision === 'approve') && (
+               <GateStatusPill
+@@ -536,19 +656,21 @@ export function BoardCard({
+         href={canonicalHref}
+         className="board-card-summary-link"
+         data-testid={`board-card-summary-${issue.key}`}
++        draggable={false}
+         onClick={handleAnchorClick}
+       >
+         <div className="board-card-summary">{issue.summary}</div>
        </a>
  
        <div className="board-card-meta">
@@ -340,7 +674,7 @@ index 82de0c3ea..fa1f54c62 100644
                label={issue.priority?.label ?? 'Priority'}
                testId={`priority-${issue.key}`}
              />
-@@ -560,11 +617,19 @@ export function BoardCard({
+@@ -560,11 +682,19 @@ export function BoardCard({
  
          {issue.assignees?.map((a, idx) => {
            const chipKey = a.id || String(idx);
@@ -363,7 +697,7 @@ index 82de0c3ea..fa1f54c62 100644
                  <span>{agentName}</span>
                </span>
              );
-@@ -581,16 +646,17 @@ export function BoardCard({
+@@ -581,16 +711,17 @@ export function BoardCard({
                </span>
              );
            }
@@ -383,8 +717,30 @@ index 82de0c3ea..fa1f54c62 100644
              </span>
            );
          })}
+@@ -673,6 +804,21 @@ export function BoardCard({
+           }}
+         />
+       )}
++      {isClearVetoModalOpen && (
++        <ClearVetoLockModal
++          isOpen={isClearVetoModalOpen}
++          issueKey={issue.key}
++          onClose={() => { setIsClearVetoModalOpen(false); }}
++          onCleared={() => {
++            onVetoLockCleared?.(issue.key);
++            if (queryClient) {
++              void queryClient.invalidateQueries({ queryKey: ['issues'] });
++              void queryClient.invalidateQueries({ queryKey: qk.issue(issue.key) });
++            }
++            window.dispatchEvent(new CustomEvent('kb:issue-updated'));
++          }}
++        />
++      )}
+       {livePillLabel && (
+         <span
+           className={`board-card-live-pill ${tintSlug ? `board-card-live-pill--${tintSlug}` : ''}`}
 diff --git a/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx b/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
-index 1ec868edd..bcd40cf79 100644
+index 1ec868edd..205e35fd9 100644
 --- a/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
 +++ b/kanban/web/src/features/drawer-rail/AssigneesRow.test.tsx
 @@ -1,5 +1,5 @@
@@ -453,7 +809,7 @@ index 1ec868edd..bcd40cf79 100644
      expect(screen.queryByRole('list')).toBeNull();
    });
  
-@@ -445,4 +458,284 @@ describe('AssigneesRow', () => {
+@@ -445,4 +458,309 @@ describe('AssigneesRow', () => {
      fireEvent.change(input, { target: { value: 'second' } });
      unmount();
    });
@@ -538,6 +894,31 @@ index 1ec868edd..bcd40cf79 100644
 +    expect(screen.getByTestId('assignee-principal-string_double').textContent).toContain('@string_double');
 +    expect(screen.getByRole('button', { name: 'Remove @string_double' })).toBeDefined();
 +    expect(container.textContent).not.toContain('@@');
++
++    // Free-text assignee with leading @@ normalizes aria-label via removeTarget
++    const onRemoveFreeText = vi.fn();
++    rerender(
++      <AssigneesRow
++        issue={{
++          ...baseIssue,
++          assignees: [
++            { id: 'asg-ft-double', kind: 'free_text', free_text: '@@foo' },
++            { id: 'asg-ft-empty-at', kind: 'free_text', free_text: '@@' },
++          ],
++        }}
++        projectKey="KAN"
++        canEdit={true}
++        onAddAssignee={vi.fn()}
++        onRemoveAssignee={onRemoveFreeText}
++      />,
++    );
++    const removeFoo = screen.getByRole('button', { name: 'Remove @foo' });
++    expect(removeFoo.getAttribute('aria-label')).toBe('Remove @foo');
++    expect(removeFoo.getAttribute('aria-label')).not.toContain('@@');
++    fireEvent.click(removeFoo);
++    expect(onRemoveFreeText).toHaveBeenCalledWith('asg-ft-double');
++    const removeEmptyAt = screen.getByRole('button', { name: 'Remove external assignee' });
++    expect(removeEmptyAt.getAttribute('aria-label')).not.toContain('@@');
 +  });
 +
 +  it('KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting', async () => {
@@ -739,7 +1120,7 @@ index 1ec868edd..bcd40cf79 100644
 +  });
  });
 diff --git a/kanban/web/src/features/drawer-rail/AssigneesRow.tsx b/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
-index a6467cc77..9306ab81a 100644
+index a6467cc77..8fb3ad175 100644
 --- a/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
 +++ b/kanban/web/src/features/drawer-rail/AssigneesRow.tsx
 @@ -24,6 +24,19 @@ const MAX_FREE_TEXT_ASSIGNEES = 10;
@@ -806,7 +1187,17 @@ index a6467cc77..9306ab81a 100644
  
    return (
      <div className="prop-row" data-prop="assignees">
-@@ -169,7 +186,9 @@ export function AssigneesRow({
+@@ -158,6 +175,9 @@ export function AssigneesRow({
+       <div className="prop-row__value" ref={containerRef}>
+         {assignees.map((asg) => {
+           if (asg.kind === 'free_text') {
++            const removeTarget = asg.free_text.trim().startsWith('@')
++              ? formatHandleLabel(normalizeHandle(asg.free_text)) || 'external assignee'
++              : asg.free_text;
+             return (
+               <span
+                 key={asg.id}
+@@ -169,12 +189,14 @@ export function AssigneesRow({
                    content={FREE_TEXT_TOOLTIP}
                    label="External assignee"
                  />
@@ -817,7 +1208,13 @@ index a6467cc77..9306ab81a 100644
                  {canEdit ? (
                    <button
                      type="button"
-@@ -184,30 +203,45 @@ export function AssigneesRow({
+                     className="assignee-pill__remove"
+-                    aria-label={`Remove ${asg.free_text}`}
++                    aria-label={`Remove ${removeTarget}`}
+                     onClick={() => void onRemoveAssignee(asg.id)}
+                   >
+                     ×
+@@ -184,30 +206,45 @@ export function AssigneesRow({
              );
            }
  
@@ -869,7 +1266,7 @@ index a6467cc77..9306ab81a 100644
                    onClick={() => void onRemoveAssignee(asg.id)}
                  >
                    ×
-@@ -246,37 +280,66 @@ export function AssigneesRow({
+@@ -246,37 +283,66 @@ export function AssigneesRow({
                    </li>
                  ) : null}
  

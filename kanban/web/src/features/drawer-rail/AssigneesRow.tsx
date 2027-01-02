@@ -175,6 +175,9 @@ export function AssigneesRow({
       <div className="prop-row__value" ref={containerRef}>
         {assignees.map((asg) => {
           if (asg.kind === 'free_text') {
+            const removeTarget = asg.free_text.trim().startsWith('@')
+              ? formatHandleLabel(normalizeHandle(asg.free_text)) || 'external assignee'
+              : asg.free_text;
             return (
               <span
                 key={asg.id}
@@ -193,7 +196,7 @@ export function AssigneesRow({
                   <button
                     type="button"
                     className="assignee-pill__remove"
-                    aria-label={`Remove ${asg.free_text}`}
+                    aria-label={`Remove ${removeTarget}`}
                     onClick={() => void onRemoveAssignee(asg.id)}
                   >
                     ×

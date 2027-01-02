@@ -539,6 +539,31 @@ describe('AssigneesRow', () => {
     expect(screen.getByTestId('assignee-principal-string_double').textContent).toContain('@string_double');
     expect(screen.getByRole('button', { name: 'Remove @string_double' })).toBeDefined();
     expect(container.textContent).not.toContain('@@');
+
+    // Free-text assignee with leading @@ normalizes aria-label via removeTarget
+    const onRemoveFreeText = vi.fn();
+    rerender(
+      <AssigneesRow
+        issue={{
+          ...baseIssue,
+          assignees: [
+            { id: 'asg-ft-double', kind: 'free_text', free_text: '@@foo' },
+            { id: 'asg-ft-empty-at', kind: 'free_text', free_text: '@@' },
+          ],
+        }}
+        projectKey="KAN"
+        canEdit={true}
+        onAddAssignee={vi.fn()}
+        onRemoveAssignee={onRemoveFreeText}
+      />,
+    );
+    const removeFoo = screen.getByRole('button', { name: 'Remove @foo' });
+    expect(removeFoo.getAttribute('aria-label')).toBe('Remove @foo');
+    expect(removeFoo.getAttribute('aria-label')).not.toContain('@@');
+    fireEvent.click(removeFoo);
+    expect(onRemoveFreeText).toHaveBeenCalledWith('asg-ft-double');
+    const removeEmptyAt = screen.getByRole('button', { name: 'Remove external assignee' });
+    expect(removeEmptyAt.getAttribute('aria-label')).not.toContain('@@');
   });
 
   it('KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting', async () => {

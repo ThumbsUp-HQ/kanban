@@ -1,31 +1,33 @@
 $ NO_COLOR=1 pnpm --dir kanban/web exec vitest run --coverage --coverage.include=src/features/board/BoardCard.tsx --coverage.include=src/features/drawer-rail/AssigneesRow.tsx --coverage.include=src/features/drawer-rail/CreatedByRow.tsx src/features/board/BoardCard.test.tsx src/features/drawer-rail/AssigneesRow.test.tsx src/features/drawer-rail/CreatedByRow.test.tsx
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan926-fix-20f1f511/kanban/web
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan926-dc366115/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/drawer-rail/CreatedByRow.test.tsx (9 tests) 499ms
+ ✓ src/features/drawer-rail/CreatedByRow.test.tsx (9 tests) 763ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/features/board/BoardCard.test.tsx (24 tests) 688ms
- ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2292ms
+Not implemented: navigation to another Document
+Not implemented: navigation to another Document
+ ✓ src/features/board/BoardCard.test.tsx (27 tests) 923ms
+ ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2522ms
    ✓ AssigneesRow (18)
-     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 470ms
-     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 356ms
+     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 591ms
+     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 371ms
 
  Test Files  3 passed (3)
-      Tests  51 passed (51)
-   Start at  21:53:59
-   Duration  3.61s (tests 53%, environment 37%, import 7%, worker 2%, transform 1%)
+      Tests  54 passed (54)
+   Start at  19:27:29
+   Duration  3.97s (tests 54%, environment 28%, transform 9%, import 7%, worker 2%)
 
  % Coverage report from v8
--------------------|---------|----------|---------|---------|---------------------------------------------------------------------
-File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s                                                   
--------------------|---------|----------|---------|---------|---------------------------------------------------------------------
-All files          |     100 |    95.48 |     100 |     100 |                                                                     
- board             |     100 |    93.76 |     100 |     100 |                                                                     
-  BoardCard.tsx    |     100 |    93.76 |     100 |     100 | 232,235,311-321,346,434-436,439,471,486,500-508,700,707,735,744-746 
- drawer-rail       |     100 |    98.09 |     100 |     100 |                                                                     
-  AssigneesRow.tsx |     100 |    98.26 |     100 |     100 | 109,215                                                             
-  CreatedByRow.tsx |     100 |    97.89 |     100 |     100 | 108,137                                                             
--------------------|---------|----------|---------|---------|---------------------------------------------------------------------
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   98.06 |    95.34 |   95.12 |   97.99 |                   
+ board             |   96.59 |    93.62 |   91.11 |   96.46 |                   
+  BoardCard.tsx    |   96.59 |    93.62 |   91.11 |   96.46 | 604-606,813-818   
+ drawer-rail       |     100 |    98.13 |     100 |     100 |                   
+  AssigneesRow.tsx |     100 |    98.31 |     100 |     100 | 109,218           
+  CreatedByRow.tsx |     100 |    97.89 |     100 |     100 | 108,137           
+-------------------|---------|----------|---------|---------|-------------------
 EXIT_CODE: 0
