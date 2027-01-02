@@ -1335,5 +1335,54 @@ describe('Topbar', () => {
       expect(footer.contains(logoutBtn)).toBe(true);
       expect(screen.getAllByRole('menuitemradio').length).toBe(3);
     });
+
+    it('hides LayoutSwitcher when all optional layouts are disabled and shows it when any optional layout is enabled', () => {
+      const { unmount } = render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+                <Topbar
+                  projectKey="KAN"
+                  projectName="kanban"
+                  effectiveFeatures={{
+                    board: false,
+                    table: false,
+                    calendar: false,
+                    timeline: false,
+                  }}
+                />
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      expect(screen.queryByRole('radiogroup', { name: 'Layout' })).toBeNull();
+      unmount();
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <ShellPanelsProvider>
+              <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+                <Topbar
+                  projectKey="KAN"
+                  projectName="kanban"
+                  effectiveFeatures={{
+                    board: false,
+                    table: false,
+                    calendar: false,
+                    timeline: true,
+                  }}
+                />
+              </MemoryRouter>
+            </ShellPanelsProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      expect(screen.getByRole('radiogroup', { name: 'Layout' })).toBeDefined();
+    });
   });
 });
