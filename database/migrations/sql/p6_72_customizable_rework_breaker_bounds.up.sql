@@ -13,12 +13,14 @@ ALTER TABLE projects
 ALTER TABLE workflow_transition_hooks
     ALTER COLUMN max_rework_attempts DROP NOT NULL,
     ALTER COLUMN max_rework_attempts DROP DEFAULT,
+    DROP CONSTRAINT IF EXISTS workflow_transition_hooks_max_rework_attempts_check,
     DROP CONSTRAINT IF EXISTS ck_workflow_transition_hooks_max_rework,
     ADD CONSTRAINT ck_workflow_transition_hooks_max_rework
         CHECK (max_rework_attempts IS NULL OR max_rework_attempts BETWEEN 0 AND 20);
 
 -- 3. default_workflow_hooks: relax max_rework_attempts check constraint to allow 0 (disabled) through 20
 ALTER TABLE default_workflow_hooks
+    DROP CONSTRAINT IF EXISTS default_workflow_hooks_max_rework_attempts_check,
     DROP CONSTRAINT IF EXISTS chk_default_workflow_hooks_max_rework,
     ADD CONSTRAINT chk_default_workflow_hooks_max_rework
         CHECK (max_rework_attempts BETWEEN 0 AND 20);

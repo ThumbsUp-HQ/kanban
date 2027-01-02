@@ -29,10 +29,10 @@ index 000000000..32a75d314
 +ALTER TABLE projects DROP COLUMN IF EXISTS default_max_rework_attempts;
 diff --git a/database/migrations/sql/p6_72_customizable_rework_breaker_bounds.up.sql b/database/migrations/sql/p6_72_customizable_rework_breaker_bounds.up.sql
 new file mode 100644
-index 000000000..eaff4e4d3
+index 000000000..b28e03a3c
 --- /dev/null
 +++ b/database/migrations/sql/p6_72_customizable_rework_breaker_bounds.up.sql
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,26 @@
 +-- Copyright 2026 Kanban Platform Contributors
 +-- Apache-2.0 License. See LICENSE for details.
 +
@@ -48,24 +48,26 @@ index 000000000..eaff4e4d3
 +ALTER TABLE workflow_transition_hooks
 +    ALTER COLUMN max_rework_attempts DROP NOT NULL,
 +    ALTER COLUMN max_rework_attempts DROP DEFAULT,
++    DROP CONSTRAINT IF EXISTS workflow_transition_hooks_max_rework_attempts_check,
 +    DROP CONSTRAINT IF EXISTS ck_workflow_transition_hooks_max_rework,
 +    ADD CONSTRAINT ck_workflow_transition_hooks_max_rework
 +        CHECK (max_rework_attempts IS NULL OR max_rework_attempts BETWEEN 0 AND 20);
 +
 +-- 3. default_workflow_hooks: relax max_rework_attempts check constraint to allow 0 (disabled) through 20
 +ALTER TABLE default_workflow_hooks
++    DROP CONSTRAINT IF EXISTS default_workflow_hooks_max_rework_attempts_check,
 +    DROP CONSTRAINT IF EXISTS chk_default_workflow_hooks_max_rework,
 +    ADD CONSTRAINT chk_default_workflow_hooks_max_rework
 +        CHECK (max_rework_attempts BETWEEN 0 AND 20);
 diff --git a/database/migrations/versions/p6_72_customizable_rework_breaker_bounds.py b/database/migrations/versions/p6_72_customizable_rework_breaker_bounds.py
 new file mode 100644
-index 000000000..be96e02e1
+index 000000000..548415310
 --- /dev/null
 +++ b/database/migrations/versions/p6_72_customizable_rework_breaker_bounds.py
 @@ -0,0 +1,28 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
-+"""customizable rework breaker bounds
++"""customizable rework breaker bounds.
 +
 +Revision ID: p6_72_customizable_rework_breaker_bounds
 +Revises: p6_71_harden_rls_gucs_switch_and_era
@@ -187,6 +189,153 @@ index 000000000..2ee6622fa
 +
 +        # 3. Upgrade back to head
 +        await harness.upgrade("p6_72_customizable_rework_breaker_bounds")
+diff --git a/database/tests/test_p1_17_models.py b/database/tests/test_p1_17_models.py
+index d59791763..f96f7c5cd 100644
+--- a/database/tests/test_p1_17_models.py
++++ b/database/tests/test_p1_17_models.py
+@@ -7,14 +7,16 @@ import uuid
+ from typing import TYPE_CHECKING, cast
+ 
+ import pytest
+-from sqlalchemy import select, text
++from sqlalchemy import CheckConstraint, ColumnDefault, DefaultClause, select, text
+ from sqlalchemy.engine.default import DefaultDialect
++from sqlalchemy.exc import IntegrityError
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from database.models import (
+     ActivityRecordKey,
+     Base,
+     CustomFieldDefinition,
++    DefaultWorkflowHook,
+     Doc,
+     EffectiveResourceAccess,
+     Issue,
+@@ -35,6 +37,7 @@ from database.models import (
+     View,
+     ViewLayout,
+     WorkflowState,
++    WorkflowTransitionHook,
+     Workspace,
+ )
+ 
+@@ -746,3 +749,116 @@ async def test_workflow_state_custom_emoji_roundtrip(db_session: AsyncSession) -
+     reloaded = await db_session.get(WorkflowState, custom_state.id)
+     assert reloaded is not None
+     assert reloaded.emoji is None
++
++
++def test_rework_breaker_bounds_model_constraints() -> None:
++    """Verify rework breaker columns, defaults, and CHECK constraints on ORM models (KAN-983)."""
++    proj_table = Base.metadata.tables[Project.__tablename__]
++    proj_col = proj_table.c["default_max_rework_attempts"]
++    assert proj_col.nullable is False
++    assert isinstance(proj_col.default, ColumnDefault)
++    assert proj_col.default.arg == 3
++    assert isinstance(proj_col.server_default, DefaultClause)
++    assert str(proj_col.server_default.arg) == "3"
++    proj_checks = {
++        c.name: str(c.sqltext) for c in proj_table.constraints if isinstance(c, CheckConstraint)
++    }
++    assert "chk_projects_default_max_rework_attempts" in proj_checks
++    assert "BETWEEN 0 AND 20" in proj_checks["chk_projects_default_max_rework_attempts"]
++
++    hook_table = Base.metadata.tables[WorkflowTransitionHook.__tablename__]
++    hook_col = hook_table.c["max_rework_attempts"]
++    assert hook_col.nullable is True
++    hook_checks = {
++        c.name: str(c.sqltext) for c in hook_table.constraints if isinstance(c, CheckConstraint)
++    }
++    assert "ck_workflow_transition_hooks_max_rework" in hook_checks
++    assert "IS NULL OR" in hook_checks["ck_workflow_transition_hooks_max_rework"]
++    assert "BETWEEN 0 AND 20" in hook_checks["ck_workflow_transition_hooks_max_rework"]
++
++    tmpl_table = Base.metadata.tables[DefaultWorkflowHook.__tablename__]
++    tmpl_col = tmpl_table.c["max_rework_attempts"]
++    assert tmpl_col.nullable is False
++    assert isinstance(tmpl_col.default, ColumnDefault)
++    assert tmpl_col.default.arg == 3
++    assert isinstance(tmpl_col.server_default, DefaultClause)
++    assert str(tmpl_col.server_default.arg) == "3"
++    tmpl_checks = {
++        c.name: str(c.sqltext) for c in tmpl_table.constraints if isinstance(c, CheckConstraint)
++    }
++    assert "chk_default_workflow_hooks_max_rework" in tmpl_checks
++    assert "BETWEEN 0 AND 20" in tmpl_checks["chk_default_workflow_hooks_max_rework"]
++
++
++@pytest.mark.asyncio
++async def test_rework_breaker_bounds_roundtrip_and_constraints(db_session: AsyncSession) -> None:
++    """Verify DB round-trip and 0..20 CHECK enforcement for rework breaker bounds (KAN-983)."""
++    ws_id, _u_id, proj_id, state, _priority = await _setup_test_project_spine(db_session)
++
++    project = await db_session.get(Project, proj_id)
++    assert project is not None
++    assert project.default_max_rework_attempts == 3
++
++    for valid in (0, 20):
++        project.default_max_rework_attempts = valid
++        await db_session.flush()
++        await db_session.refresh(project)
++        assert project.default_max_rework_attempts == valid
++
++    for invalid in (-1, 21):
++        async with db_session.begin_nested():
++            project.default_max_rework_attempts = invalid
++            with pytest.raises(IntegrityError):
++                await db_session.flush()
++        await db_session.refresh(project)
++
++    hook = WorkflowTransitionHook(
++        workspace_id=ws_id,
++        project_id=proj_id,
++        name="kan983-bounds-check",
++        to_state_id=state.id,
++        hook_kind="ci_check_run",
++        sort_rank="00100",
++        manifest_sha256=hashlib.sha256(b"kan983-bounds-check").digest(),
++        max_rework_attempts=None,
++    )
++    db_session.add(hook)
++    await db_session.flush()
++    assert hook.max_rework_attempts is None
++
++    for valid_hook in (0, 20):
++        hook.max_rework_attempts = valid_hook
++        await db_session.flush()
++        await db_session.refresh(hook)
++        assert hook.max_rework_attempts == valid_hook
++
++    for invalid_hook in (-1, 21):
++        async with db_session.begin_nested():
++            hook.max_rework_attempts = invalid_hook
++            with pytest.raises(IntegrityError):
++                await db_session.flush()
++        await db_session.refresh(hook)
++
++    tmpl = DefaultWorkflowHook(
++        scope_kind="workspace",
++        workspace_id=ws_id,
++        name="kan983-tmpl-bounds-check",
++        to_state_name="Done",
++        hook_kind="builtin",
++    )
++    db_session.add(tmpl)
++    await db_session.flush()
++    assert tmpl.max_rework_attempts == 3
++
++    for valid_tmpl in (0, 20):
++        tmpl.max_rework_attempts = valid_tmpl
++        await db_session.flush()
++        await db_session.refresh(tmpl)
++        assert tmpl.max_rework_attempts == valid_tmpl
++
++    for invalid_tmpl in (-1, 21):
++        async with db_session.begin_nested():
++            tmpl.max_rework_attempts = invalid_tmpl
++            with pytest.raises(IntegrityError):
++                await db_session.flush()
++        await db_session.refresh(tmpl)
 diff --git a/kanban/api/v1/admin/default_workflow_hooks.py b/kanban/api/v1/admin/default_workflow_hooks.py
 index 111f50c82..8cd0625ed 100644
 --- a/kanban/api/v1/admin/default_workflow_hooks.py
@@ -210,7 +359,7 @@ index 111f50c82..8cd0625ed 100644
      @field_validator("name")
      @classmethod
 diff --git a/kanban/api/v1/issue_workflow.py b/kanban/api/v1/issue_workflow.py
-index d10b95542..b1b547de6 100644
+index d10b95542..fde35b627 100644
 --- a/kanban/api/v1/issue_workflow.py
 +++ b/kanban/api/v1/issue_workflow.py
 @@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
@@ -222,15 +371,18 @@ index d10b95542..b1b547de6 100644
  from pydantic import BaseModel, ConfigDict, Field
  from sqlalchemy import select
  from sqlalchemy.exc import SQLAlchemyError
-@@ -29,6 +29,7 @@ from kanban.issues.lease_service import (
+@@ -29,8 +29,10 @@ from kanban.issues.lease_service import (
  from kanban.issues.workflow_service import begin_work, complete_work, transition_ticket
  from kanban.security.permissions import Capability, require_capability
  from kanban.security.ratelimit import ISSUE_WORKFLOW_RATE_LIMIT, rate_limited
 +from kanban.security.scrubber import scrub_text
  from kanban.services import issues as svc
  from kanban.services.activity import ActivityEventType, record_activity
++from kanban.services.projects import get_project_or_404
  from kanban.workflows.async_gate import wait_for_gate_execution
-@@ -163,6 +164,14 @@ class LeaseHeartbeatRequest(BaseModel):
+ from kanban.workflows.engine import COMMITTABLE_GATE_REJECTION_CODES
+ 
+@@ -163,6 +165,14 @@ class LeaseHeartbeatRequest(BaseModel):
      fencing_token: int | None = None
  
  
@@ -245,7 +397,7 @@ index d10b95542..b1b547de6 100644
  @router.post(
      "/issues/{issue_key}/begin-work",
      summary="Atomically assign caller, attach active cycle, move to started state, and post plan",
-@@ -464,6 +473,7 @@ async def api_reset_rework_breaker(
+@@ -464,6 +474,7 @@ async def api_reset_rework_breaker(
      issue_key: str,
      caller: Caller,
      session: Session,
@@ -253,7 +405,7 @@ index d10b95542..b1b547de6 100644
  ) -> JSONResponse:
      """Reset tripped rework breaker for an issue. Requires human PROJECT_ADMIN authority."""
      async with timing_floor(floor_ms=25.0):
-@@ -515,18 +525,28 @@ async def api_reset_rework_breaker(
+@@ -515,18 +526,28 @@ async def api_reset_rework_breaker(
          locked_issue.rework_tripped_at = None
          await session.flush()
  
@@ -288,6 +440,104 @@ index d10b95542..b1b547de6 100644
          )
          await session.commit()
          return JSONResponse(
+@@ -538,3 +559,97 @@ async def api_reset_rework_breaker(
+                 "rework_tripped_at": None,
+             },
+         )
++
++
++@router.post(
++    "/projects/{project_ref}/reset-rework-breakers",
++    summary="Bulk-reset tripped rework loop circuit breakers for a project",
++    dependencies=[Depends(rate_limited(ISSUE_WORKFLOW_RATE_LIMIT, key_func=_principal_rate_key))],
++)
++async def api_bulk_reset_rework_breakers(
++    project_ref: str,
++    caller: Caller,
++    session: Session,
++    body: Annotated[ResetReworkBreakerRequest | None, Body()] = None,
++) -> JSONResponse:
++    """Bulk-reset all tripped rework breakers in a project for human admins."""
++    async with timing_floor(floor_ms=25.0):
++        if caller.is_agent_or_mcp_caller:
++            raise ProblemException(
++                code="FORBIDDEN_AGENT",
++                status=403,
++                title="Forbidden Agent Action",
++                detail="Only human users can reset the rework loop circuit breaker",
++            )
++        project = await get_project_or_404(session, caller, project_ref)
++        await require_capability(
++            session, caller, project.id, Capability.ADMIN | Capability.EDIT | Capability.TRANSITION
++        )
++
++        clean_note: str | None = None
++        if body is not None and body.note is not None:
++            stripped = body.note.strip()
++            if stripped:
++                clean_note = scrub_text(stripped)[:500]
++
++        stmt = (
++            select(Issue)
++            .join(ObjectRecord, ObjectRecord.id == Issue.id)
++            .where(
++                Issue.project_id == project.id,
++                ObjectRecord.deleted_at.is_(None),
++                ObjectRecord.archived_at.is_(None),
++                Issue.rework_tripped_at.is_not(None),
++            )
++            .order_by(Issue.sequence_id.asc())
++            .with_for_update()
++        )
++        rows = (await session.execute(stmt)).scalars().all()
++
++        unlocked_keys: list[str] = []
++        skipped_pending_keys: list[str] = []
++
++        for row in rows:
++            issue_key = f"{project.identifier}-{row.sequence_id}"
++            if row.pending_transition_exec_id is not None:
++                skipped_pending_keys.append(issue_key)
++                continue
++
++            previous_streak = row.rework_rejection_streak
++            previous_tripped_at = (
++                row.rework_tripped_at.isoformat() if row.rework_tripped_at is not None else None
++            )
++            row.rework_rejection_streak = 0
++            row.rework_tripped_at = None
++            await session.flush()
++
++            payload: dict[str, Any] = {
++                "action": "rework_breaker_bulk_reset",
++                "issue_key": issue_key,
++                "previous_rework_rejection_streak": previous_streak,
++                "previous_rework_tripped_at": previous_tripped_at,
++            }
++            if clean_note is not None:
++                payload["note"] = clean_note
++
++            await record_activity(
++                session=session,
++                workspace_id=caller.workspace_id,
++                object_id=row.id,
++                actor_principal_id=caller.principal_id,
++                event_type=ActivityEventType.ISSUE_FIELD_CHANGED,
++                payload=payload,
++            )
++            unlocked_keys.append(issue_key)
++
++        await session.commit()
++        return JSONResponse(
++            status_code=status.HTTP_200_OK,
++            content={
++                "status": "reset",
++                "project_key": project.identifier,
++                "unlocked_count": len(unlocked_keys),
++                "unlocked_keys": unlocked_keys,
++                "skipped_pending_keys": skipped_pending_keys,
++            },
++        )
 diff --git a/kanban/api/v1/schemas/issues.py b/kanban/api/v1/schemas/issues.py
 index faaa315c4..ecb0d39ce 100644
 --- a/kanban/api/v1/schemas/issues.py
@@ -512,13 +762,13 @@ index c2283f051..3d593855d 100644
          body.icon_emoji,
 diff --git a/kanban/tests/workflows/test_rework_breaker_bounds_and_warnings.py b/kanban/tests/workflows/test_rework_breaker_bounds_and_warnings.py
 new file mode 100644
-index 000000000..2310160db
+index 000000000..aeff30549
 --- /dev/null
 +++ b/kanban/tests/workflows/test_rework_breaker_bounds_and_warnings.py
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,307 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
-+# ruff: noqa: D102, FBT003, SLF001
++# ruff: noqa: D102, FBT003
 +"""Unit tests for KAN-983 rework breaker bounds, countdown warnings, and MCP mapping."""
 +
 +from __future__ import annotations
@@ -528,6 +778,7 @@ index 000000000..2310160db
 +
 +import pytest
 +from pydantic import ValidationError
++from sqlalchemy import Table
 +
 +from database.models.projects import Project
 +from database.models.workflow import DefaultWorkflowHook, WorkflowTransitionHook
@@ -556,10 +807,6 @@ index 000000000..2310160db
 +    WorkflowHookResponse,
 +    WorkflowHookUpdateRequest,
 +)
-+from mcp.errors import McpErrorCode
-+from mcp.internal_client import KanbanApiClient
-+from mcp.surfaces.agent.complete_work import _format_complete_response
-+from mcp.surfaces.agent.transition_ticket import _format_transition_response
 +
 +
 +def _make_issue_response(**overrides: object) -> IssueResponse:
@@ -604,8 +851,8 @@ index 000000000..2310160db
 +    def test_clamping_and_bool_guard(self) -> None:
 +        assert resolve_effective_max_rework_attempts(-5, 3) == 0
 +        assert resolve_effective_max_rework_attempts(99, 3) == 20
-+        assert resolve_effective_max_rework_attempts(True, 4) == 4  # type: ignore[arg-type]
-+        assert resolve_effective_max_rework_attempts(False, 6) == 6  # type: ignore[arg-type]
++        assert resolve_effective_max_rework_attempts(True, 4) == 4
++        assert resolve_effective_max_rework_attempts(False, 6) == 6
 +
 +    def test_remaining_attempts(self) -> None:
 +        assert compute_rework_remaining_attempts(0, 0) is None
@@ -624,8 +871,7 @@ index 000000000..2310160db
 +            "in 2 more failed attempts"
 +        )
 +        assert format_rework_countdown_warning(2, 3, is_tripped=False) == (
-+            "This ticket will become locked, requiring human intervention, "
-+            "in 1 more failed attempt"
++            "This ticket will become locked, requiring human intervention, in 1 more failed attempt"
 +        )
 +        assert (
 +            format_rework_countdown_warning(3, 3, is_tripped=False)
@@ -790,34 +1036,24 @@ index 000000000..2310160db
 +        )
 +
 +    def test_orm_column_and_constraint_parity(self) -> None:
-+        proj_col = Project.__table__.c.default_max_rework_attempts
++        proj_table = Project.__table__
++        assert isinstance(proj_table, Table)
++        proj_col = proj_table.c.default_max_rework_attempts
 +        assert proj_col.nullable is False
-+        proj_checks = {c.name for c in Project.__table__.constraints if c.name}
++        proj_checks = {c.name for c in proj_table.constraints if c.name}
 +        assert "chk_projects_default_max_rework_attempts" in proj_checks
 +
-+        hook_col = WorkflowTransitionHook.__table__.c.max_rework_attempts
++        hook_table = WorkflowTransitionHook.__table__
++        assert isinstance(hook_table, Table)
++        hook_col = hook_table.c.max_rework_attempts
 +        assert hook_col.nullable is True
-+        hook_checks = {c.name for c in WorkflowTransitionHook.__table__.constraints if c.name}
++        hook_checks = {c.name for c in hook_table.constraints if c.name}
 +        assert "ck_workflow_transition_hooks_max_rework" in hook_checks
 +
-+        tpl_checks = {c.name for c in DefaultWorkflowHook.__table__.constraints if c.name}
++        tpl_table = DefaultWorkflowHook.__table__
++        assert isinstance(tpl_table, Table)
++        tpl_checks = {c.name for c in tpl_table.constraints if c.name}
 +        assert "chk_default_workflow_hooks_max_rework" in tpl_checks
-+
-+
-+class TestMcpReworkMappingAndFormatting:
-+    """Tests for MCP error code mapping and rework warning propagation."""
-+
-+    def test_resolve_error_code_rework_loop_limit(self) -> None:
-+        assert (
-+            KanbanApiClient._resolve_error_code(409, "", "REWORK_LOOP_LIMIT_EXCEEDED")
-+            == McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED
-+        )
-+        assert (
-+            KanbanApiClient._resolve_error_code(
-+                409, "https://kanban.local/errors/rework-loop-limit-exceeded", ""
-+            )
-+            == McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED
-+        )
 +
 +    def test_gate_result_from_row_forwards_rework_fields(self) -> None:
 +        exec_id = uuid.uuid4()
@@ -837,38 +1073,8 @@ index 000000000..2310160db
 +        assert res["rework_max_attempts"] == 3
 +        assert res["rework_remaining_attempts"] == 1
 +        assert res["rework_warning"] == "1 more failed attempt"
-+
-+    def test_mcp_rejected_responses_include_rework_fields(self) -> None:
-+        warning = (
-+            "This ticket will become locked, requiring human intervention, "
-+            "in 1 more failed attempt"
-+        )
-+        gate = {
-+            "passed": False,
-+            "verdict": "reject",
-+            "grade": "F",
-+            "comment": "Fix tests",
-+            "findings": ["a.py"],
-+            "rework_warning": warning,
-+            "rework_rejection_streak": 2,
-+            "rework_max_attempts": 3,
-+            "rework_remaining_attempts": 1,
-+        }
-+        cw = _format_complete_response(
-+            {"key": "KAN-1", "state": "In Progress", "gate": gate}, "KAN-1"
-+        )
-+        assert cw["rework_warning"] == warning
-+        assert cw["rework_remaining_attempts"] == 1
-+        assert cw["rework_rejection_streak"] == 2
-+        assert cw["rework_max_attempts"] == 3
-+
-+        tr = _format_transition_response(
-+            {"key": "KAN-1", "state": "In Progress", "gate": gate}, "KAN-1", "Done"
-+        )
-+        assert tr["rework_warning"] == warning
-+        assert tr["rework_remaining_attempts"] == 1
 diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
-index 67c85f510..f1a26eb6f 100644
+index 67c85f510..2d3278faa 100644
 --- a/kanban/workflows/async_gate.py
 +++ b/kanban/workflows/async_gate.py
 @@ -48,7 +48,10 @@ from kanban.workflows.gate_types import (
@@ -899,7 +1105,7 @@ index 67c85f510..f1a26eb6f 100644
      return f"{header}\n\n{capped}"
  
  
-@@ -1080,10 +1086,40 @@ class GateCoordinator:
+@@ -1080,10 +1086,38 @@ class GateCoordinator:
  
          # 4. Handle REJECT verdict
          if decision.decision == "reject":
@@ -937,14 +1143,12 @@ index 67c85f510..f1a26eb6f 100644
 +                is_tripped=is_tripped,
 +            )
 +            rework_tripped_iso = (
-+                issue.rework_tripped_at.isoformat()
-+                if issue.rework_tripped_at is not None
-+                else None
++                issue.rework_tripped_at.isoformat() if issue.rework_tripped_at is not None else None
 +            )
  
              duration_us = int(decision.latency_ms * 1000)
              reason_preview = format_reason_preview(decision.reason_markdown)
-@@ -1097,6 +1133,11 @@ class GateCoordinator:
+@@ -1097,6 +1131,11 @@ class GateCoordinator:
                  "verdict_sha256": verdict_hex,
                  "cited_files": list(decision.cited_files),
                  "grade": decision.grade,
@@ -956,7 +1160,7 @@ index 67c85f510..f1a26eb6f 100644
              }
  
              execution.status = "rejected"
-@@ -1108,6 +1149,11 @@ class GateCoordinator:
+@@ -1108,6 +1147,11 @@ class GateCoordinator:
                  "latency_ms": decision.latency_ms,
                  "cited_files": list(decision.cited_files),
                  "grade": decision.grade,
@@ -968,7 +1172,7 @@ index 67c85f510..f1a26eb6f 100644
              }
              execution.completed_at = now
  
-@@ -1126,6 +1172,7 @@ class GateCoordinator:
+@@ -1126,6 +1170,7 @@ class GateCoordinator:
                      to_name,
                      decision.reason_markdown,
                      grade=decision.grade,
@@ -976,7 +1180,7 @@ index 67c85f510..f1a26eb6f 100644
                  )
                  veto_body = (
                      f"{veto_body}\n\n"
-@@ -1171,6 +1218,11 @@ class GateCoordinator:
+@@ -1171,6 +1216,11 @@ class GateCoordinator:
                          "tool_call_count": tool_call_count,
                          "has_transcript": has_transcript,
                          "transcript_url": build_transcript_api_url(issue.id, execution.id),
@@ -988,7 +1192,7 @@ index 67c85f510..f1a26eb6f 100644
                      },
                  )
  
-@@ -1206,6 +1258,11 @@ class GateCoordinator:
+@@ -1206,6 +1256,11 @@ class GateCoordinator:
                      "latency_ms": decision.latency_ms,
                      "verdict_sha256": verdict_hex,
                      "reason_preview": reason_preview,
@@ -1000,7 +1204,7 @@ index 67c85f510..f1a26eb6f 100644
                  },
              )
  
-@@ -2249,7 +2306,7 @@ def _gate_result_from_row(
+@@ -2249,7 +2304,7 @@ def _gate_result_from_row(
              "execution_id": str(execution_id),
          }
      if status in ("approved", "rejected"):
@@ -1009,7 +1213,7 @@ index 67c85f510..f1a26eb6f 100644
              "grade": grade,
              "passed": status == "approved",
              "status": status,
-@@ -2258,6 +2315,16 @@ def _gate_result_from_row(
+@@ -2258,6 +2313,16 @@ def _gate_result_from_row(
              "findings": list(findings),
              "execution_id": str(execution_id),
          }
@@ -1140,7 +1344,7 @@ index f74bfdd0f..abeb31ce4 100644
  
              # Mutator field_updates validation and application
 diff --git a/kanban/workflows/gate_types.py b/kanban/workflows/gate_types.py
-index 585ccdccf..df108c691 100644
+index 585ccdccf..e0bf8d2e8 100644
 --- a/kanban/workflows/gate_types.py
 +++ b/kanban/workflows/gate_types.py
 @@ -13,6 +13,8 @@ if TYPE_CHECKING:
@@ -1152,7 +1356,7 @@ index 585ccdccf..df108c691 100644
  
  
  class GateEventType(StrEnum):
-@@ -80,6 +82,66 @@ def resolve_effective_gate_timeout_ms(
+@@ -80,6 +82,65 @@ def resolve_effective_gate_timeout_ms(
      return max(1000, min(MAX_GATE_TIMEOUT_MS, int(selected)))
  
  
@@ -1207,8 +1411,7 @@ index 585ccdccf..df108c691 100644
 +        return "This ticket is now locked and requires human intervention to clear"
 +    if remaining == 1:
 +        return (
-+            "This ticket will become locked, requiring human intervention, "
-+            "in 1 more failed attempt"
++            "This ticket will become locked, requiring human intervention, in 1 more failed attempt"
 +        )
 +    return (
 +        f"This ticket will become locked, requiring human intervention, "
@@ -1474,3 +1677,65 @@ index ccfb02643..024562dd1 100644
 +    assert res["rework_rejection_streak"] == 2
 +    assert res["rework_max_attempts"] == 3
 +    assert "1 more failed attempt" in res["rework_warning"]
+diff --git a/mcp/tests/agent/test_rework_breaker_mcp_mapping.py b/mcp/tests/agent/test_rework_breaker_mcp_mapping.py
+new file mode 100644
+index 000000000..8eb544661
+--- /dev/null
++++ b/mcp/tests/agent/test_rework_breaker_mcp_mapping.py
+@@ -0,0 +1,56 @@
++# Copyright 2026 Kanban Platform Contributors
++# Apache-2.0 License. See LICENSE for details.
++# ruff: noqa: D102, SLF001
++"""Unit tests for KAN-983 MCP rework breaker error mapping and warning propagation."""
++
++from __future__ import annotations
++
++from mcp.errors import McpErrorCode
++from mcp.internal_client import KanbanApiClient
++from mcp.surfaces.agent.complete_work import _format_complete_response
++from mcp.surfaces.agent.transition_ticket import _format_transition_response
++
++
++class TestMcpReworkMappingAndFormatting:
++    """Tests for MCP error code mapping and rework warning propagation."""
++
++    def test_resolve_error_code_rework_loop_limit(self) -> None:
++        assert (
++            KanbanApiClient._resolve_error_code(409, "", "REWORK_LOOP_LIMIT_EXCEEDED")
++            == McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED
++        )
++        assert (
++            KanbanApiClient._resolve_error_code(
++                409, "https://kanban.local/errors/rework-loop-limit-exceeded", ""
++            )
++            == McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED
++        )
++
++    def test_mcp_rejected_responses_include_rework_fields(self) -> None:
++        warning = (
++            "This ticket will become locked, requiring human intervention, in 1 more failed attempt"
++        )
++        gate = {
++            "passed": False,
++            "verdict": "reject",
++            "grade": "F",
++            "comment": "Fix tests",
++            "findings": ["a.py"],
++            "rework_warning": warning,
++            "rework_rejection_streak": 2,
++            "rework_max_attempts": 3,
++            "rework_remaining_attempts": 1,
++        }
++        cw = _format_complete_response(
++            {"key": "KAN-1", "state": "In Progress", "gate": gate}, "KAN-1"
++        )
++        assert cw["rework_warning"] == warning
++        assert cw["rework_remaining_attempts"] == 1
++        assert cw["rework_rejection_streak"] == 2
++        assert cw["rework_max_attempts"] == 3
++
++        tr = _format_transition_response(
++            {"key": "KAN-1", "state": "In Progress", "gate": gate}, "KAN-1", "Done"
++        )
++        assert tr["rework_warning"] == warning
++        assert tr["rework_remaining_attempts"] == 1
