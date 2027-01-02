@@ -17,3 +17,7 @@ Round-2 UI Specialist Review (KAN-925):
    - `unit-test-results.txt`: 4/4 files, 83/83 passed; 98.24% Stmts / 95.57% Branch / 99.08% Funcs / 98.89% Lines (`permissions.ts` 100%); literal `EXIT=0`.
    - `build-check.txt`: `typecheck`, `lint --max-warnings 0`, `build`, `check_no_dashes --all` all literal `EXIT=0`.
    - Minor non-blocking note: on `viewer-readonly-tablet-light.png`, the `Subscribe` button label sits slightly tight next to the Link Graph icon button.
+
+## Wave 3 UI/UX Specialist Re-Audit (81385cb6d)
+
+APPROVED - IssueOverflowMenu.test.tsx removes stray dead assertion, adds 'VIEWER literal' to fail-closed matrix, and verifies archived VIEWER with permissive editable_fields omits Copy, Archive/Unarchive, and Delete while keeping fullscreen toggle.

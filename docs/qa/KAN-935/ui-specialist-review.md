@@ -95,3 +95,7 @@ Every `file:Lstart-Lend` citation and file line total in `docs/qa/KAN-935/messag
 ---
 
 **Final UI Specialist Determination:** **APPROVED**
+
+## Wave 3 UI/UX Specialist Re-Audit (81385cb6d)
+
+APPROVED - runnerStudio.css (L195, L204) sets max-height: min(90dvh, calc(100dvh - 32px)); adminAuth.css uses height: 100dvh overflow: hidden drawer shell, inner > form scroll, pinned header/error/presets/footer, semantic tokens only (--bg-surface, --surface-overlay, --border-overlay), and equalized 36px button heights.

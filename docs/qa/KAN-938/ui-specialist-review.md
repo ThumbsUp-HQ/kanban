@@ -18,3 +18,7 @@ Visual & Source Audit (all 4 PNGs read at high resolution + Topbar.tsx/Topbar.cs
    - `docs/qa/KAN-938/unit-test-results.txt`: 9 files passed, 184 passed (184), literal `EXIT=0`.
    - `docs/qa/KAN-938/build-check.txt`: typecheck, eslint `--max-warnings 0`, vite build, `check_no_dashes`, literal `EXIT=0`.
    - Non-blocking note: at 1024x768 the scrolled `HELP & DOCS` section header peeks right above the pinned footer border; acceptable behavior for a scrollable body with sticky footer.
+
+## Wave 3 UI/UX Specialist Re-Audit (81385cb6d)
+
+APPROVED - AppShell.test.tsx (L10) and Topbar.test.tsx (L23) align comment and test title to + New Work Item.

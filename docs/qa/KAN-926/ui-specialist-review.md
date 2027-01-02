@@ -77,3 +77,7 @@ Round-3 audit of `KAN-926` at commit `9167ead8b053cdfede6eaf5b14d7da16122e2730` 
     - `dom-a11y-verification.txt` (`25` lines): `L1-L25` (`<= 25`).
     - `unit-test-results.txt` (`31` lines): `L15-L31` (`<= 31`).
     - `build-check.txt` (`31` lines): `L1-L31` (`<= 31`).
+
+## Wave 3 UI/UX Specialist Re-Audit (81385cb6d)
+
+APPROVED - AssigneesRow.tsx (L175-199) normalizes free-text assignee remove aria-label via formatHandleLabel(normalizeHandle(asg.free_text)) || 'external assignee'; AssigneesRow.test.tsx verifies @@foo -> Remove @foo and @@ -> Remove external assignee (zero @@).

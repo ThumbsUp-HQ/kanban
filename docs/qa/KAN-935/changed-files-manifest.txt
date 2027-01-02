@@ -2,12 +2,12 @@
 fa57d19cf8253a840c8b9d99a73b9b89aa8e951d73974f86353cec5bd16adf2f  kanban/web/src/features/admin-agents/agentStudio.css
 b0ec9c06c00048967b7199d00b8da35d1a94140a5c1ed5917d33964b4ee96d77  kanban/web/src/features/admin-runners/runnerStudio.css
 8dee8193494b8261483081757d202a522694ec2db54ba00e5e29ca2d97fd4cb9  kanban/web/src/features/admin-auth/adminAuth.css
-58333ae9dcefd38e4d58ed6b3f9f1c9fbdaf6e2eb520a8acda2e4b6f3e324235  kanban/web/src/features/admin-auth/AuthCardEditorDrawer.test.tsx
+cb3f50f134a95112a13ee5b4ed8b7702f271c04e2a875e53fe2fe01091bd912d  kanban/web/src/features/admin-auth/AuthCardEditorDrawer.test.tsx
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-935/api-specialist-review.md
 00dc4192705bac83fc04a91c7f9fb3623e2554d9281967bbfa90212034b0209e  docs/qa/KAN-935/build-check.txt
 ae00c9e4e83d5a15fba28c6588bfdb41aff6033ccc2256a6b3672edfc8342aad  docs/qa/KAN-935/git-diff.patch
 4d5ceeaa752b11d853f9573a4de1b72b6ffd95e845d594a36847a4755b55f38f  docs/qa/KAN-935/message-to-reality-checker.md
-6dd8f31b6a8f6f4b6d0e9b788c2a799cc2044985154273838047700833f28ac5  docs/qa/KAN-935/ui-specialist-review.md
+bcd898e5f35dbde2ba304e2ec3ad2d7dbfab4f946a0c2ac3a0b2d4c6e489bdbc  docs/qa/KAN-935/ui-specialist-review.md
 49a5f47b1d70647b92694f82011e8a2d053651c5044fb2ea81320f420a249869  docs/qa/KAN-935/unit-test-results.txt
 35d1474bccb9bb2b853bd90a402536ac8098148ff7a3cf31a459097ff29ac704  docs/qa/KAN-935/visual-telemetry.json
 a1bdf1e91ef047e1e739b4a86d11702274b632e1c8b5fad0ea2623b0ef641dac  docs/qa/KAN-935/screenshots/agent-definition-drawer-dark-desktop.png

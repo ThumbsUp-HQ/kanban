@@ -10,7 +10,7 @@ b78a35aec534053b70c1a3f96321bb394dc9181fbc0c1cb62361229debe468cc  docs/qa/KAN-93
 6da0d77744659e2423817bba320e9bc3afae88315c5fae726a86ef52eba8b6e3  docs/qa/KAN-938/screenshots/home-avatar-menu-light-1440x900.png
 da88f7eb473815cf498886f02a6eea4e9dfa76758ed93863fa108edee546790c  docs/qa/KAN-938/screenshots/home-dark-1440x900.png
 a754a5a160a4ee052a029eb247676921fc85b29b5f676d249d57a357a49eaed8  docs/qa/KAN-938/screenshots/home-light-1440x900.png
-f42f7d35c24243f63a92857a8839e8064a77b6db4c35d1dd19aa437c5ed9b0b4  docs/qa/KAN-938/ui-specialist-review.md
+762136ca9b379037c5fa2b5f244db5e53ba3a3b94e53b53e37f84e1c2c771280  docs/qa/KAN-938/ui-specialist-review.md
 5cf3cb16eca3ab2de0180606da394229797490cafadc5903362e28730b2f7776  docs/qa/KAN-938/unit-test-results.txt
 299bba6da4ceb38c5ae9f29853468a367ea888da083b2bc1caf9c4e7874603d9  kanban/web/src/app/AppShell.test.tsx
 3c7262d9ee05add6a96a1bb0f74c7c465441db1f5604113941680202af3f565d  kanban/web/src/app/Sidebar.test.tsx

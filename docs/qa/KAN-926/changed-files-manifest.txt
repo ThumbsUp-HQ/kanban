@@ -7,7 +7,7 @@ ab267f77e04b98456c5332ecea83ad056b6f9405b393b9cde97779e87f359a22  docs/qa/KAN-92
 0dae61a58039d8c44ee68ac193d2c4b1373942d25d8299234006b1b4979e60b6  docs/qa/KAN-926/screenshots/01-board-light.png
 82be2a78550076534dce552825b9f2d8bb977902ca91dee4000eba1adf300aaf  docs/qa/KAN-926/screenshots/02-drawer-kan1-dark.png
 d5b0c32ed8ad12332ba976cc8c00fdc4e09eb4430973c04ec6ec3ad08083b423  docs/qa/KAN-926/screenshots/02-drawer-kan1-light.png
-f6a6431d372177e678df68346021ea5b364f5e92c13615151a94d8a680c10498  docs/qa/KAN-926/ui-specialist-review.md
+79d72748bf460c79bf4bfb4ec930e5643d0249a3f472dd79193361bf00e60f3d  docs/qa/KAN-926/ui-specialist-review.md
 6e83876f899625f1b26c0285bea0015ae83db92cd8b0bafc6ca36b7fc7d28ef3  docs/qa/KAN-926/unit-test-results.txt
 ca8de9c585fd71ca7a80a013090caab6ff9a54e1a0d3f8169536aee16cbc5586  kanban/web/src/features/board/BoardCard.test.tsx
 c2771f5ad7bd36ccb9b7d37677361959665054038f60733f117f3ecc620da088  kanban/web/src/features/board/BoardCard.tsx
