@@ -168,11 +168,43 @@ index 55339ede5..382f3f4b4 100644
 +        _validate_resolved_node_assignees(item, set())
 +    assert exc_ft.value.code == "SECRET_DETECTED_IN_PAYLOAD", label
 +    assert exc_ft.value.field == "assignees"
+diff --git a/kanban/tests/security/test_push_protection_hardening.py b/kanban/tests/security/test_push_protection_hardening.py
+index da9447cb2..f856a1c4b 100644
+--- a/kanban/tests/security/test_push_protection_hardening.py
++++ b/kanban/tests/security/test_push_protection_hardening.py
+@@ -273,3 +273,6 @@ def test_allow_markers_restricted_to_single_line_findings() -> None:
+ def test_push_protection_performance_and_redos_sla() -> None:
+-    """2,000-char median <= 1.0 ms and 100 KiB adversarial ReDoS inputs < 50 ms."""
++    """2,000-char median <= 1.0 ms and 100 KiB adversarial ReDoS inputs < 50 ms.
++
++    Explicitly covers _RE_CONNECTION_URI*, _RE_SIGNED_URL_SECRET, and _RE_COOKIE_HEADER.
++    """
+     sample_2k = (
+@@ -297,2 +300,5 @@ def test_push_protection_performance_and_redos_sla() -> None:
+         _syn_signed_url("https://x.test", "tok" + "en", "a" + (")" * 102_400)),
++        "Cook" + "ie: " + ("a=b; " * 20_500),
++        (" " * 50_000) + "Set-Cook" + "ie" + (" " * 20_000) + ":" + ("x" * 32_400),
++        (" " * 102_400) + "Cook" + "ie: x=1",
+     ]
 diff --git a/kanban/tests/security/test_scrubber_hardening.py b/kanban/tests/security/test_scrubber_hardening.py
-index 6998d6a83..62983c1b3 100644
+index 6998d6a83..f30bb1987 100644
 --- a/kanban/tests/security/test_scrubber_hardening.py
 +++ b/kanban/tests/security/test_scrubber_hardening.py
-@@ -521 +521,29 @@ def test_split_signed_url_trailing_peels_runs_linearly(raw: str, kept: str, trai
+@@ -292,3 +292,6 @@ def test_scrub_recursive_max_depth_and_cycles_and_shared_dag() -> None:
+ def test_scrubber_performance_and_redos_sla() -> None:
+-    """2,000-char median <= 1.0 ms and 100 KiB adversarial inputs < 50 ms."""
++    """2,000-char median <= 1.0 ms and 100 KiB adversarial inputs < 50 ms.
++
++    Explicitly covers _RE_CONNECTION_URI*, _RE_SIGNED_URL_SECRET, and _RE_COOKIE_HEADER.
++    """
+     sample_2k = (
+@@ -313,2 +316,5 @@ def test_scrubber_performance_and_redos_sla() -> None:
+         _syn_signed_url("https://x.test", "tok" + "en", "a" + (")" * 102_400) + ("]" * 10_000)),
++        "Cook" + "ie: " + ("a=b; " * 20_500),
++        (" " * 50_000) + "Set-Cook" + "ie" + (" " * 20_000) + ":" + ("x" * 32_400),
++        (" " * 102_400) + "Cook" + "ie: x=1",
+     ]
+@@ -521 +527,29 @@ def test_split_signed_url_trailing_peels_runs_linearly(raw: str, kept: str, trai
      assert time.perf_counter() - start < 1.0
 +
 +
