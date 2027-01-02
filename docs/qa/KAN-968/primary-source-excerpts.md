@@ -1,131 +1,144 @@
-# KAN-968 Primary Source Excerpts
+# KAN-968 Primary Source Excerpts (Round 5)
 
-Ticket: `KAN-968` (`[SEC-RBACRLS-001]`) | Base: `348be2e544aee99a58ff67fe2ef41e95dd935326` | Single head: `p6_72_customizable_rework_breaker_bounds` (chains from `p6_71`)
+Ticket: `KAN-968` (`[SEC-RBACRLS-001]`) | Single head: `p6_72_customizable_rework_breaker_bounds` (chains from `p6_71`)
 Generated programmatically from disk (`read_text().splitlines()`, 1-indexed). Verified `EXCERPT_MISMATCHES=0`.
 See also `docs/qa/KAN-968/historical-migrations-unchanged.txt` and `docs/qa/KAN-968/force-rls-catalog.txt`.
 
-## 1. Primary Test File: `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (874 lines)
+## 1. Primary Test File: `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (947 lines)
 
 Source: `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (`L308-L336`)
 ```python
-308: async def _verify_guc_and_scope_helpers(conn: asyncpg.Connection, ids: _Ids) -> None:
-309:     """Verify app_try_parse_uuid, token scope normalization, and zero 22P02 cast failures."""
-310:     async with conn.transaction():
-311:         await conn.execute("SET LOCAL ROLE kanban_app")
-312:         # 1. app_try_parse_uuid
-313:         assert await conn.fetchval("SELECT public.app_try_parse_uuid(NULL)") is None
-314:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('')") is None
-315:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('   ')") is None
-316:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('NONE')") is None
-317:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('none')") is None
-318:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('not-a-uuid')") is None
-319:         assert (
-320:             await conn.fetchval("SELECT public.app_try_parse_uuid($1)", str(ids.ws_a)) == ids.ws_a
-321:         )
-322: 
-323:         # 2. app_current_token_scopes normalization & NONE dominance
-324:         for empty_raw in ("", "   ", "NONE", "none", "read, NONE", " , , "):
-325:             await conn.execute("SELECT set_config('app.token_scopes', $1, true)", empty_raw)
-326:             assert await conn.fetchval("SELECT public.app_current_token_scopes()") == []
-327:             assert (
-328:                 await conn.fetchval("SELECT public.app_parse_token_scope_mask($1)", empty_raw) == 0
-329:             )
-330: 
-331:         await conn.execute("SELECT set_config('app.token_scopes', ' read , , write ', true)")
-332:         assert await conn.fetchval("SELECT public.app_current_token_scopes()") == ["read", "write"]
-333: 
-334:         # 3. Malformed principal/workspace/cred/aal/mask GUCs fail closed without 22P02
-335:         await conn.execute(
-336:             "SELECT set_config('app.principal_id', 'NONE', true), "
+308: 
+309: async def _verify_guc_and_scope_helpers(conn: asyncpg.Connection, ids: _Ids) -> None:
+310:     """Verify app_try_parse_uuid, token scope normalization, and zero 22P02 cast failures."""
+311:     async with conn.transaction():
+312:         await conn.execute("SET LOCAL ROLE kanban_app")
+313:         # 1. app_try_parse_uuid
+314:         assert await conn.fetchval("SELECT public.app_try_parse_uuid(NULL)") is None
+315:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('')") is None
+316:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('   ')") is None
+317:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('NONE')") is None
+318:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('none')") is None
+319:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('not-a-uuid')") is None
+320:         assert (
+321:             await conn.fetchval("SELECT public.app_try_parse_uuid($1)", str(ids.ws_a)) == ids.ws_a
+322:         )
+323: 
+324:         # 2. app_current_token_scopes normalization & NONE dominance
+325:         for empty_raw in ("", "   ", "NONE", "none", "read, NONE", " , , "):
+326:             await conn.execute("SELECT set_config('app.token_scopes', $1, true)", empty_raw)
+327:             assert await conn.fetchval("SELECT public.app_current_token_scopes()") == []
+328:             assert (
+329:                 await conn.fetchval("SELECT public.app_parse_token_scope_mask($1)", empty_raw) == 0
+330:             )
+331: 
+332:         await conn.execute("SELECT set_config('app.token_scopes', ' read , , write ', true)")
+333:         assert await conn.fetchval("SELECT public.app_current_token_scopes()") == ["read", "write"]
+334: 
+335:         # 3. Malformed principal/workspace/cred/aal/mask GUCs fail closed without 22P02
+336:         await conn.execute(
 ```
 
-Source: `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (`L686-L727`)
+Source: `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (`L686-L740`)
 ```python
-686:             "set_config('app.token_scopes', 'session', true)",
-687:             str(ids.member_a_id),
-688:             str(ids.ws_a),
-689:         )
-690:         with pytest.raises(asyncpg.InsufficientPrivilegeError, match="CROSS_WORKSPACE"):
-691:             async with conn.transaction():
-692:                 await conn.execute(
-693:                     f"DO $$ BEGIN "
-694:                     f"PERFORM public.rebuild_effective_access_for_workspace('{ids.ws_b}'::uuid); "
-695:                     f"END $$;"
-696:                 )
-697:         with pytest.raises(asyncpg.InsufficientPrivilegeError):
-698:             async with conn.transaction():
-699:                 await conn.execute(
-700:                     "SELECT public._rebuild_effective_access_for_workspace_internal($1)",
-701:                     ids.ws_a,
-702:                 )
-703: 
-704:     # 4. Revoking SERVER_ADMIN purges stale cross-workspace allow_mask via SECDEF trigger
-705:     before_mask = await conn.fetchval(
-706:         "SELECT allow_mask FROM public.effective_resource_access "
-707:         "WHERE workspace_id = $1 AND object_id = $2 AND principal_id = $3",
-708:         ids.ws_b,
-709:         ids.issue_b1_id,
-710:         ids.sa_id,
-711:     )
-712:     assert before_mask == 255
-713:     await conn.execute(
-714:         "DELETE FROM public.role_bindings "
-715:         "WHERE workspace_id = $1 AND principal_id = $2 "
-716:         "AND role = 'SERVER_ADMIN' AND scope_type = 'server'",
-717:         ids.ws_a,
-718:         ids.sa_id,
-719:     )
-720:     after_mask = await conn.fetchval(
-721:         "SELECT allow_mask FROM public.effective_resource_access "
-722:         "WHERE workspace_id = $1 AND object_id = $2 AND principal_id = $3",
-723:         ids.ws_b,
-724:         ids.issue_b1_id,
-725:         ids.sa_id,
-726:     )
-727:     assert (after_mask or 0) == 0
+686:             "set_config('app.workspace_id', $2, true), "
+687:             "set_config('app.token_scopes', 'session', true)",
+688:             str(ids.member_a_id),
+689:             str(ids.ws_a),
+690:         )
+691:         with pytest.raises(asyncpg.InsufficientPrivilegeError, match="CROSS_WORKSPACE"):
+692:             async with conn.transaction():
+693:                 await conn.execute(
+694:                     f"DO $$ BEGIN "
+695:                     f"PERFORM public.rebuild_effective_access_for_workspace('{ids.ws_b}'::uuid); "
+696:                     f"END $$;"
+697:                 )
+698:         with pytest.raises(asyncpg.InsufficientPrivilegeError):
+699:             async with conn.transaction():
+700:                 await conn.execute(
+701:                     "SELECT public._rebuild_effective_access_for_workspace_internal($1)",
+702:                     ids.ws_a,
+703:                 )
+704: 
+705:     # 4. Revoking SERVER_ADMIN purges stale cross-workspace allow_mask via SECDEF trigger
+706:     before_mask = await conn.fetchval(
+707:         "SELECT allow_mask FROM public.effective_resource_access "
+708:         "WHERE workspace_id = $1 AND object_id = $2 AND principal_id = $3",
+709:         ids.ws_b,
+710:         ids.issue_b1_id,
+711:         ids.sa_id,
+712:     )
+713:     assert before_mask == 255
+714:     async with conn.transaction():
+715:         await conn.execute("SET LOCAL ROLE kanban_app")
+716:         await conn.execute("SELECT set_config('app.principal_id', $1, true)", str(ids.sa_id))
+717:         await conn.execute("SELECT set_config('app.workspace_id', $1, true)", str(ids.ws_a))
+718:         await conn.execute("SELECT set_config('app.aal_level', '2', true)")
+719:         await conn.execute("SELECT set_config('app.token_scopes', 'session', true)")
+720:         await conn.execute(
+721:             "DELETE FROM public.role_bindings "
+722:             "WHERE workspace_id = $1 AND principal_id = $2 "
+723:             "AND role = 'SERVER_ADMIN' AND scope_type = 'server'",
+724:             ids.ws_a,
+725:             ids.sa_id,
+726:         )
+727:     after_mask = await conn.fetchval(
+728:         "SELECT allow_mask FROM public.effective_resource_access "
+729:         "WHERE workspace_id = $1 AND object_id = $2 AND principal_id = $3",
+730:         ids.ws_b,
+731:         ids.issue_b1_id,
+732:         ids.sa_id,
+733:     )
+734:     assert (after_mask or 0) == 0
+735: 
+736: 
+737: _ACL_PARITY_FUNCS = (
+738:     "app_current_principal_id",
+739:     "app_credential_workspaces",
+740:     "app_credential_projects",
 ```
 
-Source: `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (`L776-L814`)
+Source: `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (`L789-L827`)
 ```python
-776: async def test_p6_71_harden_rls_gucs_switch_and_era_migration_lifecycle() -> None:
-777:     """Verify p6_71 upgrade from p6_70, security invariants, downgrade ACL parity, re-upgrade."""
-778:     async with MigrationHarness() as harness:
-779:         assert harness.previous_of(_REV) == _PREV_REV
-780: 
-781:         await harness.upgrade(_PREV_REV)
-782:         pre_p671_acls = await _fetch_func_acls(harness)
-783: 
-784:         await harness.upgrade(_REV)
-785:         ids = await _seed_fixtures(harness)
-786: 
-787:         conn = await asyncpg.connect(
-788:             user=harness.user, database=harness.db_name, host=harness.socket_dir
-789:         )
-790:         try:
-791:             await _verify_guc_and_scope_helpers(conn, ids)
-792:             await _verify_scopes_obo_and_system_settings(conn, ids)
-793:             await _verify_workspace_switch(conn, ids)
-794:             await _verify_scope_dominance_and_era_triggers(conn, ids)
-795:         finally:
-796:             await conn.close()
-797: 
-798:         # Downgrade cleanly back to p6_70 and verify exact pg_proc.proacl parity
-799:         await harness.downgrade(_PREV_REV)
-800:         gone_fn = await harness.fetchval(
-801:             "SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-802:             "WHERE n.nspname = 'public' AND p.proname = 'app_try_parse_uuid'"
-803:         )
-804:         assert gone_fn is None
-805:         post_down_acls = await _fetch_func_acls(harness)
-806:         assert post_down_acls == pre_p671_acls
-807: 
-808:         # Re-upgrade cleanly back to p6_71
-809:         await harness.upgrade(_REV)
-810:         back_fn = await harness.fetchval(
-811:             "SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-812:             "WHERE n.nspname = 'public' AND p.proname = 'app_try_parse_uuid'"
-813:         )
-814:         assert back_fn == "app_try_parse_uuid"
+789:         pre_p671_acls = await _fetch_func_acls(harness)
+790: 
+791:         await harness.upgrade(_REV)
+792:         ids = await _seed_fixtures(harness)
+793: 
+794:         conn = await asyncpg.connect(
+795:             user=harness.user, database=harness.db_name, host=harness.socket_dir
+796:         )
+797:         try:
+798:             await _verify_guc_and_scope_helpers(conn, ids)
+799:             await _verify_scopes_obo_and_system_settings(conn, ids)
+800:             await _verify_workspace_switch(conn, ids)
+801:             await _verify_scope_dominance_and_era_triggers(conn, ids)
+802:         finally:
+803:             await conn.close()
+804: 
+805:         # Downgrade cleanly back to p6_70 and verify exact pg_proc.proacl parity
+806:         await harness.downgrade(_PREV_REV)
+807:         gone_fn = await harness.fetchval(
+808:             "SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+809:             "WHERE n.nspname = 'public' AND p.proname = 'app_try_parse_uuid'"
+810:         )
+811:         assert gone_fn is None
+812:         post_down_acls = await _fetch_func_acls(harness)
+813:         assert post_down_acls == pre_p671_acls
+814: 
+815:         # Re-upgrade cleanly back to p6_71
+816:         await harness.upgrade(_REV)
+817:         back_fn = await harness.fetchval(
+818:             "SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+819:             "WHERE n.nspname = 'public' AND p.proname = 'app_try_parse_uuid'"
+820:         )
+821:         assert back_fn == "app_try_parse_uuid"
+822: 
+823: 
+824: async def test_rls_session_forbids_agent_runtime_inheritance_and_guards_snapshots() -> None:
+825:     """Verify kanban_agent_runtime inheritance rejection and defensive session snapshot guards."""
+826:     assert "kanban_agent_runtime" in RLSSessionFactory._FORBIDDEN_INHERITED_ROLES  # noqa: SLF001
+827: 
 ```
 
 ## 2. ERA Trigger Hardening & Stale `allow_mask` Purge (`p6_71_harden_rls_gucs_switch_and_era.up.sql`)

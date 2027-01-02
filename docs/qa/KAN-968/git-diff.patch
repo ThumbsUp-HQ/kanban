@@ -1,5 +1,5 @@
 diff --git a/database/AGENTS.md b/database/AGENTS.md
-index ade3c91ca..9faf27597 100644
+index ade3c91ca..365e3e4c5 100644
 --- a/database/AGENTS.md
 +++ b/database/AGENTS.md
 @@ -19,7 +19,7 @@ None. This is the foundational leaf module in the workspace dependency hierarchy
@@ -11,6 +11,53 @@ index ade3c91ca..9faf27597 100644
  - database.dsn: Centralized PostgreSQL and Valkey DSN builders with `*_FILE` secret-pointer resolution (`resolve_cli_database_dsn`, `resolve_tcp_dsn_from_password_file`, `resolve_valkey_url_from_acl_file`, `read_secret_file` enforcing `O_NOFOLLOW` and `MAX_SECRET_FILE_BYTES=4096`).
  - database.session: RLSContext, bind_rls_context, bind_rls_context_sync, next_rls_tx_epoch, RLSSessionFactory, create_rls_engine, monotonic `rls_tx_epoch` lifecycle tracking across top-level checkout and nested `SAVEPOINT` rollback rotation (`_after_nested_begin`, `_after_soft_rollback`, `_after_transaction_end` with dict-keyed `_rls_ended_sp_snaps` matching SQLAlchemy 2.x event ordering), and fail-closed security exceptions (RLSContextError, UnboundRLSSessionError, RLSRoleViolationError).
  - database.rls.catalog_inspector: Read-only PostgreSQL RLS governance inspector (`inspect_rls_catalog`, `RlsCatalogSnapshot`, `RlsTableSnapshot`, `RlsPolicyEntry`, `RlsRoleSnapshot`, `SecurityDefinerFuncSnapshot`, `RlsExposedViewSnapshot`, `is_pinned_safe_search_path`, `EXPECTED_RLS_GUCS`, `EXEMPT_RLS_TABLES`) excluding `kb_harness` and maintaining zero `kanban`/`mcp`/`agent` imports, paired with migration `p6_57_restrictive_rls_and_secdef_hardening` enforcing `AS RESTRICTIVE` workspace guards and `SECURITY DEFINER` `PUBLIC` revocation. Consumed by `kanban.security.lemmas.rls_prover` (catalog-only under runtime `kanban_app` in Admin REST `/api/v1/admin/security/lemmas*`, and role-aware with `SAVEPOINT` equivalence probes under `kanban_migrator`/superuser in `kanban-ctl lemmas verify --include-rls`). Unencrypted hash-chained `activity_records` events (`LEMMA_VERIFICATION_EXECUTED`, `LEMMA_POLICY_DENIED`, `LEMMA_WITNESS_VIOLATION`) store scrubbed `kb-lemma-receipt/v1` payloads (`<= 4,096` UTF-8 bytes) with zero schema changes.
+@@ -75,25 +75,46 @@ ALTER TABLE {table} FORCE ROW LEVEL SECURITY;
+ CREATE POLICY {table}_select_rls ON {table}
+     FOR SELECT USING (
+         workspace_id = app_current_workspace_id()
++        AND (
++            cardinality(app_effective_principal_set()) > 0
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        )
+     );
+ 
+ CREATE POLICY {table}_insert_rls ON {table}
+     FOR INSERT WITH CHECK (
+         workspace_id = app_current_workspace_id()
++        AND (
++            cardinality(app_effective_principal_set()) > 0
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        )
+     );
+ 
+ CREATE POLICY {table}_update_rls ON {table}
+     FOR UPDATE USING (
+         workspace_id = app_current_workspace_id()
++        AND (
++            cardinality(app_effective_principal_set()) > 0
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        )
+     ) WITH CHECK (
+         workspace_id = app_current_workspace_id()
++        AND (
++            cardinality(app_effective_principal_set()) > 0
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        )
+     );
+ 
+ CREATE POLICY {table}_delete_rls ON {table}
+     FOR DELETE USING (
+         workspace_id = app_current_workspace_id()
++        AND (
++            cardinality(app_effective_principal_set()) > 0
++            OR app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])
++        )
+     );
+ 
++REVOKE ALL ON TABLE {table} FROM PUBLIC;
+ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE {table} TO kanban_app;
+ GRANT SELECT ON TABLE {table} TO app_rls_reader;
+ ```
 diff --git a/database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql b/database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql
 new file mode 100644
 index 000000000..ad0d78ebf
@@ -3795,10 +3842,10 @@ index 3e9a6f853..1b4816957 100644
      async def verify_non_bypass_role(self) -> None:
 diff --git a/database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py b/database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py
 new file mode 100644
-index 000000000..7d4949f17
+index 000000000..b3909f08f
 --- /dev/null
 +++ b/database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py
-@@ -0,0 +1,874 @@
+@@ -0,0 +1,947 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Migration lifecycle and security verification test for p6_71_harden_rls_gucs_switch_and_era."""
@@ -3815,6 +3862,7 @@ index 000000000..7d4949f17
 +from database.session import (
 +    RLSRoleViolationError,
 +    RLSSessionFactory,
++    UnboundRLSSessionError,
 +    _after_nested_begin,
 +    _after_soft_rollback,
 +    _after_transaction_end,
@@ -4511,13 +4559,19 @@ index 000000000..7d4949f17
 +        ids.sa_id,
 +    )
 +    assert before_mask == 255
-+    await conn.execute(
-+        "DELETE FROM public.role_bindings "
-+        "WHERE workspace_id = $1 AND principal_id = $2 "
-+        "AND role = 'SERVER_ADMIN' AND scope_type = 'server'",
-+        ids.ws_a,
-+        ids.sa_id,
-+    )
++    async with conn.transaction():
++        await conn.execute("SET LOCAL ROLE kanban_app")
++        await conn.execute("SELECT set_config('app.principal_id', $1, true)", str(ids.sa_id))
++        await conn.execute("SELECT set_config('app.workspace_id', $1, true)", str(ids.ws_a))
++        await conn.execute("SELECT set_config('app.aal_level', '2', true)")
++        await conn.execute("SELECT set_config('app.token_scopes', 'session', true)")
++        await conn.execute(
++            "DELETE FROM public.role_bindings "
++            "WHERE workspace_id = $1 AND principal_id = $2 "
++            "AND role = 'SERVER_ADMIN' AND scope_type = 'server'",
++            ids.ws_a,
++            ids.sa_id,
++        )
 +    after_mask = await conn.fetchval(
 +        "SELECT allow_mask FROM public.effective_resource_access "
 +        "WHERE workspace_id = $1 AND object_id = $2 AND principal_id = $3",
@@ -4673,6 +4727,72 @@ index 000000000..7d4949f17
 +    sess_empty_dict = MagicMock()
 +    sess_empty_dict.info = {"_rls_savepoint_snapshots": {}}
 +    _after_transaction_end(sess_empty_dict, nested_tx)
++
++    # Top-level rollback (parent=None) is a no-op and factory.engine returns bound engine
++    top_tx = MagicMock()
++    top_tx.parent = None
++    _after_soft_rollback(sess_empty_dict, top_tx)
++    assert factory.engine is mock_engine
++
++
++async def _run_managed_session_raising(
++    factory: RLSSessionFactory,
++    ctx: object,
++    message: str,
++) -> None:
++    async with factory.session(ctx):  # type: ignore[arg-type]
++        raise RuntimeError(message)
++
++
++@pytest.mark.asyncio
++async def test_rls_managed_session_rollback_and_unbound_guards() -> None:
++    """Cover managed session unbound-begin rejection, exception rollback, and commit paths."""
++    from unittest.mock import patch  # noqa: PLC0415
++
++    from database.rls.context import RLSContext  # noqa: PLC0415
++
++    ctx = RLSContext(
++        principal_id=uuid.uuid4(),
++        workspace_id=uuid.uuid4(),
++        token_scopes=("session",),
++        aal_level=2,
++    )
++    captured_cb: list[object] = []
++
++    def _capture_listen(_target: object, _name: str, fn: object) -> None:
++        captured_cb.append(fn)
++
++    fake_sess = AsyncMock()
++    fake_sess.sync_session = MagicMock()
++    fake_sess.info = {}
++    fake_sess.in_transaction = MagicMock(return_value=True)
++    fake_factory = RLSSessionFactory(MagicMock())
++    fake_factory._sessionmaker = MagicMock(return_value=fake_sess)  # noqa: SLF001
++
++    with (
++        patch("sqlalchemy.event.listen", side_effect=_capture_listen),
++        patch("sqlalchemy.event.remove"),
++    ):
++        with pytest.raises(UnboundRLSSessionError):
++            async with fake_factory.session(ctx):
++                pass
++        assert len(captured_cb) == 1
++        cb = captured_cb[0]
++        assert callable(cb)
++        cb(fake_sess.sync_session, MagicMock(), None)
++
++        fake_sess.info["rls_bound"] = True
++        with pytest.raises(RuntimeError, match="boom"):
++            await _run_managed_session_raising(fake_factory, ctx, "boom")
++        fake_sess.rollback.assert_awaited()
++
++        fake_sess.info["rls_bound"] = True
++        fake_sess.in_transaction = MagicMock(return_value=False)
++        with pytest.raises(RuntimeError, match="boom2"):
++            await _run_managed_session_raising(fake_factory, ctx, "boom2")
++        fake_sess.info["rls_bound"] = True
++        async with fake_factory.session(ctx):
++            pass
 diff --git a/database/tests/test_sec_dbrls_001.py b/database/tests/test_sec_dbrls_001.py
 index 5a49b4f4e..332ab2acc 100644
 --- a/database/tests/test_sec_dbrls_001.py

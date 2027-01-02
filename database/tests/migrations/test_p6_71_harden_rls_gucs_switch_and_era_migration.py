@@ -14,6 +14,7 @@ import pytest
 from database.session import (
     RLSRoleViolationError,
     RLSSessionFactory,
+    UnboundRLSSessionError,
     _after_nested_begin,
     _after_soft_rollback,
     _after_transaction_end,
@@ -710,13 +711,19 @@ async def _verify_scope_dominance_and_era_triggers(conn: asyncpg.Connection, ids
         ids.sa_id,
     )
     assert before_mask == 255
-    await conn.execute(
-        "DELETE FROM public.role_bindings "
-        "WHERE workspace_id = $1 AND principal_id = $2 "
-        "AND role = 'SERVER_ADMIN' AND scope_type = 'server'",
-        ids.ws_a,
-        ids.sa_id,
-    )
+    async with conn.transaction():
+        await conn.execute("SET LOCAL ROLE kanban_app")
+        await conn.execute("SELECT set_config('app.principal_id', $1, true)", str(ids.sa_id))
+        await conn.execute("SELECT set_config('app.workspace_id', $1, true)", str(ids.ws_a))
+        await conn.execute("SELECT set_config('app.aal_level', '2', true)")
+        await conn.execute("SELECT set_config('app.token_scopes', 'session', true)")
+        await conn.execute(
+            "DELETE FROM public.role_bindings "
+            "WHERE workspace_id = $1 AND principal_id = $2 "
+            "AND role = 'SERVER_ADMIN' AND scope_type = 'server'",
+            ids.ws_a,
+            ids.sa_id,
+        )
     after_mask = await conn.fetchval(
         "SELECT allow_mask FROM public.effective_resource_access "
         "WHERE workspace_id = $1 AND object_id = $2 AND principal_id = $3",
@@ -872,3 +879,69 @@ async def test_rls_session_forbids_agent_runtime_inheritance_and_guards_snapshot
     sess_empty_dict = MagicMock()
     sess_empty_dict.info = {"_rls_savepoint_snapshots": {}}
     _after_transaction_end(sess_empty_dict, nested_tx)
+
+    # Top-level rollback (parent=None) is a no-op and factory.engine returns bound engine
+    top_tx = MagicMock()
+    top_tx.parent = None
+    _after_soft_rollback(sess_empty_dict, top_tx)
+    assert factory.engine is mock_engine
+
+
+async def _run_managed_session_raising(
+    factory: RLSSessionFactory,
+    ctx: object,
+    message: str,
+) -> None:
+    async with factory.session(ctx):  # type: ignore[arg-type]
+        raise RuntimeError(message)
+
+
+@pytest.mark.asyncio
+async def test_rls_managed_session_rollback_and_unbound_guards() -> None:
+    """Cover managed session unbound-begin rejection, exception rollback, and commit paths."""
+    from unittest.mock import patch  # noqa: PLC0415
+
+    from database.rls.context import RLSContext  # noqa: PLC0415
+
+    ctx = RLSContext(
+        principal_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        token_scopes=("session",),
+        aal_level=2,
+    )
+    captured_cb: list[object] = []
+
+    def _capture_listen(_target: object, _name: str, fn: object) -> None:
+        captured_cb.append(fn)
+
+    fake_sess = AsyncMock()
+    fake_sess.sync_session = MagicMock()
+    fake_sess.info = {}
+    fake_sess.in_transaction = MagicMock(return_value=True)
+    fake_factory = RLSSessionFactory(MagicMock())
+    fake_factory._sessionmaker = MagicMock(return_value=fake_sess)  # noqa: SLF001
+
+    with (
+        patch("sqlalchemy.event.listen", side_effect=_capture_listen),
+        patch("sqlalchemy.event.remove"),
+    ):
+        with pytest.raises(UnboundRLSSessionError):
+            async with fake_factory.session(ctx):
+                pass
+        assert len(captured_cb) == 1
+        cb = captured_cb[0]
+        assert callable(cb)
+        cb(fake_sess.sync_session, MagicMock(), None)
+
+        fake_sess.info["rls_bound"] = True
+        with pytest.raises(RuntimeError, match="boom"):
+            await _run_managed_session_raising(fake_factory, ctx, "boom")
+        fake_sess.rollback.assert_awaited()
+
+        fake_sess.info["rls_bound"] = True
+        fake_sess.in_transaction = MagicMock(return_value=False)
+        with pytest.raises(RuntimeError, match="boom2"):
+            await _run_managed_session_raising(fake_factory, ctx, "boom2")
+        fake_sess.info["rls_bound"] = True
+        async with fake_factory.session(ctx):
+            pass
