@@ -7,14 +7,16 @@ import uuid
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import CheckConstraint, ColumnDefault, DefaultClause, select, text
 from sqlalchemy.engine.default import DefaultDialect
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import (
     ActivityRecordKey,
     Base,
     CustomFieldDefinition,
+    DefaultWorkflowHook,
     Doc,
     EffectiveResourceAccess,
     Issue,
@@ -35,6 +37,7 @@ from database.models import (
     View,
     ViewLayout,
     WorkflowState,
+    WorkflowTransitionHook,
     Workspace,
 )
 
@@ -746,3 +749,116 @@ async def test_workflow_state_custom_emoji_roundtrip(db_session: AsyncSession) -
     reloaded = await db_session.get(WorkflowState, custom_state.id)
     assert reloaded is not None
     assert reloaded.emoji is None
+
+
+def test_rework_breaker_bounds_model_constraints() -> None:
+    """Verify rework breaker columns, defaults, and CHECK constraints on ORM models (KAN-983)."""
+    proj_table = Base.metadata.tables[Project.__tablename__]
+    proj_col = proj_table.c["default_max_rework_attempts"]
+    assert proj_col.nullable is False
+    assert isinstance(proj_col.default, ColumnDefault)
+    assert proj_col.default.arg == 3
+    assert isinstance(proj_col.server_default, DefaultClause)
+    assert str(proj_col.server_default.arg) == "3"
+    proj_checks = {
+        c.name: str(c.sqltext) for c in proj_table.constraints if isinstance(c, CheckConstraint)
+    }
+    assert "chk_projects_default_max_rework_attempts" in proj_checks
+    assert "BETWEEN 0 AND 20" in proj_checks["chk_projects_default_max_rework_attempts"]
+
+    hook_table = Base.metadata.tables[WorkflowTransitionHook.__tablename__]
+    hook_col = hook_table.c["max_rework_attempts"]
+    assert hook_col.nullable is True
+    hook_checks = {
+        c.name: str(c.sqltext) for c in hook_table.constraints if isinstance(c, CheckConstraint)
+    }
+    assert "ck_workflow_transition_hooks_max_rework" in hook_checks
+    assert "IS NULL OR" in hook_checks["ck_workflow_transition_hooks_max_rework"]
+    assert "BETWEEN 0 AND 20" in hook_checks["ck_workflow_transition_hooks_max_rework"]
+
+    tmpl_table = Base.metadata.tables[DefaultWorkflowHook.__tablename__]
+    tmpl_col = tmpl_table.c["max_rework_attempts"]
+    assert tmpl_col.nullable is False
+    assert isinstance(tmpl_col.default, ColumnDefault)
+    assert tmpl_col.default.arg == 3
+    assert isinstance(tmpl_col.server_default, DefaultClause)
+    assert str(tmpl_col.server_default.arg) == "3"
+    tmpl_checks = {
+        c.name: str(c.sqltext) for c in tmpl_table.constraints if isinstance(c, CheckConstraint)
+    }
+    assert "chk_default_workflow_hooks_max_rework" in tmpl_checks
+    assert "BETWEEN 0 AND 20" in tmpl_checks["chk_default_workflow_hooks_max_rework"]
+
+
+@pytest.mark.asyncio
+async def test_rework_breaker_bounds_roundtrip_and_constraints(db_session: AsyncSession) -> None:
+    """Verify DB round-trip and 0..20 CHECK enforcement for rework breaker bounds (KAN-983)."""
+    ws_id, _u_id, proj_id, state, _priority = await _setup_test_project_spine(db_session)
+
+    project = await db_session.get(Project, proj_id)
+    assert project is not None
+    assert project.default_max_rework_attempts == 3
+
+    for valid in (0, 20):
+        project.default_max_rework_attempts = valid
+        await db_session.flush()
+        await db_session.refresh(project)
+        assert project.default_max_rework_attempts == valid
+
+    for invalid in (-1, 21):
+        async with db_session.begin_nested():
+            project.default_max_rework_attempts = invalid
+            with pytest.raises(IntegrityError):
+                await db_session.flush()
+        await db_session.refresh(project)
+
+    hook = WorkflowTransitionHook(
+        workspace_id=ws_id,
+        project_id=proj_id,
+        name="kan983-bounds-check",
+        to_state_id=state.id,
+        hook_kind="ci_check_run",
+        sort_rank="00100",
+        manifest_sha256=hashlib.sha256(b"kan983-bounds-check").digest(),
+        max_rework_attempts=None,
+    )
+    db_session.add(hook)
+    await db_session.flush()
+    assert hook.max_rework_attempts is None
+
+    for valid_hook in (0, 20):
+        hook.max_rework_attempts = valid_hook
+        await db_session.flush()
+        await db_session.refresh(hook)
+        assert hook.max_rework_attempts == valid_hook
+
+    for invalid_hook in (-1, 21):
+        async with db_session.begin_nested():
+            hook.max_rework_attempts = invalid_hook
+            with pytest.raises(IntegrityError):
+                await db_session.flush()
+        await db_session.refresh(hook)
+
+    tmpl = DefaultWorkflowHook(
+        scope_kind="workspace",
+        workspace_id=ws_id,
+        name="kan983-tmpl-bounds-check",
+        to_state_name="Done",
+        hook_kind="builtin",
+    )
+    db_session.add(tmpl)
+    await db_session.flush()
+    assert tmpl.max_rework_attempts == 3
+
+    for valid_tmpl in (0, 20):
+        tmpl.max_rework_attempts = valid_tmpl
+        await db_session.flush()
+        await db_session.refresh(tmpl)
+        assert tmpl.max_rework_attempts == valid_tmpl
+
+    for invalid_tmpl in (-1, 21):
+        async with db_session.begin_nested():
+            tmpl.max_rework_attempts = invalid_tmpl
+            with pytest.raises(IntegrityError):
+                await db_session.flush()
+        await db_session.refresh(tmpl)
