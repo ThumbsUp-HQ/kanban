@@ -1,8 +1,19 @@
 # KAN-965 Verification Proof Packet
 
 **Ticket:** KAN-965 (`[SEC-OPSIO-001] Bound Jinja2 Report Subprocesses, Scrub Stderr, and Enforce Report API Project Scope`)
-**Branch:** `fix/kan965-r2` (proof-packet refresh on top of `main` `458811a16b1b07657126d91d6a87a3e24840cdae`)
+**Branch:** `fix/kan965-r3` (surgical proof-packet refresh on top of `348be2e544aee99a58ff67fe2ef41e95dd935326`)
 **Environment Scope:** Executed exclusively against a fresh isolated `pgvector/pgvector:pg16` Docker container (`COMPOSE_PROJECT_NAME=kan965r2`, `KB_TEST_DB_PREFIX=kan965_test`, torn down immediately after run, non-superuser `kanban_app` with `FORCE ROW LEVEL SECURITY`). Zero requests or destructive probes were issued against `k.hackedyour.info` or `192.168.1.101`.
+
+## Turn-1 First Read: `docs/qa/KAN-965/primary-source-excerpts.md` (104 lines, verbatim from disk, `EXCERPT_MISMATCHES=0`)
+
+Read `docs/qa/KAN-965/primary-source-excerpts.md` (`L1-L104`) **FIRST** to verify the two exact code+test proofs without exhausting read budget:
+
+1. **`ReportRenderBusyError` -> HTTP `503` `REPORT_RENDER_BUSY` mapping (`Retry-After: 1`):**
+   - Production: `kanban/api/v1/reports.py` (`L162-L176`, `_render_report_markdown`)
+   - Test assertion: `kanban/tests/api/test_reports_security.py` (`L526-L538`, inside `test_reports_api_busy_oversized_and_deep_ast_rejection`)
+2. **Off-event-loop dispatch of `env.parse` via `asyncio.to_thread`:**
+   - Production: `kanban/reports/sandbox.py` (`L350-L381`, `env.parse` + `validate_template_syntax_async`)
+   - Test assertion: `kanban/tests/reports/test_sandbox_hardening.py` (`L272-L293`, `test_validate_template_syntax_async_runs_off_event_loop`)
 
 ## Mandatory Test Files (Direct `repo_read_file` Targets)
 
@@ -13,8 +24,7 @@ Both mandatory test files are present at HEAD and included in `docs/qa/KAN-965/c
 - `kanban/tests/reports/test_sandbox_hardening.py` (**373 lines**) - 10 sandbox hardening unit tests covering multi-loop semaphores, saturation, cancellation process-group kill, fail-closed rlimits, stderr scrubbing, UTF-8 byte cap, AST bounds, off-loop parsing, and JSON payload bounds.
 - `kanban/tests/test_jinja_reports.py` (**930 lines**) - 28 existing Jinja report suite tests passing under `-W error`.
 
-> **Auditor Bounded-Read Note:** Read `docs/qa/KAN-965/primary-source-excerpts.md` (`L1-L78`) first for verbatim line-numbered excerpts of bounded subprocess timeout/memory, stderr scrubbing, and API project scope checks in `kanban/reports/sandbox.py` (996 lines) and `kanban/api/v1/reports.py` (1186 lines) without loading full source files.
-> Pair with the raw verbatim logs `docs/qa/KAN-965/unit-test-results.txt` (`L1-L206`, pytest summary at `L142-L206`, `EXIT=0`, `-W error`, `--cov-branch`) and `docs/qa/KAN-965/build-check.txt` (`L1-L37`, all 5 static checks `STEP_EXIT=0`, `EXIT=0`); zero `git-diff.patch` read is needed in Turn 1.
+> **Auditor Bounded-Read Note:** Pair `docs/qa/KAN-965/primary-source-excerpts.md` (`L1-L104`, 104 lines) with the raw verbatim logs `docs/qa/KAN-965/unit-test-results.txt` (`L1-L206`, pytest summary at `L142-L206`, `EXIT=0`, `-W error`, `--cov-branch`) and `docs/qa/KAN-965/build-check.txt` (`L1-L37`, all 5 static checks `STEP_EXIT=0`, `EXIT=0`); zero `git-diff.patch` read is needed in Turn 1.
 
 ## Summary of Changes
 
@@ -39,7 +49,7 @@ Both mandatory test files are present at HEAD and included in `docs/qa/KAN-965/c
 
 ## Turn-1 Primary Source Files
 
-- `docs/qa/KAN-965/primary-source-excerpts.md` (`L1-L78`, 78 lines) - verbatim line-numbered excerpts of `_get_render_semaphore`, `_apply_posix_rlimit`, `_raise_worker_failure`, `_execute_worker_subprocess`, `render_sandboxed_template_async`, `_enforce_credential_boundary`, and `_verify_issue_ids_scope`
+- `docs/qa/KAN-965/primary-source-excerpts.md` (`L1-L104`, 104 lines) - verbatim line-numbered excerpts for `ReportRenderBusyError` -> HTTP `503 REPORT_RENDER_BUSY` (`kanban/api/v1/reports.py:L162-L176`, `kanban/tests/api/test_reports_security.py:L526-L538`) and off-event-loop `env.parse` dispatch (`kanban/reports/sandbox.py:L350-L381`, `kanban/tests/reports/test_sandbox_hardening.py:L272-L293`)
 - `docs/qa/KAN-965/unit-test-results.txt` (`L1-L206`, 206 lines; pytest output `L142-L206`) - raw verbatim pytest `-W error -v --cov-branch` output with all 46 explicit test names, branch coverage table (`sandbox.py` 99%, `reports.py` 96%, `TOTAL` 97%), and literal `EXIT=0`
 - `docs/qa/KAN-965/build-check.txt` (`L1-L37`, 37 lines) - raw verbatim output for `ruff check .`, `ruff format --check .` (5100 files), `mypy` (1963 source files), `lint-imports` (2 kept / 0 broken), and `check_no_dashes --all`, each with `STEP_EXIT=0` and overall literal `EXIT=0`
 - `docs/qa/KAN-965/ui-specialist-review.md` (`L1-L1`, 1 line) - `N/A - Non-UI Ticket`
