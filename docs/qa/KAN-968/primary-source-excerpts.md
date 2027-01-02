@@ -1,11 +1,116 @@
 # KAN-968 Primary Source Excerpts
 
-Ticket: `KAN-968` (`[SEC-RBACRLS-001] Harden RLS GUC Helpers, Drop Email Auto-Merge on Workspace Switch, and Fix ERA Triggers`)
-Branch: `fix/kan968-r2` (rebased/branched from `main` at `f1a72b80c18203154e604fb7ac6e5ad353c8574b`)
-Pre-`p6_71` base commit: `047e3fcd91da437fafca33d56774a394000d7dde` (`edfc98135^`)
-Current single migration head: `p6_72_customizable_rework_breaker_bounds` (chaining from `p6_71_harden_rls_gucs_switch_and_era`)
+Ticket: `KAN-968` (`[SEC-RBACRLS-001]`) | Base `main`: `458811a16b1b07657126d91d6a87a3e24840cdae` | Single head: `p6_72_customizable_rework_breaker_bounds` (chains from `p6_71`)
 
-## 1. Historical Migrations Untouched Proof
+## 1. ERA Trigger Hardening & Stale `allow_mask` Purge (Turn-1 Compact Slice)
+
+Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`L1234-L1250`, `L1726-L1763`, `L1846-L1898`, `L2024-L2072`)
+
+```sql
+1234: CREATE OR REPLACE FUNCTION public._rebuild_effective_access_for_workspace_internal(
+1235:     p_workspace_id UUID
+1236: )
+1237: RETURNS VOID
+1238: LANGUAGE plpgsql
+1239: SECURITY DEFINER
+1240: SET search_path = pg_catalog, public, kb_auth
+1241: AS $$
+1242: BEGIN
+1243:     IF p_workspace_id IS NULL THEN
+1244:         RETURN;
+1245:     END IF;
+1246:     PERFORM pg_advisory_xact_lock(hashtextextended('era:' || p_workspace_id::text, 0));
+1247:     DELETE FROM public.effective_resource_access WHERE workspace_id = p_workspace_id;
+```
+
+```sql
+1726: CREATE OR REPLACE FUNCTION public.role_bindings_era_refresh_aiud()
+1727: RETURNS TRIGGER
+1728: LANGUAGE plpgsql
+1729: SECURITY DEFINER
+1730: SET search_path = pg_catalog, public, kb_auth
+1731: AS $$
+1732: DECLARE
+1733:     v_is_server_admin BOOLEAN := FALSE;
+1734: BEGIN
+1735:     IF TG_OP = 'DELETE' THEN
+1736:         v_is_server_admin := (OLD.scope_type = 'server' AND OLD.role::text = 'SERVER_ADMIN');
+1737:     ELSIF TG_OP = 'INSERT' THEN
+1738:         v_is_server_admin := (NEW.scope_type = 'server' AND NEW.role::text = 'SERVER_ADMIN');
+1739:     ELSE
+1740:         v_is_server_admin := (
+1741:             (OLD.scope_type = 'server' AND OLD.role::text = 'SERVER_ADMIN')
+1742:             OR (NEW.scope_type = 'server' AND NEW.role::text = 'SERVER_ADMIN')
+1743:         );
+1744:     END IF;
+1745:     IF v_is_server_admin THEN
+1746:         PERFORM public._rebuild_effective_access_for_workspace_internal(w.id)
+1747:         FROM public.workspaces w;
+1748:     ELSIF TG_OP = 'UPDATE' AND OLD.workspace_id IS DISTINCT FROM NEW.workspace_id THEN
+1749:         PERFORM public._rebuild_effective_access_for_workspace_internal(OLD.workspace_id);
+1750:         PERFORM public._rebuild_effective_access_for_workspace_internal(NEW.workspace_id);
+1751:     ELSE
+1752:         PERFORM public._rebuild_effective_access_for_workspace_internal(
+1753:             COALESCE(NEW.workspace_id, OLD.workspace_id)
+1754:         );
+1755:     END IF;
+1756:     RETURN NULL;
+1757: END;
+1758: $$;
+1759: ALTER FUNCTION public.role_bindings_era_refresh_aiud() OWNER TO kanban_migrator;
+1760: REVOKE ALL ON FUNCTION public.role_bindings_era_refresh_aiud()
+1761:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+```
+
+```sql
+-- Remaining 5 ERA triggers + 2 sync triggers (all SECURITY DEFINER, OWNER kanban_migrator,
+-- SET search_path = pg_catalog, public, kb_auth, REVOKE ALL FROM PUBLIC/runtime roles):
+1808: ALTER FUNCTION public.principals_era_refresh_au() OWNER TO kanban_migrator;
+1809: REVOKE ALL ON FUNCTION public.principals_era_refresh_au()
+1810:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+1842: ALTER FUNCTION public.principal_group_edges_era_refresh_aiud() OWNER TO kanban_migrator;
+1843: REVOKE ALL ON FUNCTION public.principal_group_edges_era_refresh_aiud()
+1844:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+1860: ALTER FUNCTION public.resource_acl_era_refresh_aiud() OWNER TO kanban_migrator;
+1861: REVOKE ALL ON FUNCTION public.resource_acl_era_refresh_aiud()
+1862:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+1878: ALTER FUNCTION public.objects_era_refresh_aiud() OWNER TO kanban_migrator;
+1879: REVOKE ALL ON FUNCTION public.objects_era_refresh_aiud()
+1880:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+1896: ALTER FUNCTION public.views_era_refresh_au() OWNER TO kanban_migrator;
+1897: REVOKE ALL ON FUNCTION public.views_era_refresh_au()
+1898:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+2024: ALTER FUNCTION public.principal_role_labels_after_sync_trg() OWNER TO kanban_migrator;
+2025: REVOKE ALL ON FUNCTION public.principal_role_labels_after_sync_trg()
+2026:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+2053: ALTER FUNCTION public.rbac_role_permissions_after_sync_trg() OWNER TO kanban_migrator;
+2054: REVOKE ALL ON FUNCTION public.rbac_role_permissions_after_sync_trg()
+2055:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+```
+
+```sql
+-- Pre-existing SECURITY DEFINER trigger functions revoked from PUBLIC/runtime roles:
+2059: REVOKE ALL ON FUNCTION public.attachments_workspace_biu()
+2060:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+2061: REVOKE ALL ON FUNCTION public.docs_spine_match_biu()
+2062:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+2063: REVOKE ALL ON FUNCTION public.issues_creator_provenance_bu()
+2064:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+2065: REVOKE ALL ON FUNCTION public.issues_validate_biu()
+2066:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+2067: REVOKE ALL ON FUNCTION public.projects_seed_defaults_ai()
+2068:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+2069: REVOKE ALL ON FUNCTION public.projects_sync_modules_feature_biu()
+2070:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+2071: REVOKE ALL ON FUNCTION public.workspace_settings_sync_modules_au()
+2072:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+```
+
+Note: Live `pg_proc` rows proving `prosecdef=t`, `proconfig`, `proowner`, and empty runtime `EXECUTE` ACLs on every trigger function above are recorded in `docs/qa/KAN-968/force-rls-catalog.txt`.
+
+## 2. Historical Migrations Untouched Proof
+
+Pre-`p6_71` base commit: `047e3fcd91da437fafca33d56774a394000d7dde` (`edfc98135^`)
 
 Command:
 ```text
@@ -23,7 +128,7 @@ Verbatim output:
 (empty output - 0 files modified, EXIT=0)
 ```
 
-## 2. `public.app_try_parse_uuid` (`IMMUTABLE PARALLEL SAFE`)
+## 3. `public.app_try_parse_uuid` (`IMMUTABLE PARALLEL SAFE`)
 
 Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`L24-L65`)
 
@@ -71,9 +176,9 @@ Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`
 64:     TO kanban_app, app_rls_reader, kb_auth_owner, kb_infra_owner, kanban_migrator;
 ```
 
-## 3. Rollback Path (`down.sql`)
+## 4. Rollback Path (`down.sql`)
 
-Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql` (`L1-L55`)
+Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql` (`L1-L54`, `L1610-L1630`)
 
 ```sql
 1: -- Copyright 2026 Kanban Platform Contributors
@@ -88,51 +193,7 @@ Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql` 
 10: AS $$
 11:     SELECT NULLIF(current_setting('app.principal_id', true), '')::uuid;
 12: $$;
-13: 
-14: CREATE OR REPLACE FUNCTION public.app_credential_workspaces()
-15: RETURNS UUID[]
-16: LANGUAGE sql
-17: STABLE PARALLEL SAFE
-18: AS $$
-19:     SELECT CASE
-20:         WHEN NULLIF(current_setting('app.credential_workspaces', true), '') IS NULL THEN NULL
-21:         WHEN NULLIF(current_setting('app.credential_workspaces', true), '') = 'NONE' THEN ARRAY[]::uuid[]
-22:         ELSE string_to_array(current_setting('app.credential_workspaces', true), ',')::uuid[]
-23:     END;
-24: $$;
-25: 
-26: CREATE OR REPLACE FUNCTION public.app_credential_projects()
-27: RETURNS UUID[]
-28: LANGUAGE sql
-29: STABLE PARALLEL SAFE
-30: AS $$
-31:     SELECT CASE
-32:         WHEN NULLIF(current_setting('app.credential_projects', true), '') IS NULL THEN NULL
-33:         WHEN NULLIF(current_setting('app.credential_projects', true), '') = 'NONE' THEN ARRAY[]::uuid[]
-34:         ELSE string_to_array(current_setting('app.credential_projects', true), ',')::uuid[]
-35:     END;
-36: $$;
-37: 
-38: CREATE OR REPLACE FUNCTION public.app_current_workspace_id()
-39: RETURNS UUID
-40: LANGUAGE sql
-41: STABLE PARALLEL SAFE
-42: AS $$
-43:     SELECT CASE
-44:         WHEN NULLIF(current_setting('app.workspace_id', true), '') IS NULL THEN NULL
-45:         WHEN NULLIF(current_setting('app.credential_workspaces', true), '') = 'NONE' THEN NULL
-46:         WHEN NULLIF(current_setting('app.credential_workspaces', true), '') IS NOT NULL
-47:              AND NOT (
-48:                  NULLIF(current_setting('app.workspace_id', true), '')::uuid
-49:                  = ANY(string_to_array(current_setting('app.credential_workspaces', true), ',')::uuid[])
-50:              )
-51:              THEN NULL
-52:         ELSE NULLIF(current_setting('app.workspace_id', true), '')::uuid
-53:     END;
-54: $$;
 ```
-
-Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql` (`L1610-L1632`)
 
 ```sql
 1610: ALTER FUNCTION public.rbac_role_permissions_after_sync_trg() OWNER TO kanban_migrator;
@@ -158,19 +219,11 @@ Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql` 
 1630: GRANT EXECUTE ON FUNCTION public.workspace_settings_sync_modules_au() TO kanban_app;
 ```
 
-## 4. `rls_prover.py` Changes
+## 5. `rls_prover.py` & `database/session.py` Changes
 
-Source: `kanban/security/lemmas/rls_prover.py` (`L1815-L1832`)
+Source: `kanban/security/lemmas/rls_prover.py` (`L1815-L1831`, `L2426-L2468`)
 
 ```python
-1815:     if "kanban_agent_runtime" in exec_roles and (fn.schema_name, fn.func_name) != (
-1816:         "public",
-1817:         "ai_provider_secret",
-1818:     ):
-1819:         violations.append(
-1820:             f"{sig}: secret-unwrap role kanban_agent_runtime granted unexpected EXECUTE"
-1821:         )
-1822:         verdict = _worst_verdict(verdict, RlsVerdict.LEAK)
 1823:     if bool(getattr(fn, "is_trigger", False)):
 1824:         runtime_trg_roles = sorted(exec_roles & _APP_TARGET_ROLES)
 1825:         if runtime_trg_roles:
@@ -182,29 +235,10 @@ Source: `kanban/security/lemmas/rls_prover.py` (`L1815-L1832`)
 1831:     return verdict, violations
 ```
 
-Source: `kanban/security/lemmas/rls_prover.py` (`L2426-L2468`)
-
 ```python
 2426:     # 13. app_try_parse_uuid & app_current_token_scopes fail-closed + narrowed SA scope redaction
-2427:     await bind_rls_context(
-2428:         session,
-2429:         RLSContext(
-2430:             principal_id=ids["server_admin_b"],
-2431:             workspace_id=ids["ws_b"],
-2432:             token_scopes=("read",),
-2433:             aal_level=2,
-2434:         ),
-2435:     )
 2436:     uuid_none = await session.scalar(text("SELECT public.app_try_parse_uuid('NONE')"))
 2437:     uuid_bad = await session.scalar(text("SELECT public.app_try_parse_uuid('not-a-uuid')"))
-2438:     sa_read_role = bool(
-2439:         await session.scalar(
-2440:             text("SELECT public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])")
-2441:         )
-2442:     )
-2443:     sa_read_salt = str(
-2444:         await session.scalar(text("SELECT fake_env_decoy_salt FROM kb_auth.system_settings_get()"))
-2445:     )
 2446:     await session.execute(text("SELECT set_config('app.token_scopes', 'NONE', true)"))
 2447:     norm_scopes = list(await session.scalar(text("SELECT public.app_current_token_scopes()")) or [])
 2448:     p671_ok = (
@@ -214,23 +248,7 @@ Source: `kanban/security/lemmas/rls_prover.py` (`L2426-L2468`)
 2452:         and sa_read_salt == ""
 2453:         and norm_scopes == []
 2454:     )
-2455:     extra.append(
-2456:         RlsEquivalenceProbeResult(
-2457:             probe_name="p6_71_try_parse_uuid_scopes_and_sa_redaction",
-2458:             passed=p671_ok,
-2459:             sql_visible=not p671_ok,
-2460:             python_has_view=False,
-2461:             detail=(
-2462:                 f"uuid_none={uuid_none} uuid_bad={uuid_bad} "
-2463:                 f"sa_read_role={sa_read_role} sa_read_salt_len={len(sa_read_salt)} "
-2464:                 f"norm_scopes={norm_scopes}"
-2465:             ),
-2466:         )
-2467:     )
-2468:     return extra
 ```
-
-## 5. `database/session.py` Forbidden Inherited Roles
 
 Source: `database/session.py` (`L187-L196`)
 

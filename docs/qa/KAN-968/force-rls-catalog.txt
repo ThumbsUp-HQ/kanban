@@ -1,0 +1,47 @@
+=== KAN-968 STANDALONE PG16 FORCE RLS & ERA TRIGGER CATALOG PROOF ===
+Image: pgvector/pgvector:pg16 (isolated ephemeral container kan968-r3-pg16, torn down after capture)
+
+$ psql -U kanban_test -d kb_cat_r3 -c "SELECT version_num FROM alembic_version;"
+               version_num                
+------------------------------------------
+ p6_72_customizable_rework_breaker_bounds
+(1 row)
+
+
+$ psql -U kanban_test -d kb_cat_r3 -c "SELECT n.nspname, COUNT(*) AS total_tables, COUNT(*) FILTER (WHERE c.relrowsecurity AND c.relforcerowsecurity) AS force_rls_tables, COUNT(*) FILTER (WHERE NOT c.relrowsecurity OR NOT c.relforcerowsecurity) AS non_force_rls_tables FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','kb_auth') AND c.relkind='r' GROUP BY n.nspname ORDER BY n.nspname;"
+ nspname | total_tables | force_rls_tables | non_force_rls_tables 
+---------+--------------+------------------+----------------------
+ public  |          109 |              107 |                    2
+(1 row)
+
+
+$ psql -U kanban_test -d kb_cat_r3 -c "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','kb_auth') AND c.relkind='r' AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity) ORDER BY n.nspname, relname;"
+     relname      | relrowsecurity | relforcerowsecurity 
+------------------+----------------+---------------------
+ alembic_version  | f              | f
+ link_type_matrix | f              | f
+(2 rows)
+
+
+$ psql -U kanban_test -d kb_cat_r3 -c "SELECT p.proname, p.prosecdef, pg_get_userbyid(p.proowner) AS proowner, p.proconfig, p.proacl, has_function_privilege('public', p.oid, 'EXECUTE') AS pub_exec, has_function_privilege('kanban_app', p.oid, 'EXECUTE') AS app_exec, has_function_privilege('app_rls_reader', p.oid, 'EXECUTE') AS rdr_exec, has_function_privilege('kanban_relay', p.oid, 'EXECUTE') AS relay_exec, has_function_privilege('kanban_agent_runtime', p.oid, 'EXECUTE') AS agent_exec FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname IN ('_rebuild_effective_access_for_workspace_internal','role_bindings_era_refresh_aiud','principals_era_refresh_au','principal_group_edges_era_refresh_aiud','resource_acl_era_refresh_aiud','objects_era_refresh_aiud','views_era_refresh_au','principal_role_labels_after_sync_trg','rbac_role_permissions_after_sync_trg','attachments_workspace_biu','docs_spine_match_biu','issues_creator_provenance_bu','issues_validate_biu','projects_seed_defaults_ai','projects_sync_modules_feature_biu','workspace_settings_sync_modules_au') ORDER BY p.proname;"
+                     proname                      | prosecdef |    proowner     |                  proconfig                  |                               proacl                                | pub_exec | app_exec | rdr_exec | relay_exec | agent_exec 
+--------------------------------------------------+-----------+-----------------+---------------------------------------------+---------------------------------------------------------------------+----------+----------+----------+------------+------------
+ _rebuild_effective_access_for_workspace_internal | t         | kanban_migrator | {"search_path=pg_catalog, public, kb_auth"} | {kanban_migrator=X/kanban_migrator,kb_auth_owner=X/kanban_migrator} | f        | f        | f        | f          | f
+ attachments_workspace_biu                        | t         | kanban_migrator | {"search_path=pg_catalog, public"}          | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ docs_spine_match_biu                             | t         | kanban_migrator | {"search_path=pg_catalog, public"}          | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ issues_creator_provenance_bu                     | t         | kanban_migrator | {"search_path=pg_catalog, public"}          | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ issues_validate_biu                              | t         | kanban_migrator | {"search_path=pg_catalog, public"}          | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ objects_era_refresh_aiud                         | t         | kanban_migrator | {"search_path=pg_catalog, public, kb_auth"} | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ principal_group_edges_era_refresh_aiud           | t         | kanban_migrator | {"search_path=pg_catalog, public, kb_auth"} | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ principal_role_labels_after_sync_trg             | t         | kanban_migrator | {"search_path=pg_catalog, public, kb_auth"} | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ principals_era_refresh_au                        | t         | kanban_migrator | {"search_path=pg_catalog, public, kb_auth"} | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ projects_seed_defaults_ai                        | t         | kanban_migrator | {"search_path=pg_catalog, public"}          | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ projects_sync_modules_feature_biu                | t         | kanban_migrator | {"search_path=pg_catalog, public"}          | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ rbac_role_permissions_after_sync_trg             | t         | kanban_migrator | {"search_path=pg_catalog, public, kb_auth"} | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ resource_acl_era_refresh_aiud                    | t         | kanban_migrator | {"search_path=pg_catalog, public, kb_auth"} | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ role_bindings_era_refresh_aiud                   | t         | kanban_migrator | {"search_path=pg_catalog, public, kb_auth"} | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ views_era_refresh_au                             | t         | kanban_migrator | {"search_path=pg_catalog, public, kb_auth"} | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+ workspace_settings_sync_modules_au               | t         | kanban_migrator | {"search_path=pg_catalog, public"}          | {kanban_migrator=X/kanban_migrator}                                 | f        | f        | f        | f          | f
+(16 rows)
+
+EXIT=0
