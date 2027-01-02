@@ -36,7 +36,7 @@ Before issuing **any** administrative read (`list`, `get`, `GET /api/v1/admin/*`
    - A `NEEDS_WORK` or `Grade: B/C/D/F` verdict proves the gate is **alive and working as designed**. Inspecting `workflow-hooks` or `agent-definitions` after a gate rejection is **prohibited**. Return to the codebase and fix the defect or `docs/qa/<TICKET_ID>/` proof packet.
 2. **Tripwire 2 - Model Custody Check (Grownup Leadership Required):**
    - *Am I running on an approved high-reasoning leadership tier (`gemini-4-carbon-*`, Claude Opus/Sonnet lead coordinator, or OpenAI high-reasoning coordinator)?*
-   - Scoped execution workers (`gemini-4-hydrogen-*`) and fast/flash-class models (`flash`, retired `neon`) **MUST NEVER** mutate live Kanban admin settings. If a worker agent loads this skill, stop immediately and escalate to the lead Carbon coordinator or the user.
+   - Scoped execution workers (`gemini-helium-*`) and fast/flash-class models (`flash`, banned `gemini-4-hydrogen-*`, retired `neon`) **MUST NEVER** mutate live Kanban admin settings. If a worker agent loads this skill, stop immediately and escalate to the lead Carbon coordinator or the user.
 3. **Tripwire 3 - Code Defect vs. Platform Liveness Counterfactual:**
    - *Would a genuinely complete ticket with passing tests, valid SHA-256 manifests, and specialist reviews ALSO fail with an HTTP `500`, `502`/`503`, connection refusal, or schema/deserialization crash right now?*
    - If the server is healthy and evaluating gates normally, there is **no** keep-alive emergency. Hands off `/mcp/admin`.

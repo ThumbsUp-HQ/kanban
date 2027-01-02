@@ -1,0 +1,8 @@
+=== ruff check ===
+All checks passed!
+=== ruff format --check ===
+1 file already formatted
+=== check_no_dashes --all ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan987-e5ed312a/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+=== reality-checker.md diff check: EMPTY ===
+=== EXIT: 0 ===

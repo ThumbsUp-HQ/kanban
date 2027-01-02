@@ -36,6 +36,10 @@ RETIRED_OR_DISALLOWED_MODELS = frozenset(
         "gemini-3.8-flash",
         "gemini-4-argon-low",
         "argon",
+        "hydrogen",
+        "gemini-4-hydrogen-low",
+        "gemini-4-hydrogen-medium",
+        "gemini-4-hydrogen-high",
     }
 )
 FORBIDDEN_UNICODE_DASHES = ("\u2014", "\u2013")
@@ -100,7 +104,12 @@ def _validate_model(meta: dict[str, Any]) -> None:
         msg = "Agent manifest must define 'model'"
         raise ManifestValidationError(msg)
     lowered = model.lower()
-    if lowered in RETIRED_OR_DISALLOWED_MODELS or "flash_3_8" in lowered or "argon" in lowered:
+    if (
+        lowered in RETIRED_OR_DISALLOWED_MODELS
+        or "flash_3_8" in lowered
+        or "argon" in lowered
+        or "hydrogen" in lowered
+    ):
         msg = f"Agent manifest uses retired or disallowed model {model!r}"
         raise ManifestValidationError(msg)
     if model != "inherit":
@@ -238,6 +247,22 @@ def test_reference_reality_checker_manifest_matches_sandbox_contract() -> None:
             "retired or disallowed model",
         ),
         (
+            _make_manifest(model="gemini-4-hydrogen-low"),
+            "retired or disallowed model",
+        ),
+        (
+            _make_manifest(model="gemini-4-hydrogen-medium"),
+            "retired or disallowed model",
+        ),
+        (
+            _make_manifest(model="gemini-4-hydrogen-high"),
+            "retired or disallowed model",
+        ),
+        (
+            _make_manifest(model="hydrogen"),
+            "retired or disallowed model",
+        ),
+        (
             _make_manifest(subagent="false"),
             "subagent: true",
         ),
@@ -268,6 +293,20 @@ def test_repo_instructions_have_no_stale_call_mcp_tool_or_forbidden_dashes() -> 
         REPO_ROOT / "tests" / "AGENTS.md",
         REPO_ROOT / "docs" / "AGENT_RUNTIME_REFERENCE.md",
         REPO_ROOT / ".agents" / "skills" / "kanban-agent-manager" / "SKILL.md",
+        REPO_ROOT
+        / ".agents"
+        / "skills"
+        / "kanban-agent-manager"
+        / "examples"
+        / "single-ticket-and-canary-swarm.md",
+        REPO_ROOT
+        / ".agents"
+        / "skills"
+        / "kanban-agent-manager"
+        / "examples"
+        / "fullstack-monorepo-wave.md",
+        REPO_ROOT / ".agents" / "skills" / "kanban-ticket" / "SKILL.md",
+        REPO_ROOT / ".agents" / "skills" / "kanban-admin" / "SKILL.md",
     ]
     manifest_files = [AGENTS_DIR / f"{name}.md" for name in EXPECTED_AGENT_NAMES]
     ref_files = [
@@ -284,3 +323,34 @@ def test_repo_instructions_have_no_stale_call_mcp_tool_or_forbidden_dashes() -> 
         assert "call_mcp_tool" not in text, f"Stale 'call_mcp_tool' reference found in {path}"
         for dash in FORBIDDEN_UNICODE_DASHES:
             assert dash not in text, f"Forbidden unicode dash {dash!r} found in {path}"
+
+
+def test_kanban_skills_use_helium_policy_and_link_examples() -> None:
+    """Verify kanban skills use Gemini Helium defaults, ban Hydrogen, and link examples."""
+    manager_dir = REPO_ROOT / ".agents" / "skills" / "kanban-agent-manager"
+    skill_md = (manager_dir / "SKILL.md").read_text(encoding="utf-8")
+    examples_dir = manager_dir / "examples"
+    expected_examples = (
+        "single-ticket-and-canary-swarm.md",
+        "fullstack-monorepo-wave.md",
+    )
+
+    assert "gemini-helium-low" in skill_md
+    assert 'Model: "Gemini Helium (Low)"' in skill_md
+    for example_name in expected_examples:
+        assert (examples_dir / example_name).is_file(), f"Missing example: {example_name}"
+        assert f"./examples/{example_name}" in skill_md, (
+            f"SKILL.md must link ./examples/{example_name}"
+        )
+
+    ticket_md = (REPO_ROOT / ".agents" / "skills" / "kanban-ticket" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert "Gemini Helium" in ticket_md
+    assert "Gemini 4 Hydrogen" not in ticket_md
+    assert "gemini-4-hydrogen-" not in ticket_md
+
+    admin_md = (REPO_ROOT / ".agents" / "skills" / "kanban-admin" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    assert "gemini-helium-*" in admin_md

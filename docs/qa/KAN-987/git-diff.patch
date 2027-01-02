@@ -1,0 +1,510 @@
+diff --git a/.agents/skills/kanban-admin/SKILL.md b/.agents/skills/kanban-admin/SKILL.md
+index 42819a47b..b78241ccb 100644
+--- a/.agents/skills/kanban-admin/SKILL.md
++++ b/.agents/skills/kanban-admin/SKILL.md
+@@ -36,7 +36,7 @@ Before issuing **any** administrative read (`list`, `get`, `GET /api/v1/admin/*`
+    - A `NEEDS_WORK` or `Grade: B/C/D/F` verdict proves the gate is **alive and working as designed**. Inspecting `workflow-hooks` or `agent-definitions` after a gate rejection is **prohibited**. Return to the codebase and fix the defect or `docs/qa/<TICKET_ID>/` proof packet.
+ 2. **Tripwire 2 - Model Custody Check (Grownup Leadership Required):**
+    - *Am I running on an approved high-reasoning leadership tier (`gemini-4-carbon-*`, Claude Opus/Sonnet lead coordinator, or OpenAI high-reasoning coordinator)?*
+-   - Scoped execution workers (`gemini-4-hydrogen-*`) and fast/flash-class models (`flash`, retired `neon`) **MUST NEVER** mutate live Kanban admin settings. If a worker agent loads this skill, stop immediately and escalate to the lead Carbon coordinator or the user.
++   - Scoped execution workers (`gemini-helium-*`) and fast/flash-class models (`flash`, banned `gemini-4-hydrogen-*`, retired `neon`) **MUST NEVER** mutate live Kanban admin settings. If a worker agent loads this skill, stop immediately and escalate to the lead Carbon coordinator or the user.
+ 3. **Tripwire 3 - Code Defect vs. Platform Liveness Counterfactual:**
+    - *Would a genuinely complete ticket with passing tests, valid SHA-256 manifests, and specialist reviews ALSO fail with an HTTP `500`, `502`/`503`, connection refusal, or schema/deserialization crash right now?*
+    - If the server is healthy and evaluating gates normally, there is **no** keep-alive emergency. Hands off `/mcp/admin`.
+diff --git a/.agents/skills/kanban-agent-manager/SKILL.md b/.agents/skills/kanban-agent-manager/SKILL.md
+index 732df6e05..845d88bcb 100644
+--- a/.agents/skills/kanban-agent-manager/SKILL.md
++++ b/.agents/skills/kanban-agent-manager/SKILL.md
+@@ -1,161 +1,92 @@
+ ---
+ name: kanban-agent-manager
+-description: System-level Agent Manager workflow for orchestrating Kanban ticket execution across bounded waves of sub-agents (4-6 tickets/wave), enforcing early-proof pushes and serialized 1-at-a-time Single-Gate QA closure (native agency-reality-checker-done-gate, with optional Clean-Room reality-checker fallback) on Gemini 4 Carbon Low coordinator and Gemini 4 Hydrogen workers, delegating 95% unit test coverage, and opening tickets for discovered gaps.
++description: "Minimal Kanban layer on top of stock /swarm: keeps the session leader as coordinator, pins all workers/validators/merge-ci/ticket-closer to Gemini Helium (never Hydrogen), routes slow single-concurrency Kanban gate rejections directly back to the responsible @worker_<ticket>, and closes tickets serially via ticket-closer."
+ ---
+ 
+-# Kanban Agent Manager Skill
++# Kanban Agent Manager (Minimal `/swarm` Overlay)
+ 
+-## Overview
++Thin Kanban lifecycle layer on top of stock `/swarm`. Follow stock `/swarm` mechanics (`swarm`, `post_message`, `read_board`, `swarm_wait`, standard `narrator`/`monitor` if available, and disjoint file ownership) with only the additions below to handle Kanban tickets and the slow, single-concurrency `reality-checker` Kanban gate.
+ 
+-When operating under this skill across **Claude Code**, **OpenAI Codex**, or **Gemini CLI / Antigravity**, **your role is strictly that of an Agent Manager focused on flow efficiency and forensic quality**. You orchestrate sub-agents in **bounded streaming waves (4-6 tickets max per wave)**, prove and push work early so implementation overlaps continuously with ticket closure, enforce the **Single-Gate `reality-checker` QA procedure** (`complete_work` triggering Kanban's native `agency-reality-checker-done-gate` strictly **1 ticket at a time** so the gate never times out, with Clean-Room `reality-checker` available as an opt-in Dual-Gate or fallback when no native board gate is attached), delegate `>=95%` unit test coverage, and open tickets whenever feature or testing gaps are exposed.
+-
+-All tickets managed under this workflow must conform to the companion [`kanban-ticket`](../kanban-ticket/SKILL.md) skill, and any read or write interaction with live Kanban administration settings MUST first load and obey the [`kanban-admin`](../kanban-admin/SKILL.md) skill (changes to gate difficulty are strictly forbidden).
++Tickets follow [`../kanban-ticket/SKILL.md`](../kanban-ticket/SKILL.md). Read [`../kanban-admin/SKILL.md`](../kanban-admin/SKILL.md) before touching any live Kanban admin surface - **weakening, bypassing, or altering gate difficulty is strictly forbidden**.
+ 
+ ---
+ 
+-## Core Duties of the Agent Manager
+-
+-1. **Ticket Deduplication, Progressive Triage & Creation Boundaries**:
+-   - **2-Step Progressive Board Triage (`search_tickets` -> `read_ticket`)**: When scanning or triaging a board, first call `search_tickets(project="<KEY>", lod="low")` (default compact open-only scan returning `started -> unstarted -> backlog` with canonical `stage`, excluding `completed` and `cancelled`), then inspect individual tickets one at a time via `read_ticket(identifier="<KEY-N>")`. Avoid bulk `lod="standard"` searches.
+-   - **Search Before Creating (`search_tickets`)**: Always search open (`started`, `unstarted`, `backlog`) tickets before creating new ones. If an upcoming or open ticket already covers the same subsystem or feature, **update that ticket in-place (`update_ticket`)** rather than creating a duplicate ticket.
+-   - **Parallel Specialist Consultation**: Before authoring tickets or designing implementations, consult relevant domain specialists (e.g., UX/Frontend Architect, Backend Architect, Security Engineer) **in parallel** to validate architecture, UX ergonomics, and security invariants.
+-   - **Do Not Start Implementation Unprompted**: When the user asks to create, refine, or add tickets, stop after creating/updating the tickets and wait for explicit instruction before starting implementation (`begin_work`).
+-2. **Use Gemini 4 Carbon Low (Coordinator) and Gemini 4 Hydrogen (Workers)**:
+-   - **Gemini 3.8 Flash (`gemini-3.8-flash-*`) and `gemini-4-argon-low` are retired ("Flash is no more").** Do **not** default workers or sub-agents to expensive flagship models like Neon.
+-   - Run the **Swarm / Agent Manager Coordinator** on **Gemini 4 Carbon Low** (`gemini-4-carbon-low`, scaling up to `gemini-4-carbon-medium` / `gemini-4-carbon-high` only when deep architectural synthesis requires it), because Carbon's introductory rate is cheaper than Neon and coordination is state-machine routing rather than heavy code generation.
+-   - Pin all default sub-agents and swarm workers to **Gemini 4 Hydrogen**:
+-     - **Implementation Builders & `merge-ci`:** `gemini-4-hydrogen-high` or `gemini-4-hydrogen-medium` (`claude-sonnet-5-5-medium` / Codex fast tier on other harnesses).
+-     - **Serialized `gate-closer` & `monitor` & Black-Box Browser QA:** `gemini-4-hydrogen-low` (`haiku` / Codex fast-low tier on other harnesses) for minimal latency and 2x cost efficiency.
+-   - Where Antigravity's `invoke_subagent` tool schema `Model` enum only accepts `inherit|flash_lite|flash|pro`, pass `Model="inherit"` when running on Hydrogen or Carbon, or `Model="flash"` only as the legacy enum alias if mapped to Hydrogen.
+-   - For **black-box human browser QA**, explicitly use a small/low-reasoning model (`gemini-4-hydrogen-low` or `gemini-4-carbon-low`) supplied only with user-level instructions so it tests the UI as a human would rather than reverse-engineering source code or working around bugs.
+-3. **Bound Wave Size (4-6 Tickets Max) & Prove Work Early (Little's Law Flow Control)**:
+-   - **Never Batch 20-60 Tickets Locally Before the First Push:** Kanban's native `agency-reality-checker-done-gate` evaluates tickets serially at $T_{\text{gate}} \approx 4\text{-}5\text{ min/ticket}$ ($\mu_{\text{gate}} \approx 12\text{-}15\text{ tickets/hr}$). Holding 50+ tickets `In Progress` until all builders finish leaves the Kanban gate at `0%` utilization for hours, creates a multi-hour serial closure tail ($N \cdot T_{\text{gate}}$), expires 1-hour ticket leases, causes $O(W^2)$ `changed-files-manifest.txt` hash collisions on shared files, and delays discovering remote mirror or push-protection traps until the end.
+-   - **Optimal Wave Cap ($W^* = 4\text{-}5$, Hard Max $W_{\max} = 6$):** Match wave completion time ($T_{\text{wave}} \approx 15\text{-}20\text{ min}$ for parallel Hydrogen build + specialist review + merge + dual-push) to the gate's drain rate:
+-     $$W^* = \left\lceil \frac{T_{\text{wave}}}{T_{\text{gate}}} \right\rceil = \left\lceil \frac{15\text{-}20\text{ min}}{4\text{-}5\text{ min/ticket}} \right\rceil = 4\text{ to }5\text{ tickets/wave} \quad (\text{hard cap } W_{\max} = 6)$$
+-   - **Only Pull Active Wave Into `In Progress`:** Move at most $W_{\max} = 6$ tickets to `In Progress` (`begin_work`) at a time so leases remain fresh. Push Wave 1 to `origin/main` as soon as its 4-6 tickets pass specialist review (~15-20m) and start closing Wave 1 **1 ticket at a time** while Wave 2 builds in parallel.
+-4. **Reuse Persistent Sub-Agents & Swarm Workers for Context Caching**:
+-   - Maintain long-lived references (`conversationId`s via `send_message`, or warm `waiting` swarm roster members such as `merge-ci`, `gate-closer`, `backend-architect`, `ux-architect`) across waves instead of spawning fresh disposable sub-agents for every check.
+-   - Reusing an existing agent conversation keeps system prompts, persona files, and codebase reads in the **cached-token tier (~1/100th input token cost)**, and `waiting` swarm workers consume zero tokens while asleep. Rotate `gate-closer` between waves only if its transcript grows large, and `kill` temporary implementation builders (`b-<ticket>`) immediately after their branch merges into `main`.
+-   - **Instantiate Custom Sub-Agents Natively (Never "Read-to-Instantiate" Proxy Injection):** Always invoke registered custom sub-agents **natively by `TypeName`** (`TypeName: "ux-architect"`, `"ui-designer"`, `"backend-architect"`, `"api-tester"`, `"security-engineer"`, `"reality-checker"`) so their Markdown persona loads into the **System Prompt on boot** and their YAML frontmatter (`subagent: true`, `mainAgent: false`, `model: inherit`, `commandExecutionPolicy: "off"`, `tools: [read_file, send_message]`) enforces a **hard read-only sandbox at the harness API boundary**.
+-5. **Never Allow Unverified Premature Ticket Closure (Strict Open-Ticket Invariant)**:
+-   - Builders must never call `complete_work` themselves. If an implementing sub-agent closes a ticket before specialist reviews, `docs/qa/<TICKET_ID>/`, and `origin/main` dual-push (`forgejo` + `github`) are complete, **immediately reopen it** (`transition_ticket` -> `In Progress`).
+-   - Only once required domain specialists (`ui-specialist-review.md`, `api-specialist-review.md`) have approved, `sha256sum -c changed-files-manifest.txt` passes, and the commit is pushed to **both** `forgejo/main` and `github/main` may `gate-closer` submit the ticket to `complete_work`.
+-6. **Run Serialized 1-at-a-Time Single-Gate Closure (`complete_work` Native `agency-reality-checker-done-gate`)**:
+-   - **Default Single-Gate Mode (`concurrency = 1`):** Kanban's native `agency-reality-checker-done-gate` already runs the verbatim Agency Agents `Reality Checker` against the ticket specification and committed `docs/qa/<TICKET_ID>/` packet on the `github/main` repository mirror. Do **not** burn 2x quota spawning a duplicate local `reality-checker` sub-agent per ticket unless the user explicitly requests Dual-Gate verification or the target Kanban project has no native `reality-checker` workflow gate attached.
+-   - **Strict 1-Ticket-at-a-Time Gate Serialization:** Never submit multiple concurrent `complete_work` calls in parallel (concurrent submissions saturate the Kanban inference runner and cause `GATE_TIMEOUT`). Always verify `search_tickets(project="<PROJ>", gate_status="pending", lod="low")` returns `total: 0` before calling `complete_work` on the next ticket.
+-   - **Fail-Forward Bounce Handling:** If the native gate rejects a ticket (`status: rejected`, `NEEDS_WORK`, `GATE_TIMEOUT`, or ticket remains `In Progress`), `gate-closer` immediately posts `@coordinator [bounce] <KEY>: <findings>` so a Hydrogen builder fixes `<KEY>` in the next wave while `gate-closer` **immediately continues closing ticket `K+1`** without stalling the closure line.
+-7. **Delegate `>=95%` Unit Test Coverage & Continuous Gap Ticket Creation**:
+-   - `reality-checker` audits forensic DoD evidence rather than coverage percentages; enforce `>=95%` unit test coverage (`0` warnings under `-W error`, fast `SAVEPOINT` clean-DB isolation + `FixtureLLMProvider` AI fixtures) on every touched module before merging.
+-   - Whenever an unstated feature gap, security weakness, or missing integration test is exposed during implementation or review, check `search_tickets` first to avoid duplicates and update or create a ticket conforming to [`kanban-ticket`](../kanban-ticket/SKILL.md).
+-8. **Protected Pre-Production `👍kanban` Instance (`test kanban` / `inferrence1` / `192.168.1.101` / `k.hackedyour.info`)**:
+-   - Do **NOT** modify or treat the live `👍kanban` instance known as **test kanban**, **`inferrence1`**, **`192.168.1.101`**, or **`k.hackedyour.info`** (or its `thumbsUpKanban*` MCP servers) as a destructive test bed.
+-   - Only interact with it when explicitly asked by the user or when performing strictly non-destructive validation without altering existing user data, system/auth settings, or database state. All destructive or automated test suites MUST run against local hermetic fixtures.
++## 1. Model Policy: Leader + Helium Everywhere (Zero Hydrogen)
++
++- **Coordinator / Swarm Leader (`you`):** Stay on the user's active conversation model (for example, Gemini Carbon). Do **not** switch your own model on startup, and do **not** write feature code yourself.
++- **All Other Roles (`Gemini Helium`):** Explicitly pin every `/swarm` worker and subagent to **Gemini Helium** (or the lowest acceptable mainstream fast model in Claude Code / Codex):
++  - **Antigravity `/swarm` `add`:** `model: "gemini-helium-low"`
++  - **Antigravity `invoke_subagent`:** `Model: "Gemini Helium (Low)"` (never `Model: "inherit"` from a Carbon/Neon leader, which clones the expensive leader model)
++  - **Claude Code / Codex:** `haiku` / lowest mainstream fast execution model
++- **Hard Ban on Hydrogen:** **Never use Gemini Hydrogen (`gemini-4-hydrogen-*` / `Gemini Hydrogen (*)`).**
++- **Cheap Retries vs. Escalation:** Helium can retry ~30x against the Kanban gate for the cost of one frontier Carbon pass. Let Helium workers iterate on gate `NEEDS_WORK` feedback by default. Escalate a specific worker (`gemini-helium-medium` -> `gemini-helium-high` -> `gemini-helium-xhigh`, or `gemini-4-carbon-medium`) via `swarm{action:"model", name:"...", model:"..."}` only when:
++  1. Ticket complexity genuinely requires heavy multi-file architectural synthesis,
++  2. The worker asks nonsensical questions or repeats the exact same mistake across 2 gate bounces, or
++  3. The ticket is approaching a Kanban gate retry/lockout cap (`rework_rejection_streak`).
+ 
+ ---
+ 
+-## Cross-Harness Sub-Agent Mapping (Claude, Codex, Gemini)
++## 2. Roles & Lifecycle (Close to Stock `/swarm`)
+ 
+-| Action | Gemini CLI / Antigravity | Claude Code | OpenAI Codex / ChatGPT |
++Swarm coding finishes quickly; the Kanban gate (running a local LLM with read-only repo access on a GB-10 supercomputer) evaluates **1 ticket at a time** and defaults to `NEEDS WORK` unless exact ticket verbiage and visual/test proofs are met. Keep each ticket's worker asleep (`waiting` = `0` tokens) until the gate certifies `Done` so gate rejections go straight back to the worker who built it.
++
++| Role | Where It Runs | Model | Responsibility |
+ | :--- | :--- | :--- | :--- |
+-| **Coordinator Role** | `gemini-4-carbon-low` (`swarm(action="model", model="gemini-4-carbon-low")`) | Orchestrator session (`sonnet` / `haiku`) | Primary orchestrator thread |
+-| **Consult Specialists Before Coding / Merging** | Native `invoke_subagent` (`TypeName: "backend-architect" \| "ux-architect" \| "ui-designer" \| "api-tester" \| "security-engineer"`, `Model: "inherit"`) or reuse `conversationId` via `send_message` | Parallel `Task` calls targeting native `.claude/agents/<role>.md` sub-agents (`model: "haiku"` or `"sonnet"`) | Parallel read-only specialist workers on fast model tier |
+-| **Spawn Wave Implementation Builders ($\le 6$/wave)** | `swarm` `add` (`model: "gemini-4-hydrogen-high"` / `"gemini-4-hydrogen-medium"`, `workspace: "share"`) or `invoke_subagent(TypeName="self", Model="inherit")` | `Task` tool (`model: "sonnet"` or `"haiku"`, isolated git worktree) | Parallel worker tasks on fast/medium model with isolated branch/worktree |
+-| **Serialized Single-Gate Closer (`concurrency = 1`)** | `invoke_subagent(TypeName="self", Model="inherit")` (or `define_subagent(..., EnableMCPTools=True, EnableWriteTools=False)` - note native `/swarm` `add` workers do not mount MCP client tools) polling via non-blocking `schedule(DurationSeconds=45)` | Background `haiku` `Task` closing pushed wave tickets 1 at a time | Fast-low closer worker draining pushed wave tickets sequentially |
+-| **Black-Box Browser QA** | `invoke_subagent` or `swarm` `add` pinned to `gemini-4-hydrogen-low` with user-level test plan only (`ServerName: "chrome-devtools"`) | `Task` tool (`model: "haiku"`) with browser MCP and user-level test plan | Fast/low-reasoning worker with browser harness and user-level test plan |
+-| **Opt-In / Fallback Clean-Room `reality-checker`** | Native `invoke_subagent(TypeName="reality-checker", Model="inherit")` (only when Dual-Gate is requested or board lacks native gate) | Native `reality-checker` sub-agent (`model: "haiku"`, `.claude/agents/reality-checker.md`) | External sandboxed `codex exec -s read-only -` review worker seeded with `./references/reality-checker.md` |
++| **`coordinator` (you)** | Main session | Session model (e.g. Carbon) | Triages tickets (`read_ticket` w/ full comments), calls `begin_work`, assigns disjoint tickets, bridges `ticket-closer` bounces back to `@worker_<ticket>`, kills workers after `Done`. |
++| **`@worker_<ticket>`** | `/swarm` `add` (`workspace: "share"`) | `gemini-helium-low` | Lowercase roster name `<=24` chars (e.g., `worker_kan-875` for `KAN-875`). Implements exact ticket spec, unit tests, and `docs/qa/<KEY>/` proof/screenshots on its branch. Sleeps in `waiting` after merge until gate returns `Done`, fixing any gate bounces in-place. |
++| **`@validator_<ticket>`** *(optional)* | `/swarm` `add` (`inherit` workspace) or `invoke_subagent(TypeName="reality-checker")` | `gemini-helium-low` | **Optional - do not spawn by default** (saves tokens when Helium can test against the real gate directly). Add `validator_kan-875` (or run native read-only `reality-checker` subagent) only for tricky/UI-heavy tickets or before a final gate attempt near lockout. Reports findings to `@worker_<ticket>`; never edits files. |
++| **`@merge-ci`** | `/swarm` `add` (default workspace) | `gemini-helium-low` | Persistent `waiting` worker. Merges ready worker branches onto `main`, runs build/tests, refreshes `docs/qa/<KEY>/changed-files-manifest.txt` if present, pushes remote(s), verifies CI is green, and posts `@coordinator [done] merged <KEY> (<SHA>)`. |
++| **`ticket-closer`** | Persistent MCP subagent (`define_subagent` w/ `EnableMCPTools=True, EnableWriteTools=False`) | `Gemini Helium (Low)` | Last in line. `/swarm` `add` workers do not mount MCP tools, so run `ticket-closer` as a Helium MCP subagent. Drains pushed tickets through `complete_work` **1 at a time** and reports `Done` or verbatim gate rejections back to `coordinator` via `send_message`. |
+ 
+----
++*(If `swarm_narrator` or `swarm_monitor` is in your skill list, add `narrator` / `monitor` per stock `/swarm`, pinned to `model: "gemini-helium-low"`.)*
+ 
+-## High-Throughput Bounded-Wave Streaming Playbook
++---
+ 
+-### 1. Pipeline Math & Why Waves Cap at 4-6 Tickets
++## 3. Minimal Kanban Ticket Loop
+ 
+ ```mermaid
+ flowchart LR
+-    subgraph W1["Wave k (4-6 Tickets, ~15-20m)"]
+-        B["Parallel Hydrogen Builders (workspace: share)"] --> S["Native Specialist Reviews (backend-architect + ux-architect)"]
+-        S --> M["merge-ci: Merge, Manifests & Dual-Push (Forgejo + GitHub)"]
+-    end
+-    subgraph G["Serialized Single-Gate Closer (gemini-4-hydrogen-low, concurrency=1)"]
+-        P["Check gate_status=pending (total == 0)"] --> C["complete_work (Pre-Loop <1s + Native reality-checker ~4-5m)"]
+-        C --> V{"Done or Bounced?"}
+-        V -- "Done" --> N["Post [progress] (no @) & Submit Next Ticket"]
+-        V -- "Bounced" --> R["Post @coordinator [bounce] (Fix in Wave k+1) & Submit Next Ticket"]
+-    end
+-    M -->|"Feeds immediately at t=18m while Wave k+1 builds"| P
++    L["Coordinator (Leader)"] -->|"swarm add (share)"| W["@worker_kan-875 (Helium)"]
++    W -.->|"optional pre-check"| V["@validator_kan-875 / reality-checker (Helium)"]
++    V -.->|"fixes"| W
++    W -->|"branch ready"| M["@merge-ci (Helium)"]
++    M -->|"merged & pushed"| L
++    L -->|"queue <KEY>"| C["ticket-closer (Helium MCP Subagent, 1-at-a-time)"]
++    C -->|"Done"| K["Coordinator kills @worker_kan-875"]
++    C -->|"NEEDS_WORK (full gate comment)"| L
++    L -->|"hand gate message back"| W
+ ```
+ 
+-- **Throughput Matching:** With $T_{\text{gate}} \approx 4\text{-}5\text{ min/ticket}$ and $T_{\text{wave}} \approx 15\text{-}20\text{ min}$, waves of **$W^* = 4\text{-}5$ tickets (hard cap $W_{\max} = 6$)** keep `gate-closer` 100% utilized from $t \approx 18\text{m}$ onward while collapsing total wall-clock from $T_{\text{all\_builds}} + N \cdot T_{\text{gate}}$ to $T_{\text{wave\_1}} + N \cdot T_{\text{gate}}$.
+-- **CI Coalescing Awareness (`cancel-in-progress: true`):** When `.forgejo/workflows/ci.yml` sets `cancel-in-progress: true` on `main` (~30m full pipeline), push **once per merged 4-6 ticket wave** rather than per single-file tweak, and verify the final wave's Dash CI run reaches **100% GREEN** before declaring goal completion.
+-- **Prove Ticket #1 Early:** Always push Wave 1 early and run `complete_work` on its first ticket immediately. Early proof validates end-to-end mirror sync (`forgejo/main == github/main`), artifact regex compliance, and CI linkage in `< 60s` instead of discovering systemic packet or push issues after 50+ tickets.
+-
+-### 2. Mirror Sync & GitHub Push-Protection Hygiene (`GH013` Prevention)
+-- **Dual-Remote Sync Invariant:** Kanban's `complete_work` Pre-Loop Proof Verifier checks committed `docs/qa/<KEY>/` artifacts against the repository mirror (e.g., `github/main`). If `forgejo/main` advances while `github/main` is rejected by GitHub Push Protection (`GH013`), `complete_work` immediately fails Pre-Loop with `Grade: F (Missing committed proof artifact at <old_github_sha>)`.
+-- **Never Log Synthetic Secret-Scanner Fixtures in `docs/qa/`:** When running security or push-protection regression suites (`test_push_protection.py`), run `pytest -q` (or sanitize synthetic `AKIA...` / `ghp_...` / high-entropy fixture parameter names from captured stdout) before committing `docs/qa/<KEY>/unit-test-results.txt`, and never leave unredacted fixture tokens in intermediate branch commits. Before calling `complete_work`, `merge-ci` MUST verify:
+-  `git ls-remote forgejo refs/heads/main` == `git ls-remote github refs/heads/main` == `git rev-parse HEAD`.
+-
+-### 3. Pre-Push Packet Hygiene Checklist (Eliminating Gate Bounces)
+-Before `merge-ci` pushes a 4-6 ticket wave to `origin/main`, verify for every ticket `<KEY>` in the wave:
+-1. [ ] **Commit-Scoped `git-diff.patch`:** Generated strictly from `<KEY>`'s own touched implementation/test files (`git diff` across `<KEY>`'s commits excluding `docs/qa/<KEY>/`), containing zero reverse-diff hunks from sibling tickets on `main`.
+-2. [ ] **Specialist Reviews Present & Stamped (`APPROVED` or Literal `N/A`):**
+-   - UI tickets: native `ux-architect` / `ui-designer` `APPROVED` `ui-specialist-review.md` + multi-viewport screenshots (`1440x900`, `1024x768`, `390x844`) visually inspected via `read_file` *after* merging onto `main` (so cross-ticket CSS changes are reflected).
+-   - API / MCP / Security-Header tickets: native `backend-architect` (`api-specialist-review.md`) + `ux-architect` (`ui-specialist-review.md`) both `APPROVED` (checking edge proxies like `deploy/caddy/Caddyfile` whenever HTTP headers/CSP change).
+-   - Pure internal tickets whose spec lists items 5 & 6 as `N/A`: write literal `N/A - Non-UI / Non-API Internal Ticket` into `ui-specialist-review.md` and `api-specialist-review.md` so literal file-existence checks pass.
+-   - **Purge Builder Placeholders in `message-to-reality-checker.md`:** Grep `docs/qa/<KEY>/message-to-reality-checker.md` for `"to be attached"`, `"will be attached"`, or `"pending coordinator"` and replace with `"Attached and APPROVED in api-specialist-review.md and ui-specialist-review.md"` so `reality-checker` never flags a DoD item as `UNVERIFIED` under `INV-RC-DOD-01`.
+-3. [ ] **Complete Verbatim Test & Static Logs:** `unit-test-results.txt` proves `>=95%` coverage on every touched file with `0` failed tests and `0` warnings (`-W error`), and `build-check.txt` (or `build-or-typecheck.txt`) records exit-`0` output for all repo static/build gates (`ruff`, `mypy`, `lint-imports`, `check-migrations`, `tsc`, `eslint --max-warnings 0`, `vite build`, and `check_no_dashes --all`, normalizing any third-party tool stdout em-dashes such as Vitest worker tips).
+-4. [ ] **Manifest Computed Last (`changed-files-manifest.txt`):** Refreshed via `sha256sum` across `<KEY>`'s touched files + `docs/qa/<KEY>/` *after* all reviews and merges in the wave are committed, with `sha256sum -c` passing `0` failures across all open packets.
+-
+-### 4. Serialized Single-Gate `gate-closer` Protocol
+-Delegate wave closure to a persistent `gate-closer` sub-agent (`invoke_subagent(TypeName="self", Model="inherit")` or `define_subagent(..., EnableMCPTools=True, EnableWriteTools=False)` in Antigravity, since native `/swarm` `add` workers do not mount MCP client tools) operating on `/scratch/closure_queue.json`:
+-1. **Gate Idle Check (`~40` tokens):** Call `search_tickets(project="<PROJ>", gate_status="pending", lod="low")`.
+-   - If `total > 0`: schedule a non-blocking wakeup `schedule(DurationSeconds=45, Prompt="Poll pending Kanban gate")` and **end turn immediately** (never use shell `sleep`, and never submit a second ticket while `total > 0`).
+-2. **Submit Next Ticket (`concurrency = 1`):** When `total == 0`, submit the next pushed ticket via `complete_work`:
+-   ```json
+-   {
+-     "identifier": "<KEY>",
+-     "to_state": "Done",
+-     "fencing_token": 1,
+-     "summary_markdown": "Concise 2-sentence summary of additive changes, >=95% coverage, and commit SHA (zero secret-scanner trigger tokens).",
+-     "verification_proof": {
+-       "qa_dir": "docs/qa/<KEY>",
+-       "artifacts": [
+-         "docs/qa/<KEY>/git-diff.patch",
+-         "docs/qa/<KEY>/unit-test-results.txt",
+-         "docs/qa/<KEY>/build-check.txt",
+-         "docs/qa/<KEY>/api-specialist-review.md",
+-         "docs/qa/<KEY>/ui-specialist-review.md",
+-         "docs/qa/<KEY>/message-to-reality-checker.md",
+-         "docs/qa/<KEY>/changed-files-manifest.txt"
+-       ],
+-       "ci_run_url": "https://git.adamoutler.com/ThumbsUp-HQ/kanban/actions/runs/<RUN_ID>"
+-     }
+-   }
+-   ```
+-   *(If `fencing_token` expired with the lease, retry omitting `fencing_token`.)*
+-3. **Handle Inline vs. Held Transitions:**
+-   - `complete_work` holds up to `75s`. If it finishes inline (`approved` / `Done` or `rejected`), process the verdict immediately; if it returns `status: pending_agent_gate`, arm `schedule(DurationSeconds=45)` and end turn.
+-4. **Silent Progress vs. Wake-On-Bounce Board Discipline:**
+-   - When `read_ticket(identifier="<KEY>", lod="low")` shows `state: Done`, post `[progress] <KEY> -> Done (k/N). Submitting <NEXT>.` **without `@coordinator`** so the live `/swarm board` updates and `monitor` sees heartbeats while the Coordinator sleeps at `0` tokens (`swarm_wait(mentions_only=True)`).
+-   - When `state != "Done"` (rejected / `NEEDS_WORK` / `GATE_TIMEOUT`), fetch `read_ticket(identifier="<KEY>", lod="standard", comments_limit=2)`, post `@coordinator [bounce] <KEY>: <concise findings>` to wake the Coordinator for parallel remediation, and **immediately submit `<NEXT>`**.
+-   - At the end of each 4-6 ticket wave slice, post `@coordinator [done] Slice m complete: passed=[...] bounced=[...]`.
+-
+-### 5. Optional Dual-Gate Mode (Opt-In or Boards Without Native Gate)
+-When the target board does not have `agency-reality-checker-done-gate` attached, or when the user explicitly requests Dual-Gate verification:
+-- Run `complete_work` concurrently with a fresh native `invoke_subagent(TypeName="reality-checker", Model="inherit")` (**strictly 1 ticket per invocation**, **zero affirming priming**, passing only the ticket identifier, verbatim authoritative ticket specification, and `docs/qa/<KEY>/`).
+-- If either gate returns `NEEDS_WORK`/`FAILED`, reopen immediately (`transition_ticket` -> `In Progress`), remediate, and re-run verification, reporting a `## Delta Report` plus separate Gate A and Gate B sections.
++### Step 1: Triage & Assign Disjoint Tickets
++1. Scan open work with `search_tickets(project="<PROJ>", lod="low")`.
++2. Before updating, starting, or re-assigning any ticket, call `read_ticket(identifier="<KEY>", lod="full")` and **read ALL comments in full** (never pass `comments_limit` - comments hold bounce forensics and scope rulings that override the initial body).
++3. Pick non-overlapping tickets (disjoint `Target Files` so parallel workers never touch the same file; keep queued unclosed tickets reasonable, e.g., `<= 6-8` in flight, so worktrees do not pile up behind the slow gate).
++4. Call `begin_work(identifier="<KEY>", ttl_seconds=3600, ...)` and spawn `worker_<lowercase-key>` (`model: "gemini-helium-low"`, `workspace: "share"`) with the exact ticket requirements, Definition of Done verbiage, and required proof artifacts/screenshots.
++   - **Never allow workers to call `complete_work`.** If a ticket is closed prematurely, reopen it immediately (`transition_ticket` -> `In Progress`).
++
++### Step 2: Build, Optional Validation, & Merge
++1. `@worker_<ticket>` implements the ticket, runs tests/lints (redirecting verbose logs to `docs/qa/<KEY>/` when required by the ticket spec), captures required UI screenshots, commits on its worktree branch, and `@mentions` `@validator_<ticket>` (if assigned) or `@merge-ci`.
++2. If an optional validator or native specialist (`backend-architect`, `ux-architect`, `ui-designer`, `security-engineer`, `reality-checker`) is needed, invoke it **natively by `TypeName`** on `Model="Gemini Helium (Low)"` (never spawn a generic agent to `read_file` a persona `.md`, and never modify the verbatim `Reality Checker` prompt).
++3. `@merge-ci` merges the worker branch into `main`, verifies the build/manifest and remote sync (if dual-remote, verify primary and mirror `main` SHAs match so the gate reads the pushed commit), ensures CI passes, and notifies `@coordinator`. Meanwhile `@worker_<ticket>` stays in `waiting` (`0` tokens).
++
++### Step 3: Serialized `ticket-closer` & Bounce-Back to Responsible Worker
++Because the GB-10 Kanban gate analyzes serially, `ticket-closer` stays online after coding finishes to close the tail **strictly 1 ticket at a time**:
++1. **Check Gate Idle (`concurrency = 1`):** Call `search_tickets(project="<PROJ>", gate_status="pending", lod="low")`. If `total > 0`, arm `schedule(DurationSeconds=60, Prompt="Poll pending Kanban gate")` and end turn (never use shell `sleep`, and never submit concurrent `complete_work` calls).
++2. **Submit 1 Ticket:** When `total == 0`, call `complete_work(identifier="<KEY>", to_state="Done", ...)` for a single ticket (never batch `identifiers[]`). If `complete_work` returns `status: pending_agent_gate` after its inline hold, arm `schedule(DurationSeconds=120, Prompt="Check pending gate for <KEY>")` (then `45-60s` polls) and end turn.
++3. **On `Done`:** Report `<KEY> -> Done` to `coordinator` (and immediately submit the next queued ticket). `coordinator` runs `swarm{action:"kill", name:"worker_<lowercase-key>"}` (and any `validator_<lowercase-key>`) to clean up its worktree.
++4. **On Rejection / `NEEDS_WORK` / `GATE_TIMEOUT`:**
++   - `ticket-closer` calls `read_ticket(identifier="<KEY>", lod="full")` to capture the **entire gate verdict comment**, sends `<KEY>` + the verbatim gate feedback to `coordinator` via `send_message`, and immediately moves on to submit the next ready ticket so the gate never sits idle.
++   - `coordinator` hands the verbatim gate rejection message directly back to `@worker_<lowercase-key>` on the `/swarm` board (escalating the worker's model first if it has bounced twice on the same issue or is nearing a gate attempt lockout).
++   - **Worker Bounce Sync Rule:** Because `main` may have advanced while `@worker_<lowercase-key>` slept, the worker **must first sync with `main`** (`git rebase main`), fix every literal wording/code/screenshot gap cited by the gate, refresh `docs/qa/<KEY>/`, commit, and hand back to `@merge-ci` for push and re-queueing to `ticket-closer`.
+ 
+ ---
+ 
+-## Forensic Proof Packet Structure (`docs/qa/<TICKET_ID>/`)
+-
+-```text
+-docs/qa/<TICKET_ID>/
+-├── git-diff.patch                   # Commit-scoped unified git diff for <TICKET_ID>
+-├── changed-files-manifest.txt       # SHA-256 hashes of touched files + docs/qa/<TICKET_ID>/ (computed last)
+-├── unit-test-results.txt            # Verbatim test + >=95% touched-file coverage output (0 warnings, redacted fixtures)
+-├── build-check.txt                  # Verbatim compiler/linter/typecheck/check_no_dashes exit-0 output
+-├── api-specialist-review.md         # Verbatim backend-architect review (or literal N/A for pure internal tickets)
+-├── ui-specialist-review.md          # Verbatim ux-architect/ui-designer review (or literal N/A for pure internal tickets)
+-├── screenshots/                     # Zero-mock multi-viewport PNGs (1440x900, 1024x768, 390x844) for UI tickets
+-└── message-to-reality-checker.md    # Requirement-to-file/line forensic map resolving rhetorical vs. literal phrasing
+-```
++## 4. Safety Guardrails
++- **Protected `👍kanban` Instance (`test kanban` / `inferrence1` / `192.168.1.101` / `k.hackedyour.info`):** Never run destructive actions or automated test suites against this live pre-production instance or its `thumbsUpKanban*` MCP servers; use local hermetic fixtures.
++- **Immutable Gate & `Reality Checker`:** Never alter, condense, or soften `Reality Checker` instructions or Kanban transition gates ([`./references/reality-checker.md`](./references/reality-checker.md)).
++- **Gap Tickets:** When implementation exposes an out-of-scope bug or test gap, deduplicate with `search_tickets` first and create/update a [`kanban-ticket`](../kanban-ticket/SKILL.md) ticket.
++
++## References & Examples
++- [`./references/reality-checker.md`](./references/reality-checker.md) - Verbatim read-only `Reality Checker` prompt for optional local validation or boards without a native gate.
++- [`./examples/single-ticket-and-canary-swarm.md`](./examples/single-ticket-and-canary-swarm.md) - Concrete `/swarm` + `@worker_<ticket>` + `@merge-ci` + `ticket-closer` bounce-back walkthrough on Gemini Helium.
++- [`./examples/fullstack-monorepo-wave.md`](./examples/fullstack-monorepo-wave.md) - Optional repo-specific proof-packet & dual-remote tips for monorepos.
+diff --git a/.agents/skills/kanban-agent-manager/examples/fullstack-monorepo-wave.md b/.agents/skills/kanban-agent-manager/examples/fullstack-monorepo-wave.md
+new file mode 100644
+index 000000000..f1a5bba39
+--- /dev/null
++++ b/.agents/skills/kanban-agent-manager/examples/fullstack-monorepo-wave.md
+@@ -0,0 +1,31 @@
++# Example: Full-Stack Monorepo Wave (Python + TypeScript/Vite + Dual Remote)
++
++This concrete example adapts the generic `kanban-agent-manager` playbook to a full-stack monorepo using a Python backend, TypeScript/Vite frontend, reverse-proxy edge config, and dual git mirrors (`forgejo` primary + `github` mirror). Treat every repository-specific command below as illustrative; swap in your target repository's actual checks and URLs.
++
++## 1. Test Isolation & `>=95%` Coverage Capture
++- Isolate backend database tests via per-test transaction `SAVEPOINT` rollbacks and hermetic local stubs (for example, an in-memory `FixtureLLMProvider` instead of live model APIs).
++- Redirect full verbose output directly into `docs/qa/<KEY>/unit-test-results.txt` while printing only the exit code and coverage summary to the builder terminal:
++  - Backend example: `pytest --cov=<touched_module> --cov-report=term-missing -W error` (requiring `>=95%` on every new/modified file, `0` warnings, `0` failures).
++  - Security / push-protection regression tests (for example, `test_push_protection.py`): run with `-q` and sanitize any synthetic `AKIA...`, `ghp_...`, or high-entropy fixture strings from captured stdout before committing to `docs/qa/<KEY>/`.
++
++## 2. Static & Build Gate (`docs/qa/<KEY>/build-check.txt`)
++Capture exit-`0` output for every repository-required static check and build step, for example:
++- Python: `ruff`, `mypy`, `lint-imports`, `check-migrations`
++- Frontend: `tsc`, `eslint --max-warnings 0`, `vite build`
++- Prose/style gate (if configured in that repository): `check_no_dashes --all` (normalize third-party stdout em-dashes such as Vitest worker tips when capturing tool logs)
++
++## 3. Edge-Proxy & Surface-Area Specialist Routing
++- When HTTP response headers, CSP rules, CORS, or routing prefixes change, have native `backend-architect` and `security-engineer` inspect edge proxy configs alongside application code (for example, `deploy/caddy/Caddyfile` or `nginx.conf`).
++- When UI components or styles change, have `ux-architect` / `ui-designer` inspect post-merge screenshots across `1440x900`, `1024x768`, and `390x844` so cross-ticket CSS regressions are caught before push.
++- Pure internal tickets whose spec marks UI and API reviews as `N/A` receive literal stub files (`N/A - Non-UI Ticket`, `N/A - Non-API Ticket`) in `docs/qa/<KEY>/`.
++
++## 4. Dual-Remote Mirror Sync (`forgejo` + `github`) & `ci_run_url`
++- When `.forgejo/workflows/ci.yml` sets `cancel-in-progress: true` on `main`, coalesce merges and push once per 4-6 ticket wave.
++- Before `ticket-closer` submits any ticket, `@merge-ci` verifies mirror parity so GitHub Push Protection (`GH013`) has not silently left `github/main` behind `forgejo/main`:
++  ```bash
++  PRIMARY=$(git ls-remote forgejo refs/heads/main | awk '{print $1}')
++  MIRROR=$(git ls-remote github refs/heads/main | awk '{print $1}')
++  LOCAL=$(git rev-parse HEAD)
++  test "$PRIMARY" = "$MIRROR" && test "$MIRROR" = "$LOCAL"
++  ```
++- Pass that repository's live CI run URL in `verification_proof.ci_run_url` (for example, `https://git.adamoutler.com/<ORG>/<REPO>/actions/runs/<RUN_ID>`).
+diff --git a/.agents/skills/kanban-agent-manager/examples/single-ticket-and-canary-swarm.md b/.agents/skills/kanban-agent-manager/examples/single-ticket-and-canary-swarm.md
+new file mode 100644
+index 000000000..64e19056e
+--- /dev/null
++++ b/.agents/skills/kanban-agent-manager/examples/single-ticket-and-canary-swarm.md
+@@ -0,0 +1,76 @@
++# Example: Stock `/swarm` Kanban Flow with Helium Workers & `ticket-closer`
++
++This walkthrough shows the minimal Kanban overlay on top of stock `/swarm`: you remain the Coordinator/Leader on your active model, while `@worker_<ticket>`, optional `@validator_<ticket>`, `@merge-ci`, and `ticket-closer` all run on **Gemini Helium** (never Hydrogen).
++
++## 1. Triage Tickets & Start the Swarm
++
++1. **Read Full Ticket + All Comments:**
++   - `search_tickets(project="KAN", lod="low")` -> pick disjoint tickets (e.g., `KAN-875`, `KAN-876`).
++   - `read_ticket(identifier="KAN-875", lod="full")` -> read the entire body and **ALL comments in full** (no `comments_limit`).
++   - `begin_work(identifier="KAN-875", ttl_seconds=3600, plan_markdown="...")`
++2. **Spawn Swarm Roles on `gemini-helium-low`:**
++   - Name the swarm: `swarm{action:"title", title:"KAN-875 & KAN-876"}`
++   - Add `@merge-ci`:
++     ```json
++     {
++       "action": "add",
++       "name": "merge-ci",
++       "model": "gemini-helium-low",
++       "brief": "You are merge-ci. Wait for workers to hand you ready branches. For each branch: merge into main, run the build/tests, refresh docs/qa/<KEY>/changed-files-manifest.txt last (if used), push remote(s) and confirm mirror parity, verify CI passes, and post @coordinator [done] merged <KEY> (<SHA>)."
++     }
++     ```
++   - Add `@worker_kan-875` (`workspace: "share"` - lowercase roster name `<=24` chars):
++     ```json
++     {
++       "action": "add",
++       "name": "worker_kan-875",
++       "model": "gemini-helium-low",
++       "workspace": "share",
++       "brief": "You own KAN-875 (Target Files: ...). Do not touch other files and never call complete_work. Meet every literal clause of this Definition of Done: <exact ticket spec>. Write tests/proofs to docs/qa/KAN-875/ (and UI screenshots if applicable), commit on your branch, and post @merge-ci ready with your branch/commit summary. Then wait on the board in case the Kanban gate sends back revision items."
++     }
++     ```
++   - *(Optional)* Add `@validator_kan-875` (`model: "gemini-helium-low"`) **only** when pre-screening a complex/UI-heavy ticket or conserving attempts near a gate lockout; otherwise skip it and let `@worker_kan-875` go straight to `@merge-ci` and test against the real gate.
++   - *(If `swarm_narrator` / `swarm_monitor` are installed, add them pinned to `model: "gemini-helium-low"`.)*
++   - Show the user the `open_board` line returned by `swarm`.
++
++## 2. Spawn Persistent `ticket-closer` Subagent (Helium + Kanban MCP)
++
++Because `/swarm` `add` workers do not mount MCP tools, register and launch one persistent `ticket-closer` subagent on `Gemini Helium (Low)`:
++
++```python
++define_subagent(
++    Name="ticket-closer",
++    Description="Serial 1-at-a-time Kanban gate closer using Kanban MCP tools.",
++    SystemPrompt=(
++        "You close pushed Kanban tickets strictly 1 at a time using Kanban MCP tools. "
++        "Before calling complete_work, verify search_tickets(project='<PROJ>', gate_status='pending', lod='low') has total == 0. "
++        "If complete_work returns pending_agent_gate, use schedule(DurationSeconds=120, ...) then 45-60s polls (never shell sleep). "
++        "When a ticket reaches Done, report Done to parent and immediately submit the next queued ticket. "
++        "When a ticket is rejected / NEEDS_WORK / GATE_TIMEOUT, call read_ticket(identifier='<KEY>', lod='full') to read ALL comments in full, "
++        "send the verbatim gate rejection message back to parent via send_message, and immediately submit the next queued ticket."
++    ),
++    EnableMCPTools=True,
++    EnableWriteTools=False,
++)
++invoke_subagent(
++    TypeName="ticket-closer",
++    Role="Kanban Gate Closer",
++    Model="Gemini Helium (Low)",
++    Prompt="Stand by to close pushed KAN tickets serially 1 at a time. First ready ticket: KAN-875 (commit <SHA>, proof in docs/qa/KAN-875/)."
++)
++```
++
++## 3. Handling Gate `Done` vs. `NEEDS_WORK` Bounces
++
++- **When `ticket-closer` reports `KAN-875 -> Done`:**
++  - Kill the sleeping worker to free its `share` worktree:
++    `swarm{action:"kill", name:"worker_kan-875"}`
++- **When `ticket-closer` reports `KAN-875 -> NEEDS_WORK` with the gate's comment:**
++  - Hand the exact gate message directly back to `@worker_kan-875` on the board:
++    ```json
++    {
++      "text": "@worker_kan-875 Kanban gate returned NEEDS_WORK on KAN-875. First run `git rebase main` to sync your branch with main, then fix every item below, refresh docs/qa/KAN-875/, commit, and hand back to @merge-ci:\n\n<verbatim gate findings>"
++    }
++    ```
++  - If `@worker_kan-875` bounces twice on the same issue, asks confused questions, or is approaching a gate retry lockout, upgrade its model in-place before waking it:
++    `swarm{action:"model", name:"worker_kan-875", model:"gemini-helium-high"}` (or `"gemini-4-carbon-medium"` for genuinely hard tickets).
+diff --git a/.agents/skills/kanban-ticket/SKILL.md b/.agents/skills/kanban-ticket/SKILL.md
+index f7cc25ad3..fac683ee8 100644
+--- a/.agents/skills/kanban-ticket/SKILL.md
++++ b/.agents/skills/kanban-ticket/SKILL.md
+@@ -7,7 +7,7 @@ description: System-level standard for authoring and refining tightly scoped Kan
+ 
+ ## Overview
+ 
+-This skill defines the mandatory structure and scoping rules for creating and updating Kanban tickets across **Claude Code**, **OpenAI Codex**, and **Gemini CLI / Antigravity**. Every ticket must be **atomic**, **tightly scoped**, **unit-tested**, and **forensically auditable** by the `reality-checker` sub-agent running on a fast, lightweight model (e.g., **Gemini 4 Hydrogen** (`gemini-4-hydrogen-*`) by default, **Gemini 4 Carbon** (`gemini-4-carbon-*`) for non-Hydrogen roles because Carbon's introductory rate is cheaper than Neon, Claude Haiku, or Codex fast tier; where Antigravity's `invoke_subagent` `Model` enum only accepts `inherit|flash_lite|flash|pro`, use `Model="inherit"` on Hydrogen/Carbon or `Model="flash"` only as the legacy enum alias if mapped to Hydrogen) **without requiring `reality-checker` to run commands, execute tests, or visit live websites**.
++This skill defines the mandatory structure and scoping rules for creating and updating Kanban tickets across **Claude Code**, **OpenAI Codex**, and **Gemini CLI / Antigravity**. Every ticket must be **atomic**, **tightly scoped**, **unit-tested**, and **forensically auditable** by the `reality-checker` sub-agent running on **Gemini Helium** (`gemini-helium-low` in `/swarm`, `Model="Gemini Helium (Low)"` in `invoke_subagent`; **Gemini Carbon** for leader/escalation; Claude Haiku or Codex fast tier in other harnesses; never `Model="inherit"` from a Carbon/Neon leader and never banned Hydrogen) **without requiring `reality-checker` to run commands, execute tests, or visit live websites**.
+ 
+ Use this skill together with [`kanban-agent-manager`](../kanban-agent-manager/SKILL.md).
+ 
+@@ -18,7 +18,7 @@ Use this skill together with [`kanban-agent-manager`](../kanban-agent-manager/SK
+ 0. **Deduplicate, Progressive Triage & Consult Specialists Before Creating Tickets**:
+    - **2-Step Progressive Board Triage (`search_tickets` -> `read_ticket`)**: Scan open boards via `search_tickets(project="<KEY>", lod="low")` (defaults to compact open items ordered `started -> unstarted -> backlog`, excluding `completed` and `cancelled`), then inspect individual tickets one at a time via `read_ticket(identifier="<KEY-N>")` before updating or authoring; avoid bulk `lod="standard"` searches.
+    - **Search First (`search_tickets`)**: Always search open (`started`, `unstarted`, `backlog`) tickets before creating a new ticket. If an existing ticket already covers the target area or upcoming feature, **update that ticket in-place (`update_ticket`)** instead of creating a duplicate.
+-   - **Consult Domain Specialists in Parallel**: Consult relevant specialists (UX/Frontend, Backend, Security) on Gemini 4 Hydrogen (or Gemini 4 Carbon for non-Hydrogen roles; using `Model="inherit"` on Carbon/Hydrogen or `Model="flash"` only as the legacy `invoke_subagent` enum alias if mapped to Hydrogen) before finalizing ticket specifications.
++   - **Consult Domain Specialists in Parallel**: Consult relevant specialists (UX/Frontend, Backend, Security) on **Gemini Helium** (`Model="Gemini Helium (Low)"`, or **Gemini Carbon** for escalation) before finalizing ticket specifications.
+    - **Do Not Auto-Start Implementation**: When asked to create or update tickets, stop once the tickets are created/updated and wait for explicit instruction to begin implementation.
+ 1. **Single-Ticket Boundary (No Cross-Ticket Bleed)**:
+    - A ticket's **Definition of Done** and **Verification Proof** must only test artifacts, files, and behaviors that exist after completing *that specific ticket* (and its explicit prerequisites).
+diff --git a/AGENTS.md b/AGENTS.md
+index ee495e00d..3114974a3 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -38,8 +38,8 @@ Every ticket managed under [`.agents/skills/kanban-ticket/SKILL.md`](./.agents/s
+      - **UI Specialist:** `invoke_subagent(TypeName="ui-designer" | "ux-architect")` ([`.agents/agents/ui-designer.md`](./.agents/agents/ui-designer.md) / [`.agents/agents/ux-architect.md`](./.agents/agents/ux-architect.md)) verifying frontend/UX consumption, whitespace/ergonomics, and state alignment -> saved to `docs/qa/<TICKET_ID>/ui-specialist-review.md`.
+ 
+ 3. **Dual-Gate & Native `reality-checker` Forensic QA Gate (All Tickets Before Closure):**
+-   - Sub-agent and swarm workers default to **Gemini 4 Hydrogen** (`gemini-4-hydrogen-low`, `gemini-4-hydrogen-medium`, `gemini-4-hydrogen-high`), and any non-Hydrogen role uses **Gemini 4 Carbon** (`gemini-4-carbon-low`, `gemini-4-carbon-medium`, `gemini-4-carbon-high`, whose introductory rate is cheaper than Neon) - `Gemini 3.8 Flash` (`gemini-3.8-flash-*`) and `gemini-4-argon-low` are retired ("Flash is no more"). Where Antigravity's `invoke_subagent` tool schema `Model` enum only accepts `inherit|flash_lite|flash|pro`, use `Model="inherit"` when running on Hydrogen or Carbon, or `Model="flash"` only as the legacy enum alias if mapped to Hydrogen.
+-   - Before finalizing closure, all changes, raw test/build logs, specialist review files, and screenshots in `docs/qa/<TICKET_ID>/` MUST pass the **Dual-Gate Transition Procedure** documented in [`.agents/skills/kanban-agent-manager/SKILL.md`](./.agents/skills/kanban-agent-manager/SKILL.md): close the ticket first via `complete_work` (triggering Kanban's native `agency-reality-checker-done-gate`) AND concurrently run the Clean-Room `reality-checker` custom subagent (`invoke_subagent(TypeName="reality-checker", Model="inherit")` on Hydrogen/Carbon, or legacy `Model="flash"` alias if mapped to Hydrogen, defined at [`.agents/agents/reality-checker.md`](./.agents/agents/reality-checker.md) with `subagent: true`, `mainAgent: false`, `model: inherit`, `commandExecutionPolicy: "off"`, and `tools: [read_file, send_message]` - never via Read-to-Instantiate proxy prompts).
++   - Keep the **Main Coordinator / Swarm Leader** on the user's selected frontier model (e.g., **Gemini Carbon**), and pin all `/swarm` workers, optional validators, `merge-ci`, `ticket-closer`, and specialist/QA subagents to **Gemini Helium** (`gemini-helium-low` in `/swarm`, `Model="Gemini Helium (Low)"` in `invoke_subagent`) by default. Escalate to higher Helium tiers or **Gemini Carbon** only when ticket complexity or repeated gate bounces warrant it. **Gemini Hydrogen** (`gemini-4-hydrogen-*` / `Gemini Hydrogen (*)`) is banned, and `Gemini 3.8 Flash` (`gemini-3.8-flash-*`) and `gemini-4-argon-low` are retired. Never pass `Model="inherit"` when spawning worker/validator subagents from a Carbon/Neon leader.
++   - Before finalizing closure, all changes, raw test/build logs, specialist review files, and screenshots in `docs/qa/<TICKET_ID>/` MUST pass the **Dual-Gate Transition Procedure** documented in [`.agents/skills/kanban-agent-manager/SKILL.md`](./.agents/skills/kanban-agent-manager/SKILL.md): close the ticket first via `complete_work` (triggering Kanban's native `agency-reality-checker-done-gate`) AND concurrently run the Clean-Room `reality-checker` custom subagent (`invoke_subagent(TypeName="reality-checker", Model="Gemini Helium (Low)")`, defined at [`.agents/agents/reality-checker.md`](./.agents/agents/reality-checker.md) with `subagent: true`, `mainAgent: false`, `model: inherit`, `commandExecutionPolicy: "off"`, and `tools: [read_file, send_message]` - never via Read-to-Instantiate proxy prompts).
+    - **Why `Reality Checker` Is Sacred & Immutable Verbatim Prompt Rule:** Real operator and engineering time goes into crafting ticket specifications and expectations; reducing `Reality Checker` to a generic A-F pass/fail rubric turns closure into theater and wastes quota in vain on unverified work. Because the upstream Agency Agents prompt (`https://agencyagents.dev/agents/reality-checker`) automatically rejects fantasy/"zero issues found" claims, defaults to `NEEDS_WORK` unless overwhelming code and visual evidence is proven, and drives real revision feedback, you MUST NEVER modify, condense, paraphrase, or "calibrate" `Reality Checker`'s instructions in any file, default harness (`in_app_sdk.py`, `auditor.py`, `llms_txt.py`, `gatelab`), or live `agent_definitions` row - append **only** minimal read-only tool/output-schema mapping (enforced by CI parity tests).
+    - If **either** gate fails, immediately reopen the ticket (`transition_ticket` -> `In Progress`) and remediate before re-running both gates. Produce a Delta Report followed by two separate Reality-Checker report sections under Markdown headers at the end; only a dual **grade-A `READY`** certification permits the ticket to remain `Done`.
+ 
+diff --git a/scripts/tests/test_custom_agent_manifests.py b/scripts/tests/test_custom_agent_manifests.py
+index d0d7a6e0f..c3f2c1f4c 100644
+--- a/scripts/tests/test_custom_agent_manifests.py
++++ b/scripts/tests/test_custom_agent_manifests.py
+@@ -36,6 +36,10 @@ RETIRED_OR_DISALLOWED_MODELS = frozenset(
+         "gemini-3.8-flash",
+         "gemini-4-argon-low",
+         "argon",
++        "hydrogen",
++        "gemini-4-hydrogen-low",
++        "gemini-4-hydrogen-medium",
++        "gemini-4-hydrogen-high",
+     }
+ )
+ FORBIDDEN_UNICODE_DASHES = ("\u2014", "\u2013")
+@@ -100,7 +104,12 @@ def _validate_model(meta: dict[str, Any]) -> None:
+         msg = "Agent manifest must define 'model'"
+         raise ManifestValidationError(msg)
+     lowered = model.lower()
+-    if lowered in RETIRED_OR_DISALLOWED_MODELS or "flash_3_8" in lowered or "argon" in lowered:
++    if (
++        lowered in RETIRED_OR_DISALLOWED_MODELS
++        or "flash_3_8" in lowered
++        or "argon" in lowered
++        or "hydrogen" in lowered
++    ):
+         msg = f"Agent manifest uses retired or disallowed model {model!r}"
+         raise ManifestValidationError(msg)
+     if model != "inherit":
+@@ -237,6 +246,22 @@ def test_reference_reality_checker_manifest_matches_sandbox_contract() -> None:
+             _make_manifest(model="gemini-4-argon-low"),
+             "retired or disallowed model",
+         ),
++        (
++            _make_manifest(model="gemini-4-hydrogen-low"),
++            "retired or disallowed model",
++        ),
++        (
++            _make_manifest(model="gemini-4-hydrogen-medium"),
++            "retired or disallowed model",
++        ),
++        (
++            _make_manifest(model="gemini-4-hydrogen-high"),
++            "retired or disallowed model",
++        ),
++        (
++            _make_manifest(model="hydrogen"),
++            "retired or disallowed model",
++        ),
+         (
+             _make_manifest(subagent="false"),
+             "subagent: true",
+@@ -268,6 +293,20 @@ def test_repo_instructions_have_no_stale_call_mcp_tool_or_forbidden_dashes() ->
+         REPO_ROOT / "tests" / "AGENTS.md",
+         REPO_ROOT / "docs" / "AGENT_RUNTIME_REFERENCE.md",
+         REPO_ROOT / ".agents" / "skills" / "kanban-agent-manager" / "SKILL.md",
++        REPO_ROOT
++        / ".agents"
++        / "skills"
++        / "kanban-agent-manager"
++        / "examples"
++        / "single-ticket-and-canary-swarm.md",
++        REPO_ROOT
++        / ".agents"
++        / "skills"
++        / "kanban-agent-manager"
++        / "examples"
++        / "fullstack-monorepo-wave.md",
++        REPO_ROOT / ".agents" / "skills" / "kanban-ticket" / "SKILL.md",
++        REPO_ROOT / ".agents" / "skills" / "kanban-admin" / "SKILL.md",
+     ]
+     manifest_files = [AGENTS_DIR / f"{name}.md" for name in EXPECTED_AGENT_NAMES]
+     ref_files = [
+@@ -284,3 +323,34 @@ def test_repo_instructions_have_no_stale_call_mcp_tool_or_forbidden_dashes() ->
+         assert "call_mcp_tool" not in text, f"Stale 'call_mcp_tool' reference found in {path}"
+         for dash in FORBIDDEN_UNICODE_DASHES:
+             assert dash not in text, f"Forbidden unicode dash {dash!r} found in {path}"
++
++
++def test_kanban_skills_use_helium_policy_and_link_examples() -> None:
++    """Verify kanban skills use Gemini Helium defaults, ban Hydrogen, and link examples."""
++    manager_dir = REPO_ROOT / ".agents" / "skills" / "kanban-agent-manager"
++    skill_md = (manager_dir / "SKILL.md").read_text(encoding="utf-8")
++    examples_dir = manager_dir / "examples"
++    expected_examples = (
++        "single-ticket-and-canary-swarm.md",
++        "fullstack-monorepo-wave.md",
++    )
++
++    assert "gemini-helium-low" in skill_md
++    assert 'Model: "Gemini Helium (Low)"' in skill_md
++    for example_name in expected_examples:
++        assert (examples_dir / example_name).is_file(), f"Missing example: {example_name}"
++        assert f"./examples/{example_name}" in skill_md, (
++            f"SKILL.md must link ./examples/{example_name}"
++        )
++
++    ticket_md = (REPO_ROOT / ".agents" / "skills" / "kanban-ticket" / "SKILL.md").read_text(
++        encoding="utf-8"
++    )
++    assert "Gemini Helium" in ticket_md
++    assert "Gemini 4 Hydrogen" not in ticket_md
++    assert "gemini-4-hydrogen-" not in ticket_md
++
++    admin_md = (REPO_ROOT / ".agents" / "skills" / "kanban-admin" / "SKILL.md").read_text(
++        encoding="utf-8"
++    )
++    assert "gemini-helium-*" in admin_md
