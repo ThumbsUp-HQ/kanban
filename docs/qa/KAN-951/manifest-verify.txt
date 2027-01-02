@@ -1,0 +1,24 @@
+docs/qa/KAN-951/api-specialist-review.md: OK
+docs/qa/KAN-951/build-check.txt: OK
+docs/qa/KAN-951/git-diff.patch: OK
+docs/qa/KAN-951/message-to-reality-checker.md: OK
+docs/qa/KAN-951/primary-source-excerpts.md: OK
+docs/qa/KAN-951/screenshots/docs-home-desktop-dark-1440x900.png: OK
+docs/qa/KAN-951/screenshots/docs-home-desktop-light-1440x900.png: OK
+docs/qa/KAN-951/screenshots/docs-mermaid-desktop-dark-1440x900.png: OK
+docs/qa/KAN-951/screenshots/docs-mermaid-desktop-light-1440x900.png: OK
+docs/qa/KAN-951/screenshots/docs-mermaid-mobile-light-390x844.png: OK
+docs/qa/KAN-951/screenshots/docs-mermaid-tablet-dark-1024x768.png: OK
+docs/qa/KAN-951/screenshots/docs-mermaid-tablet-light-1024x768.png: OK
+docs/qa/KAN-951/ui-specialist-review.md: OK
+docs/qa/KAN-951/unit-test-results.txt: OK
+docs/qa/KAN-951/visual-telemetry.json: OK
+kanban/web/src/editor/media/MediaViewport.css: OK
+kanban/web/src/editor/media/MediaViewport.test.tsx: OK
+kanban/web/src/editor/media/MediaViewport.tsx: OK
+kanban/web/src/features/docs-center/DocsCenterPage.css: OK
+kanban/web/src/features/docs-center/DocsCenterPage.tsx: OK
+kanban/web/src/features/docs-center/DocsCenter.test.tsx: OK
+kanban/web/src/features/docs-center/__tests__/DocsCenter.test.tsx: OK
+FAILED_COUNT=0
+SHA256SUM_EXIT=0

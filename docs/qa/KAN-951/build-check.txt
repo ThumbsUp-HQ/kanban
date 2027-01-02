@@ -1,10 +1,48 @@
+$ PATH=/home/adamoutler/kanban/.venv/bin:$PATH make check
+uv run ruff check .
+All checks passed!
+uv run ruff format --check .
+5116 files already formatted
+uv run mypy
+Success: no issues found in 1968 source files
+uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1741 files, 8063 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (110 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan951-d09264f8/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan951-d09264f8/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+uv run python -m database.migrations.cli check-migrations --static-only
+OK: All 139 migrations valid. Single head: p6_72_customizable_rework_breaker_bounds
+make_check_exit=0
 $ cd kanban/web && pnpm typecheck
 
 > @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan951-d09264f8/kanban/web
 > tsc -b --noEmit
 
 typecheck_exit=0
-$ cd kanban/web && npx eslint --max-warnings 0 src/editor/media/MediaViewport.tsx src/editor/media/MediaViewport.test.tsx src/features/docs-center/DocsCenterPage.tsx src/features/docs-center/__tests__/DocsCenter.test.tsx
+$ cd kanban/web && npx eslint --max-warnings 0 src/editor/media/MediaViewport.tsx src/editor/media/MediaViewport.test.tsx src/features/docs-center/DocsCenterPage.tsx src/features/docs-center/DocsCenter.test.tsx src/features/docs-center/__tests__/DocsCenter.test.tsx
 eslint_exit=0
 $ cd kanban/web && pnpm build
 
@@ -18,20 +56,13 @@ rendering chunks...
 computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
-dist/assets/index-CftePwna.css            991.55 kB │ gzip:   138.50 kB
-dist/assets/index-Cz03QhuB.js           3,776.21 kB │ gzip: 1,036.06 kB
+dist/assets/index-seGmh4OC.css            992.07 kB │ gzip:   138.57 kB
+dist/assets/index-Ab87vYta.js           3,777.22 kB │ gzip: 1,036.45 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 1.85s
+✓ built in 1.96s
 build_exit=0
-$ /home/adamoutler/kanban/.venv/bin/python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan951-d09264f8/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-check_no_dashes_exit=0
-$ /home/adamoutler/kanban/.venv/bin/python scripts/check_docs_taxonomy.py
-Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan951-d09264f8/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
-OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
-check_docs_taxonomy_exit=0
