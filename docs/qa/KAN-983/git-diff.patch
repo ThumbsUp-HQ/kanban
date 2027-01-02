@@ -762,10 +762,10 @@ index c2283f051..3d593855d 100644
          body.icon_emoji,
 diff --git a/kanban/tests/workflows/test_rework_breaker_bounds_and_warnings.py b/kanban/tests/workflows/test_rework_breaker_bounds_and_warnings.py
 new file mode 100644
-index 000000000..aeff30549
+index 000000000..07c2a3aca
 --- /dev/null
 +++ b/kanban/tests/workflows/test_rework_breaker_bounds_and_warnings.py
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,802 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: D102, FBT003
@@ -775,6 +775,12 @@ index 000000000..aeff30549
 +
 +import uuid
 +from datetime import UTC, datetime
++from types import SimpleNamespace
++from typing import TYPE_CHECKING
++from unittest.mock import AsyncMock, MagicMock, patch
++
++if TYPE_CHECKING:
++    from collections.abc import AsyncIterator
 +
 +import pytest
 +from pydantic import ValidationError
@@ -782,6 +788,7 @@ index 000000000..aeff30549
 +
 +from database.models.projects import Project
 +from database.models.workflow import DefaultWorkflowHook, WorkflowTransitionHook
++from kanban.api.problems import ProblemException
 +from kanban.api.v1.admin.default_workflow_hooks import (
 +    DefaultWorkflowHookCreateRequest,
 +    DefaultWorkflowHookUpdateRequest,
@@ -795,8 +802,10 @@ index 000000000..aeff30549
 +    StateSummary,
 +)
 +from kanban.api.v1.schemas.projects import ProjectCreate, ProjectPatch
-+from kanban.services.issues import compute_issue_etag
-+from kanban.workflows.async_gate import _gate_result_from_row, format_veto_comment
++from kanban.api.v1.workflow_hooks import update_workflow_hook
++from kanban.services.issues import compute_issue_etag, serialize_issue, serialize_issues_batch
++from kanban.workflows.async_gate import GateCoordinator, _gate_result_from_row, format_veto_comment
++from kanban.workflows.engine import TransitionEngine
 +from kanban.workflows.gate_types import (
 +    compute_rework_remaining_attempts,
 +    format_rework_countdown_warning,
@@ -805,6 +814,7 @@ index 000000000..aeff30549
 +from kanban.workflows.hooks_service import (
 +    WorkflowHookCreateRequest,
 +    WorkflowHookResponse,
++    WorkflowHookService,
 +    WorkflowHookUpdateRequest,
 +)
 +
@@ -1073,11 +1083,515 @@ index 000000000..aeff30549
 +        assert res["rework_max_attempts"] == 3
 +        assert res["rework_remaining_attempts"] == 1
 +        assert res["rework_warning"] == "1 more failed attempt"
++
++
++def _scalar_result(value: object) -> MagicMock:
++    res = MagicMock()
++    res.scalar_one_or_none.return_value = value
++    res.scalar_one.return_value = value
++    return res
++
++
++class TestTimeoutAndSystemErrorNeverIncrementBreaker:
++    """Blocking #1 proof: timeouts and system errors never increment streak or emit warnings."""
++
++    @pytest.mark.asyncio
++    @pytest.mark.parametrize(
++        ("code", "expected_status", "expected_kind", "expected_sys_err"),
++        [
++            ("GATE_TIMEOUT", "timed_out", "timeout", False),
++            ("AGENT_RUNTIME_ERROR", "rejected", "system_error", True),
++        ],
++    )
++    async def test_record_failure_timeout_and_system_error_do_not_increment_or_warn(
++        self,
++        code: str,
++        expected_status: str,
++        expected_kind: str,
++        expected_sys_err: bool,  # noqa: FBT001
++    ) -> None:
++        ws_id = uuid.uuid4()
++        proj_id = uuid.uuid4()
++        issue_id = uuid.uuid4()
++        hook_id = uuid.uuid4()
++        exec_id = uuid.uuid4()
++        from_state_id = uuid.uuid4()
++        to_state_id = uuid.uuid4()
++        principal_id = uuid.uuid4()
++        now = datetime.now(UTC)
++
++        execution = SimpleNamespace(
++            id=exec_id,
++            workspace_id=ws_id,
++            project_id=proj_id,
++            issue_id=issue_id,
++            invoking_principal_id=principal_id,
++            from_state_id=from_state_id,
++            to_state_id=to_state_id,
++            status="pending_async",
++            verdict_json=None,
++            completed_at=None,
++            created_at=now,
++        )
++        invocation = SimpleNamespace(
++            id=uuid.uuid4(),
++            execution_id=exec_id,
++            hook_id=hook_id,
++            status="running",
++            error_code=None,
++            output_json={"actor_channel": "agent_delegated"},
++            completed_at=None,
++        )
++        issue = SimpleNamespace(
++            id=issue_id,
++            workspace_id=ws_id,
++            project_id=proj_id,
++            sequence_id=7,
++            pending_transition_exec_id=exec_id,
++            rework_rejection_streak=1,
++            rework_tripped_at=None,
++        )
++        hook = SimpleNamespace(
++            id=hook_id,
++            name="rc-gate",
++            failure_policy="fail_closed",
++            agent_definition_id=None,
++            timeout_ms=60_000,
++            max_rework_attempts=3,
++        )
++        from_state = SimpleNamespace(id=from_state_id, name="In Progress", state_group="started")
++        to_state = SimpleNamespace(id=to_state_id, name="Done", state_group="completed")
++        project = SimpleNamespace(
++            id=proj_id,
++            identifier="KAN",
++            default_gate_timeout_ms=60_000,
++            default_max_rework_attempts=3,
++        )
++
++        session = AsyncMock()
++        session.add = MagicMock()
++        session.execute.side_effect = [
++            _scalar_result(execution),
++            _scalar_result(invocation),
++            _scalar_result(issue),
++        ]
++
++        async def _fake_get(model: object, obj_id: object) -> object:
++            name = getattr(model, "__name__", "")
++            if name == "WorkflowTransitionHook":
++                return hook
++            if name == "WorkflowState":
++                return from_state if obj_id == from_state_id else to_state
++            if name == "Project":
++                return project
++            return None
++
++        session.get.side_effect = _fake_get
++
++        from contextlib import asynccontextmanager  # noqa: PLC0415
++
++        @asynccontextmanager
++        async def _noop_scope(*_args: object, **_kwargs: object) -> AsyncIterator[None]:
++            yield
++
++        with (
++            patch("kanban.workflows.async_gate._is_valid_hook_manifest", return_value=True),
++            patch(
++                "kanban.workflows.async_gate.revoke_ephemeral_tokens_by_execution",
++                new=AsyncMock(),
++            ),
++            patch(
++                "kanban.workflows.async_gate._resolve_transcript_activity_stats",
++                new=AsyncMock(return_value=(0, False)),
++            ),
++            patch("kanban.workflows.async_gate._ephemeral_agent_write_scope", _noop_scope),
++            patch("kanban.workflows.async_gate.record_activity", new=AsyncMock()),
++            patch(
++                "kanban.workflows.async_gate._enqueue_gate_outbox_event",
++                new=AsyncMock(),
++            ),
++        ):
++            result = await GateCoordinator.record_failure(
++                session=session,
++                execution_id=exec_id,
++                hook_id=hook_id,
++                code=code,
++            )
++
++        assert result.status == expected_status
++        assert issue.rework_rejection_streak == 1
++        assert issue.rework_tripped_at is None
++        assert result.verdict_json is not None
++        assert result.verdict_json["outcome_kind"] == expected_kind
++        assert result.verdict_json["system_error"] is expected_sys_err
++        assert result.verdict_json.get("rework_warning") is None
++        assert "rework_warning" not in result.verdict_json
++
++    @pytest.mark.asyncio
++    @pytest.mark.parametrize(
++        "error_code",
++        ["SYNC_HOOK_BUDGET_EXCEEDED", "SYNC_HOOK_OUTPUT_INVALID"],
++    )
++    async def test_engine_handle_hook_failure_never_increments_or_warns(
++        self, error_code: str
++    ) -> None:
++        ws_id = uuid.uuid4()
++        to_state_id = uuid.uuid4()
++        issue = SimpleNamespace(
++            id=uuid.uuid4(),
++            workspace_id=ws_id,
++            rework_rejection_streak=1,
++            rework_tripped_at=None,
++        )
++        execution = SimpleNamespace(
++            id=uuid.uuid4(),
++            issue_id=issue.id,
++            to_state_id=to_state_id,
++            invoking_principal_id=uuid.uuid4(),
++            status="running_sync",
++            verdict_json=None,
++            completed_at=None,
++        )
++        hook = SimpleNamespace(
++            id=uuid.uuid4(),
++            name="sync-gate",
++            hook_kind="sync_validator",
++            failure_policy="fail_closed",
++        )
++        target_state = SimpleNamespace(id=to_state_id, name="Done", state_group="completed")
++        session = AsyncMock()
++        session.add = MagicMock()
++        engine = TransitionEngine(session, async_dispatcher=AsyncMock())
++
++        with (
++            patch("kanban.workflows.transcripts.persist_gate_transcript", new=AsyncMock()),
++            patch("kanban.workflows.engine.record_activity", new=AsyncMock()),
++            pytest.raises(ProblemException) as exc_info,
++        ):
++            await engine._handle_hook_failure(  # noqa: SLF001
++                session=session,
++                issue=issue,  # type: ignore[arg-type]
++                execution=execution,  # type: ignore[arg-type]
++                hook=hook,  # type: ignore[arg-type]
++                error_code=error_code,
++                detail="simulated failure",
++                duration_us=1000,
++                target_state=target_state,  # type: ignore[arg-type]
++            )
++
++        assert exc_info.value.code == error_code
++        assert issue.rework_rejection_streak == 1
++        assert issue.rework_tripped_at is None
++        assert execution.status == "rejected"
++        assert execution.verdict_json is None
++
++
++class TestWorkflowHookPatchNullVsOmitted:
++    """Blocking #2 proof: PATCH update_hook distinguishes 0, omitted, and explicit JSON null."""
++
++    @pytest.mark.asyncio
++    async def test_patch_hook_zero_vs_omitted_vs_explicit_null(self) -> None:
++        ws_id = uuid.uuid4()
++        proj_id = uuid.uuid4()
++        hook_id = uuid.uuid4()
++        from_state_id = uuid.uuid4()
++        to_state_id = uuid.uuid4()
++
++        hook = SimpleNamespace(
++            id=hook_id,
++            workspace_id=ws_id,
++            project_id=proj_id,
++            name="rc-gate",
++            from_state_id=from_state_id,
++            to_state_id=to_state_id,
++            hook_kind="agent_interceptor",
++            sort_rank="0000000000000001",
++            failure_policy="fail_closed",
++            manifest_sha256=b"\xaa" * 32,
++            is_enabled=True,
++            allowed_mutable_fields=[],
++            wasm_module_sha256=None,
++            agent_definition_id=None,
++            timeout_ms=60_000,
++            max_rework_attempts=None,
++            inherited_from_template_id=None,
++        )
++        caller = SimpleNamespace(
++            workspace_id=ws_id,
++            principal_id=uuid.uuid4(),
++            aal_level=2,
++            aal2_verified_at=datetime.now(UTC),
++        )
++        session = AsyncMock()
++        session.execute.return_value = _scalar_result(hook)
++
++        async def _fake_serialize(
++            _session: object, h: SimpleNamespace, **_kwargs: object
++        ) -> WorkflowHookResponse:
++            return WorkflowHookResponse(
++                id=str(h.id),
++                name=h.name,
++                from_state="In Progress",
++                to_state="Done",
++                hook_kind=h.hook_kind,
++                sort_rank=h.sort_rank,
++                failure_policy=h.failure_policy,
++                manifest_sha256=h.manifest_sha256.hex(),
++                is_enabled=h.is_enabled,
++                allowed_mutable_fields=h.allowed_mutable_fields,
++                max_rework_attempts=h.max_rework_attempts,
++                effective_max_rework_attempts=resolve_effective_max_rework_attempts(
++                    hook_max=h.max_rework_attempts,
++                    project_default=5,
++                ),
++            )
++
++        with (
++            patch.object(WorkflowHookService, "require_admin", new=AsyncMock()),
++            patch.object(WorkflowHookService, "require_aal2", return_value=None),
++            patch("kanban.workflows.hooks_service.record_activity", new=AsyncMock()),
++            patch.object(
++                WorkflowHookService,
++                "serialize_hook",
++                side_effect=_fake_serialize,
++            ),
++        ):
++            # 1. Explicit 0 disables rework breaker (not overridden by project default 5)
++            r_zero = await update_workflow_hook(
++                hook_id=str(hook_id),
++                body=WorkflowHookUpdateRequest.model_validate({"max_rework_attempts": 0}),
++                caller=caller,  # type: ignore[arg-type]
++                session=session,
++            )
++            assert hook.max_rework_attempts == 0
++            assert r_zero.max_rework_attempts == 0
++            assert r_zero.effective_max_rework_attempts == 0
++
++            # 2. Omitted field leaves max_rework_attempts unchanged at 0
++            r_omitted = await update_workflow_hook(
++                hook_id=str(hook_id),
++                body=WorkflowHookUpdateRequest.model_validate({"name": "rc-gate-renamed"}),
++                caller=caller,  # type: ignore[arg-type]
++                session=session,
++            )
++            assert hook.name == "rc-gate-renamed"
++            assert hook.max_rework_attempts == 0
++            assert r_omitted.max_rework_attempts == 0
++            assert r_omitted.effective_max_rework_attempts == 0
++
++            # 3. Explicit JSON null clears override to inherit project default (5)
++            r_null = await update_workflow_hook(
++                hook_id=str(hook_id),
++                body=WorkflowHookUpdateRequest.model_validate({"max_rework_attempts": None}),
++                caller=caller,  # type: ignore[arg-type]
++                session=session,
++            )
++            assert hook.max_rework_attempts is None
++            assert r_null.max_rework_attempts is None
++            assert r_null.effective_max_rework_attempts == 5
++
++
++class TestIssueListAndDetailReworkFields:
++    """Blocking #3 proof: all 4 rework_* fields populated identically on detail & list + ETag."""
++
++    @pytest.mark.asyncio
++    @pytest.mark.parametrize(
++        ("project_default", "streak", "tripped_at", "expected_max", "expected_remaining"),
++        [
++            (3, 2, None, 3, 1),
++            (0, 2, None, 0, None),
++            (3, 3, datetime(2027, 1, 1, tzinfo=UTC), 3, 0),
++        ],
++    )
++    async def test_detail_and_list_serialization_match_rework_fields_and_etag(
++        self,
++        project_default: int,
++        streak: int,
++        tripped_at: datetime | None,
++        expected_max: int,
++        expected_remaining: int | None,
++    ) -> None:
++        ws_id = uuid.uuid4()
++        proj_id = uuid.uuid4()
++        state_id = uuid.uuid4()
++        prio_id = uuid.uuid4()
++        issue_id = uuid.uuid4()
++        creator_id = uuid.uuid4()
++        now = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
++
++        project = SimpleNamespace(
++            id=proj_id,
++            identifier="KAN",
++            default_max_rework_attempts=project_default,
++            modules_enabled=False,
++        )
++        state = SimpleNamespace(
++            id=state_id,
++            name="In Progress",
++            state_group="started",
++            emoji=None,
++            color_hex="#336699",
++        )
++        priority = SimpleNamespace(id=prio_id, slug="medium", label="Medium", emoji=None)
++        obj = SimpleNamespace(id=issue_id, created_at=now, updated_at=now, archived_at=None)
++        issue = SimpleNamespace(
++            id=issue_id,
++            workspace_id=ws_id,
++            project_id=proj_id,
++            sequence_id=42,
++            summary="Sample issue",
++            description_markdown="Desc",
++            description_sha256=b"\xab" * 32,
++            state_id=state_id,
++            priority_id=prio_id,
++            start_date=None,
++            due_date=None,
++            cycle_id=None,
++            parent_issue_id=None,
++            board_rank="a0",
++            created_by_id=creator_id,
++            original_created_by_id=creator_id,
++            pending_transition_exec_id=None,
++            rework_rejection_streak=streak,
++            rework_tripped_at=tripped_at,
++        )
++        caller = SimpleNamespace(
++            workspace_id=ws_id,
++            principal_id=creator_id,
++            agent_principal_id=None,
++            is_agent_or_mcp_caller=False,
++        )
++        provenance = IssueProvenance(
++            created_by=CreatorPrincipalSummary(id=str(creator_id), handle="alice"),
++            original_created_by=CreatorPrincipalSummary(id=str(creator_id), handle="alice"),
++            overridden=False,
++        )
++        archive_elig = ArchiveEligibility(allowed=False, reason="active")
++
++        session = AsyncMock()
++
++        async def _fake_get(model: object, _obj_id: object, **_kwargs: object) -> object:
++            name = getattr(model, "__name__", "")
++            if name == "Project":
++                return project
++            if name == "WorkflowState":
++                return state
++            if name == "ProjectPriority":
++                return priority
++            if name == "ObjectRecord":
++                return obj
++            return None
++
++        session.get.side_effect = _fake_get
++        empty_exec = MagicMock()
++        empty_exec.scalars.return_value.all.return_value = []
++        session.execute.return_value = empty_exec
++
++        batch_ctx = SimpleNamespace(
++            projects_by_id={proj_id: project},
++            states_by_id={state_id: state},
++            priorities_by_id={prio_id: priority},
++            cycles_by_id={},
++            parents_by_id={},
++            labels_by_issue={},
++            modules_by_issue={},
++            assignees_by_issue={},
++            era_by_issue={},
++            principals_by_id={},
++            human_all_pids=set(),
++            agent_all_pids=set(),
++            effective_token_mask=0,
++            objects_by_id={issue_id: obj},
++            parents_with_open_subs=set(),
++            pending_gates_by_exec_id={},
++            latest_verdicts_by_issue={},
++            override_reasons_by_issue={},
++            custom_fields_by_issue={},
++            manifest_batch=None,
++        )
++
++        with (
++            patch(
++                "kanban.services.issues._resolve_parent_summary", new=AsyncMock(return_value=None)
++            ),
++            patch(
++                "kanban.services.issues._resolve_issue_modules",
++                new=AsyncMock(return_value=([], [])),
++            ),
++            patch("kanban.services.issues.build_access_manifest", new=AsyncMock(return_value=None)),
++            patch("kanban.services.issues.evaluate_capabilities", new=AsyncMock(return_value=0)),
++            patch("kanban.services.issues.capabilities_to_names", return_value=["VIEW"]),
++            patch(
++                "kanban.services.issues.IssueCustomFieldValueService.hydrate_custom_fields_map_for_issues",
++                new=AsyncMock(return_value={}),
++            ),
++            patch("kanban.services.issues.get_issue_assignees", new=AsyncMock(return_value=[])),
++            patch(
++                "kanban.services.issues.build_issue_provenance",
++                new=AsyncMock(return_value=provenance),
++            ),
++            patch(
++                "kanban.services.issues._resolve_archive_eligibility",
++                new=AsyncMock(return_value=archive_elig),
++            ),
++            patch("kanban.services.issues.resolve_pending_gate", new=AsyncMock(return_value=None)),
++            patch(
++                "kanban.services.issues.resolve_latest_gate_verdict",
++                new=AsyncMock(return_value=None),
++            ),
++            patch(
++                "kanban.services.issues.evaluate_granular_permissions",
++                new=AsyncMock(return_value=set()),
++            ),
++            patch(
++                "kanban.services.issues._hydrate_batch_issue_context",
++                new=AsyncMock(return_value=batch_ctx),
++            ),
++            patch(
++                "kanban.services.issues._batch_build_provenance",
++                return_value=provenance,
++            ),
++            patch("kanban.services.issues._batch_evaluate_capabilities", return_value=0),
++            patch(
++                "kanban.services.issues._batch_build_access_manifest",
++                new=AsyncMock(return_value=None),
++            ),
++        ):
++            detail = await serialize_issue(session, caller, issue)  # type: ignore[arg-type]
++            listed = await serialize_issues_batch(session, caller, [issue])  # type: ignore[list-item,arg-type]
++
++        assert len(listed) == 1
++        item = listed[0]
++        for resp in (detail, item):
++            assert resp.rework_rejection_streak == streak
++            assert resp.rework_tripped_at == tripped_at
++            assert resp.rework_max_attempts == expected_max
++            assert resp.rework_remaining_attempts == expected_remaining
++        assert detail.etag == item.etag
 diff --git a/kanban/workflows/async_gate.py b/kanban/workflows/async_gate.py
-index 67c85f510..2d3278faa 100644
+index 67c85f510..74b1ecd80 100644
 --- a/kanban/workflows/async_gate.py
 +++ b/kanban/workflows/async_gate.py
-@@ -48,7 +48,10 @@ from kanban.workflows.gate_types import (
+@@ -8,7 +8,9 @@ import asyncio
+ import contextlib
+ import datetime as dt
+ import hmac
++import json
+ import logging
++import re
+ import uuid
+ from typing import TYPE_CHECKING, Any, Final
+ 
+@@ -32,7 +34,7 @@ from kanban.api.problems import ProblemException, not_found
+ from kanban.content.normalize import normalize_to_markdown
+ from kanban.security.ephemeral_mcp_tokens import revoke_ephemeral_tokens_by_execution
+ from kanban.security.permissions import Capability, evaluate_capabilities
+-from kanban.security.scrubber import scrub_text
++from kanban.security.scrubber import scrub_text, scrub_transcript_text
+ from kanban.services.activity import ActivityEventType, record_activity
+ from kanban.services.realtime_outbox import (
+     bound_json_ascii_str,
+@@ -48,7 +50,10 @@ from kanban.workflows.gate_types import (
      GateDecision,
      GateEventType,
      LinkSpec,
@@ -1088,16 +1602,127 @@ index 67c85f510..2d3278faa 100644
  )
  from kanban.workflows.manifest import compute_hook_manifest_sha256
  from kanban.workflows.mutations import apply_field_updates, validate_field_updates
-@@ -195,6 +198,7 @@ def format_veto_comment(  # noqa: PLR0913
+@@ -96,6 +101,20 @@ async def _resolve_transcript_activity_stats(
+ MAX_VETO_COMMENT_BYTES: Final[int] = 16384
+ MAX_APPROVE_COMMENT_BYTES: Final[int] = 65536
+ MAX_REASON_PREVIEW_CHARS: Final[int] = 280
++MAX_REASON_PREVIEW_JSON_ASCII_BYTES: Final[int] = 512
++_EMPTY_GATE_RATIONALE_FALLBACK: Final[str] = "No rationale text provided by gate."
++_RE_EMAIL_PII: Final[re.Pattern[str]] = re.compile(
++    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
++)
++_RE_SCRIPT_STYLE_BLOCK: Final[re.Pattern[str]] = re.compile(
++    r"<(script|style)\b[^>]*>.*?</\1>",
++    re.IGNORECASE | re.DOTALL,
++)
++_RE_HTML_TAG: Final[re.Pattern[str]] = re.compile(r"<[^>]+>")
++_RE_MD_IMAGE: Final[re.Pattern[str]] = re.compile(r"!\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*\)")
++_RE_MD_LINK: Final[re.Pattern[str]] = re.compile(r"\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*\)")
++_RE_SURROGATE: Final[re.Pattern[str]] = re.compile(r"[\ud800-\udfff]")
++_RE_REDACTION_TAG: Final[re.Pattern[str]] = re.compile(r"\[REDACTED:[^\]\s]*\]")
+ _GATE_OUTBOX_STR_CAPS: Final[dict[str, int]] = {
+     "hook_name": 256,
+     "agent_slug": 256,
+@@ -103,8 +122,10 @@ _GATE_OUTBOX_STR_CAPS: Final[dict[str, int]] = {
+     "from_state": 256,
+     "to_state": 256,
+     "to_state_name": 256,
+-    "reason_preview": 512,
++    "reason_preview": MAX_REASON_PREVIEW_JSON_ASCII_BYTES,
+     "actor_label": 128,
++    "audit_comment_id": 64,
++    "grade": 16,
+ }
+ 
+ 
+@@ -179,12 +200,64 @@ def compute_harness_label(agent_def: AgentDefinition | None) -> str:
+     return kind
+ 
+ 
++def _truncate_utf8_bytes(value: str, max_bytes: int) -> str:
++    """Truncate string cleanly on a UTF-8 byte boundary without splitting code points."""
++    cleaned = _RE_SURROGATE.sub("", value)
++    encoded = cleaned.encode("utf-8")
++    if len(encoded) <= max_bytes:
++        return cleaned
++    return encoded[:max_bytes].decode("utf-8", errors="ignore")
++
++
++def _json_ascii_byte_len(value: str) -> int:
++    return len(json.dumps(value, ensure_ascii=True)) - 2
++
++
++def _truncate_preserving_redaction_tags(
++    value: str,
++    *,
++    max_chars: int = MAX_REASON_PREVIEW_CHARS,
++    max_json_ascii_bytes: int = MAX_REASON_PREVIEW_JSON_ASCII_BYTES,
++) -> str:
++    """Bound plain text to max_chars and max_json_ascii_bytes without slicing [REDACTED:...]."""
++    if len(value) <= max_chars and _json_ascii_byte_len(value) <= max_json_ascii_bytes:
++        return value
++    candidate = value[:max_chars]
++    while candidate and _json_ascii_byte_len(candidate) > max_json_ascii_bytes:
++        candidate = candidate[:-1]
++    cut = len(candidate)
++    # If the cut landed inside a [REDACTED:...] token, rewind to before the token.
++    for match in _RE_REDACTION_TAG.finditer(value):
++        if match.start() < cut < match.end():
++            candidate = value[: match.start()].rstrip()
++            break
++    return candidate
++
++
+ def format_reason_preview(reason_markdown: str) -> str:
+-    """Format scrubbed 2-line <= 280-char reason preview for outbox events."""
+-    scrubbed = scrub_text(reason_markdown)
+-    lines = [line.strip() for line in scrubbed.splitlines() if line.strip()]
++    """Format plain-text, scrubbed 2-line preview bounded to <=280 chars and <=512 JSON bytes."""
++    if not reason_markdown:
++        return ""
++    # 1. Strip lone UTF-16 surrogates prior to any scrubbing or encoding.
++    cleaned = _RE_SURROGATE.sub("", reason_markdown)
++    # 2. Full transcript scrubber (ANSI/CSI/OSC, C0/C1, BiDi, ZW, Plane-14, secrets).
++    cleaned = scrub_transcript_text(cleaned)
++    # 3. Strip HTML script/style blocks, HTML tags, and Markdown image/link syntax.
++    cleaned = _RE_SCRIPT_STYLE_BLOCK.sub(" ", cleaned)
++    cleaned = _RE_MD_IMAGE.sub(r"\1", cleaned)
++    cleaned = _RE_MD_LINK.sub(r"\1", cleaned)
++    cleaned = _RE_HTML_TAG.sub("", cleaned)
++    # 4. Redact email PII.
++    cleaned = _RE_EMAIL_PII.sub("[REDACTED:EMAIL]", cleaned)
++    # 5. Collapse to at most first two non-empty lines as plain text.
++    lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
+     first_two = " ".join(lines[:2])
+-    return first_two[:MAX_REASON_PREVIEW_CHARS]
++    first_two = _RE_SURROGATE.sub("", first_two)
++    return _truncate_preserving_redaction_tags(
++        first_two,
++        max_chars=MAX_REASON_PREVIEW_CHARS,
++        max_json_ascii_bytes=MAX_REASON_PREVIEW_JSON_ASCII_BYTES,
++    )
+ 
+ 
+ def format_veto_comment(  # noqa: PLR0913
+@@ -195,17 +268,22 @@ def format_veto_comment(  # noqa: PLR0913
      reason_markdown: str,
      *,
      grade: str | None = None,
 +    rework_warning: str | None = None,
  ) -> str:
-     """Format normalized, scrubbed veto comment capped at 16,384 bytes."""
+-    """Format normalized, scrubbed veto comment capped at 16,384 bytes."""
++    """Format normalized, scrubbed veto comment capped at 16,384 UTF-8 bytes."""
      header = (
-@@ -206,6 +210,8 @@ def format_veto_comment(  # noqa: PLR0913
-     capped = scrubbed[:MAX_VETO_COMMENT_BYTES]
+         f"🛑🤖 Gate `{hook_name}` ({harness_label}) vetoed {from_state_name} -> {to_state_name}"
+     )
+-    sanitized_reason = reason_markdown.replace("\u2014", "-").replace("\u2013", "-")
++    sanitized_reason = _RE_SURROGATE.sub(
++        "", reason_markdown.replace("\u2014", "-").replace("\u2013", "-")
++    )
+     normalized = normalize_to_markdown(sanitized_reason)
+     scrubbed = scrub_text(normalized)
+-    capped = scrubbed[:MAX_VETO_COMMENT_BYTES]
++    capped = _truncate_utf8_bytes(scrubbed, MAX_VETO_COMMENT_BYTES)
      if grade:
          capped = f"Grade: {grade}\n\n{capped}"
 +    if rework_warning:
@@ -1105,7 +1730,40 @@ index 67c85f510..2d3278faa 100644
      return f"{header}\n\n{capped}"
  
  
-@@ -1080,10 +1086,38 @@ class GateCoordinator:
+@@ -218,7 +296,7 @@ def format_approve_comment(  # noqa: PLR0913
+     *,
+     grade: str | None = None,
+ ) -> str:
+-    """Format normalized, scrubbed approve comment capped at 65,536 bytes."""
++    """Format normalized, scrubbed approve comment capped at 65,536 UTF-8 bytes."""
+     header = (
+         f"## ✅🤖 Workflow Transition Gate Approved\n\n"
+         f"- **Hook:** `{hook_name}`\n"
+@@ -226,10 +304,19 @@ def format_approve_comment(  # noqa: PLR0913
+         f"- **Transition:** `{from_state_name}` -> `{to_state_name}`\n\n"
+         f"### Reality Check / Gate Rationale"
+     )
+-    sanitized_reason = reason_markdown.replace("\u2014", "-").replace("\u2013", "-")
+-    normalized = normalize_to_markdown(sanitized_reason)
+-    scrubbed = scrub_text(normalized)
+-    capped = scrubbed[:MAX_APPROVE_COMMENT_BYTES]
++    sanitized_reason = _RE_SURROGATE.sub(
++        "", (reason_markdown or "").replace("\u2014", "-").replace("\u2013", "-")
++    )
++    scrubbed = ""
++    if sanitized_reason.strip():
++        try:
++            normalized = normalize_to_markdown(sanitized_reason)
++            scrubbed = scrub_text(normalized)
++        except Exception:  # noqa: BLE001  # Never raise after issue.state_id is flushed
++            scrubbed = scrub_text(sanitized_reason)
++    if not scrubbed.strip():
++        scrubbed = _EMPTY_GATE_RATIONALE_FALLBACK
++    capped = _truncate_utf8_bytes(scrubbed, MAX_APPROVE_COMMENT_BYTES)
+     if grade:
+         capped = f"Grade: {grade}\n\n{capped}"
+     return f"{header}\n\n{capped}"
+@@ -1080,10 +1167,38 @@ class GateCoordinator:
  
          # 4. Handle REJECT verdict
          if decision.decision == "reject":
@@ -1148,7 +1806,7 @@ index 67c85f510..2d3278faa 100644
  
              duration_us = int(decision.latency_ms * 1000)
              reason_preview = format_reason_preview(decision.reason_markdown)
-@@ -1097,6 +1131,11 @@ class GateCoordinator:
+@@ -1097,6 +1212,11 @@ class GateCoordinator:
                  "verdict_sha256": verdict_hex,
                  "cited_files": list(decision.cited_files),
                  "grade": decision.grade,
@@ -1160,7 +1818,7 @@ index 67c85f510..2d3278faa 100644
              }
  
              execution.status = "rejected"
-@@ -1108,6 +1147,11 @@ class GateCoordinator:
+@@ -1108,6 +1228,11 @@ class GateCoordinator:
                  "latency_ms": decision.latency_ms,
                  "cited_files": list(decision.cited_files),
                  "grade": decision.grade,
@@ -1172,7 +1830,15 @@ index 67c85f510..2d3278faa 100644
              }
              execution.completed_at = now
  
-@@ -1126,6 +1170,7 @@ class GateCoordinator:
+@@ -1118,6 +1243,7 @@ class GateCoordinator:
+             await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
+ 
+             # Post veto comment authored by agent principal via ephemeral scoped write path
++            reject_comment: IssueComment | None = None
+             if agent_def is not None and agent_def.principal_id is not None:
+                 veto_body = format_veto_comment(
+                     hook.name,
+@@ -1126,12 +1252,13 @@ class GateCoordinator:
                      to_name,
                      decision.reason_markdown,
                      grade=decision.grade,
@@ -1180,31 +1846,330 @@ index 67c85f510..2d3278faa 100644
                  )
                  veto_body = (
                      f"{veto_body}\n\n"
-@@ -1171,6 +1216,11 @@ class GateCoordinator:
-                         "tool_call_count": tool_call_count,
-                         "has_transcript": has_transcript,
-                         "transcript_url": build_transcript_api_url(issue.id, execution.id),
-+                        "rework_rejection_streak": rework_streak,
-+                        "rework_max_attempts": max_rework,
-+                        "rework_remaining_attempts": rework_remaining,
-+                        "rework_tripped_at": rework_tripped_iso,
-+                        "rework_warning": rework_warning,
-                     },
+                     f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
+                 )
+-                await _post_agent_gate_comment(
++                reject_comment = await _post_agent_gate_comment(
+                     session,
+                     workspace_id=issue.workspace_id,
+                     issue_id=issue.id,
+@@ -1146,6 +1273,27 @@ class GateCoordinator:
+             tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
+                 session, execution.id
+             )
++            reject_activity_payload: dict[str, Any] = {
++                "hook_name": hook.name,
++                "harness_label": harness_label,
++                "verdict_sha256": verdict_hex,
++                "latency_ms": decision.latency_ms,
++                "reason_preview": reason_preview,
++                "execution_id": str(execution.id),
++                "actor_channel": invoker_channel,
++                "tool_call_count": tool_call_count,
++                "has_transcript": has_transcript,
++                "transcript_url": build_transcript_api_url(issue.id, execution.id),
++                "rework_rejection_streak": rework_streak,
++                "rework_max_attempts": max_rework,
++                "rework_remaining_attempts": rework_remaining,
++                "rework_tripped_at": rework_tripped_iso,
++                "rework_warning": rework_warning,
++            }
++            if reject_comment is not None:
++                reject_activity_payload["audit_comment_id"] = str(reject_comment.id)
++            if decision.grade is not None:
++                reject_activity_payload["grade"] = decision.grade
+             # Record GATE_REJECTED activity
+             async with _ephemeral_agent_write_scope(
+                 session,
+@@ -1160,18 +1308,7 @@ class GateCoordinator:
+                     object_id=issue.id,
+                     actor_principal_id=reject_actor_id,
+                     event_type=ActivityEventType.GATE_REJECTED,
+-                    payload={
+-                        "hook_name": hook.name,
+-                        "harness_label": harness_label,
+-                        "verdict_sha256": verdict_hex,
+-                        "latency_ms": decision.latency_ms,
+-                        "reason_preview": reason_preview,
+-                        "execution_id": str(execution.id),
+-                        "actor_channel": invoker_channel,
+-                        "tool_call_count": tool_call_count,
+-                        "has_transcript": has_transcript,
+-                        "transcript_url": build_transcript_api_url(issue.id, execution.id),
+-                    },
++                    payload=reject_activity_payload,
                  )
  
-@@ -1206,6 +1256,11 @@ class GateCoordinator:
-                     "latency_ms": decision.latency_ms,
-                     "verdict_sha256": verdict_hex,
-                     "reason_preview": reason_preview,
-+                    "rework_rejection_streak": rework_streak,
-+                    "rework_max_attempts": max_rework,
-+                    "rework_remaining_attempts": rework_remaining,
-+                    "rework_tripped_at": rework_tripped_iso,
-+                    "rework_warning": rework_warning,
-                 },
+             # Emit workflow.gate.rejected outbox event
+@@ -1181,6 +1318,32 @@ class GateCoordinator:
+                 if agent_def and agent_def.principal_id is not None
+                 else agent_slug
+             )
++            reject_outbox_payload: dict[str, Any] = {
++                "execution_id": str(execution.id),
++                "hook_name": hook.name,
++                "agent_slug": agent_slug,
++                "harness_kind": harness_kind,
++                "harness_label": harness_label,
++                "from_state": from_name,
++                "to_state": to_name,
++                "to_state_name": to_name,
++                "from_state_id": str(execution.from_state_id),
++                "to_state_id": str(execution.to_state_id),
++                "started_at": execution.created_at.isoformat(),
++                "completed_at": now.isoformat(),
++                "latency_ms": decision.latency_ms,
++                "verdict_sha256": verdict_hex,
++                "reason_preview": reason_preview,
++                "rework_rejection_streak": rework_streak,
++                "rework_max_attempts": max_rework,
++                "rework_remaining_attempts": rework_remaining,
++                "rework_tripped_at": rework_tripped_iso,
++                "rework_warning": rework_warning,
++            }
++            if reject_comment is not None:
++                reject_outbox_payload["audit_comment_id"] = str(reject_comment.id)
++            if decision.grade is not None:
++                reject_outbox_payload["grade"] = decision.grade
+             await _enqueue_gate_outbox_event(
+                 session,
+                 execution=execution,
+@@ -1190,23 +1353,7 @@ class GateCoordinator:
+                 project_key=reject_project_key,
+                 issue_key=issue_key,
+                 actor_label=reject_actor_label,
+-                payload={
+-                    "execution_id": str(execution.id),
+-                    "hook_name": hook.name,
+-                    "agent_slug": agent_slug,
+-                    "harness_kind": harness_kind,
+-                    "harness_label": harness_label,
+-                    "from_state": from_name,
+-                    "to_state": to_name,
+-                    "to_state_name": to_name,
+-                    "from_state_id": str(execution.from_state_id),
+-                    "to_state_id": str(execution.to_state_id),
+-                    "started_at": execution.created_at.isoformat(),
+-                    "completed_at": now.isoformat(),
+-                    "latency_ms": decision.latency_ms,
+-                    "verdict_sha256": verdict_hex,
+-                    "reason_preview": reason_preview,
+-                },
++                payload=reject_outbox_payload,
              )
  
-@@ -2249,7 +2304,7 @@ def _gate_result_from_row(
+             await session.flush()
+@@ -1503,26 +1650,31 @@ class GateCoordinator:
+             )
+ 
+             # Record GATE_APPROVED activity
++            approve_activity_payload: dict[str, Any] = {
++                "hook_name": hook.name,
++                "harness_label": harness_label,
++                "verdict_sha256": verdict_hex,
++                "latency_ms": decision.latency_ms,
++                "execution_id": str(execution.id),
++                "actor_channel": invoker_channel,
++                "gate_evaluated": is_clean_gate_pass,
++                "fail_open_warn": has_fail_open_warn,
++                "gate_bypassed": False,
++                "tool_call_count": tool_call_count,
++                "has_transcript": has_transcript,
++                "transcript_url": build_transcript_api_url(issue.id, execution.id),
++                "audit_comment_id": str(comment.id),
++                "reason_preview": reason_preview,
++            }
++            if decision.grade is not None:
++                approve_activity_payload["grade"] = decision.grade
+             await record_activity(
+                 session=session,
+                 workspace_id=execution.workspace_id,
+                 object_id=issue.id,
+                 actor_principal_id=approve_author_id,
+                 event_type=ActivityEventType.GATE_APPROVED,
+-                payload={
+-                    "hook_name": hook.name,
+-                    "harness_label": harness_label,
+-                    "verdict_sha256": verdict_hex,
+-                    "latency_ms": decision.latency_ms,
+-                    "execution_id": str(execution.id),
+-                    "actor_channel": invoker_channel,
+-                    "gate_evaluated": is_clean_gate_pass,
+-                    "fail_open_warn": has_fail_open_warn,
+-                    "gate_bypassed": False,
+-                    "tool_call_count": tool_call_count,
+-                    "has_transcript": has_transcript,
+-                    "transcript_url": build_transcript_api_url(issue.id, execution.id),
+-                },
++                payload=approve_activity_payload,
+             )
+ 
+         async with _ephemeral_agent_write_scope(
+@@ -1563,6 +1715,26 @@ class GateCoordinator:
+             if agent_def and agent_def.principal_id is not None
+             else agent_slug
+         )
++        approve_outbox_payload: dict[str, Any] = {
++            "execution_id": str(execution.id),
++            "hook_name": hook.name,
++            "agent_slug": agent_slug,
++            "harness_kind": harness_kind,
++            "harness_label": harness_label,
++            "from_state": from_name,
++            "to_state": to_name,
++            "to_state_name": to_name,
++            "from_state_id": str(execution.from_state_id),
++            "to_state_id": str(execution.to_state_id),
++            "started_at": execution.created_at.isoformat(),
++            "completed_at": now.isoformat(),
++            "latency_ms": decision.latency_ms,
++            "verdict_sha256": verdict_hex,
++            "reason_preview": reason_preview,
++            "audit_comment_id": str(comment.id),
++        }
++        if decision.grade is not None:
++            approve_outbox_payload["grade"] = decision.grade
+         await _enqueue_gate_outbox_event(
+             session,
+             execution=execution,
+@@ -1572,23 +1744,7 @@ class GateCoordinator:
+             project_key=approve_project_key,
+             issue_key=issue_key,
+             actor_label=approve_actor_label,
+-            payload={
+-                "execution_id": str(execution.id),
+-                "hook_name": hook.name,
+-                "agent_slug": agent_slug,
+-                "harness_kind": harness_kind,
+-                "harness_label": harness_label,
+-                "from_state": from_name,
+-                "to_state": to_name,
+-                "to_state_name": to_name,
+-                "from_state_id": str(execution.from_state_id),
+-                "to_state_id": str(execution.to_state_id),
+-                "started_at": execution.created_at.isoformat(),
+-                "completed_at": now.isoformat(),
+-                "latency_ms": decision.latency_ms,
+-                "verdict_sha256": verdict_hex,
+-                "reason_preview": reason_preview,
+-            },
++            payload=approve_outbox_payload,
+         )
+ 
+         await session.flush()
+@@ -1846,6 +2002,7 @@ class GateCoordinator:
+         await revoke_ephemeral_tokens_by_execution(session, execution_id=execution.id)
+ 
+         # Post veto comment authored by agent principal via ephemeral scoped write path
++        fail_comment: IssueComment | None = None
+         if agent_def is not None and agent_def.principal_id is not None:
+             if is_timeout:
+                 header = (
+@@ -1860,7 +2017,7 @@ class GateCoordinator:
+                 f"{header}\n\n{reason_text}\n\n"
+                 f"[View gate transcript ->]({build_transcript_ui_link(execution.id)})"
+             )
+-            await _post_agent_gate_comment(
++            fail_comment = await _post_agent_gate_comment(
+                 session,
+                 workspace_id=issue.workspace_id,
+                 issue_id=issue.id,
+@@ -1873,9 +2030,26 @@ class GateCoordinator:
+         act_type = (
+             ActivityEventType.GATE_TIMED_OUT if is_timeout else ActivityEventType.GATE_REJECTED
+         )
++        fail_reason_preview = format_reason_preview(reason_text)
+         tool_call_count, has_transcript = await _resolve_transcript_activity_stats(
+             session, execution.id
+         )
++        fail_activity_payload: dict[str, Any] = {
++            "hook_name": hook.name,
++            "harness_label": harness_label,
++            "error": effective_code,
++            "reason_preview": fail_reason_preview,
++            "execution_id": str(execution.id),
++            "actor_channel": invoker_channel,
++            "tool_call_count": tool_call_count,
++            "has_transcript": has_transcript,
++            "transcript_url": build_transcript_api_url(issue.id, execution.id),
++        }
++        if fail_comment is not None:
++            fail_activity_payload["audit_comment_id"] = str(fail_comment.id)
++        if not is_timeout:
++            fail_activity_payload["system_error"] = True
++            fail_activity_payload["outcome_kind"] = "system_error"
+ 
+         # Record failure activity under transient actor-scoped visibility context
+         async with _ephemeral_agent_write_scope(
+@@ -1891,16 +2065,7 @@ class GateCoordinator:
+                 object_id=issue.id,
+                 actor_principal_id=fail_actor_id,
+                 event_type=act_type,
+-                payload={
+-                    "hook_name": hook.name,
+-                    "harness_label": harness_label,
+-                    "error": effective_code,
+-                    "execution_id": str(execution.id),
+-                    "actor_channel": invoker_channel,
+-                    "tool_call_count": tool_call_count,
+-                    "has_transcript": has_transcript,
+-                    "transcript_url": build_transcript_api_url(issue.id, execution.id),
+-                },
++                payload=fail_activity_payload,
+             )
+ 
+         outbox_topic = GateEventType.TIMED_OUT if is_timeout else GateEventType.REJECTED
+@@ -1910,6 +2075,26 @@ class GateCoordinator:
+             if agent_def and agent_def.principal_id is not None
+             else agent_slug
+         )
++        fail_outbox_payload: dict[str, Any] = {
++            "execution_id": str(execution.id),
++            "hook_name": hook.name,
++            "agent_slug": agent_slug,
++            "harness_kind": harness_kind,
++            "harness_label": harness_label,
++            "from_state": from_name,
++            "to_state": to_name,
++            "to_state_name": to_name,
++            "from_state_id": str(execution.from_state_id),
++            "to_state_id": str(execution.to_state_id),
++            "started_at": execution.created_at.isoformat(),
++            "completed_at": now.isoformat(),
++            "reason_preview": fail_reason_preview,
++        }
++        if fail_comment is not None:
++            fail_outbox_payload["audit_comment_id"] = str(fail_comment.id)
++        if not is_timeout:
++            fail_outbox_payload["system_error"] = True
++            fail_outbox_payload["outcome_kind"] = "system_error"
+         await _enqueue_gate_outbox_event(
+             session,
+             execution=execution,
+@@ -1919,21 +2104,7 @@ class GateCoordinator:
+             project_key=fail_project_key,
+             issue_key=issue_key,
+             actor_label=fail_actor_label,
+-            payload={
+-                "execution_id": str(execution.id),
+-                "hook_name": hook.name,
+-                "agent_slug": agent_slug,
+-                "harness_kind": harness_kind,
+-                "harness_label": harness_label,
+-                "from_state": from_name,
+-                "to_state": to_name,
+-                "to_state_name": to_name,
+-                "from_state_id": str(execution.from_state_id),
+-                "to_state_id": str(execution.to_state_id),
+-                "started_at": execution.created_at.isoformat(),
+-                "completed_at": now.isoformat(),
+-                "reason_preview": format_reason_preview(reason_text),
+-            },
++            payload=fail_outbox_payload,
+         )
+ 
+         await session.flush()
+@@ -2249,7 +2420,7 @@ def _gate_result_from_row(
              "execution_id": str(execution_id),
          }
      if status in ("approved", "rejected"):
@@ -1213,7 +2178,7 @@ index 67c85f510..2d3278faa 100644
              "grade": grade,
              "passed": status == "approved",
              "status": status,
-@@ -2258,6 +2313,16 @@ def _gate_result_from_row(
+@@ -2258,6 +2429,16 @@ def _gate_result_from_row(
              "findings": list(findings),
              "execution_id": str(execution_id),
          }
@@ -1679,10 +2644,10 @@ index ccfb02643..024562dd1 100644
 +    assert "1 more failed attempt" in res["rework_warning"]
 diff --git a/mcp/tests/agent/test_rework_breaker_mcp_mapping.py b/mcp/tests/agent/test_rework_breaker_mcp_mapping.py
 new file mode 100644
-index 000000000..8eb544661
+index 000000000..8aabf4647
 --- /dev/null
 +++ b/mcp/tests/agent/test_rework_breaker_mcp_mapping.py
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,102 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +# ruff: noqa: D102, SLF001
@@ -1690,7 +2655,12 @@ index 000000000..8eb544661
 +
 +from __future__ import annotations
 +
-+from mcp.errors import McpErrorCode
++import json
++
++import httpx
++import pytest
++
++from mcp.errors import KbMcpError, McpErrorCode
 +from mcp.internal_client import KanbanApiClient
 +from mcp.surfaces.agent.complete_work import _format_complete_response
 +from mcp.surfaces.agent.transition_ticket import _format_transition_response
@@ -1710,6 +2680,47 @@ index 000000000..8eb544661
 +            )
 +            == McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED
 +        )
++
++    @pytest.mark.asyncio
++    async def test_client_request_maps_http_409_rework_loop_limit(self) -> None:
++        def handler(_request: httpx.Request) -> httpx.Response:
++            return httpx.Response(
++                409,
++                headers={"content-type": "application/problem+json"},
++                content=json.dumps(
++                    {
++                        "type": "https://kanban.local/errors/rework-loop-limit-exceeded",
++                        "title": "Rework Loop Limit Exceeded",
++                        "status": 409,
++                        "code": "REWORK_LOOP_LIMIT_EXCEEDED",
++                        "detail": (
++                            "Agent-initiated transitions are blocked because the rework loop "
++                            "limit has been exceeded on this issue."
++                        ),
++                    }
++                ),
++            )
++
++        settings = type(
++            "_Settings",
++            (),
++            {
++                "mode": "cli_remote",
++                "kanban_api_base_url": "http://127.0.0.1:8000",
++                "internal_hmac_secret": None,
++            },
++        )()
++        client = KanbanApiClient(
++            settings=settings,
++            transport=httpx.MockTransport(handler),
++            api_token="mock-bearer-fixture",  # noqa: S106
++        )
++        try:
++            with pytest.raises(KbMcpError) as exc_info:
++                await client.request("POST", "/api/v1/issues/KAN-1/transitions")
++            assert exc_info.value.code == McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED
++        finally:
++            await client.aclose()
 +
 +    def test_mcp_rejected_responses_include_rework_fields(self) -> None:
 +        warning = (
