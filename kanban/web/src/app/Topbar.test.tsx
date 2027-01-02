@@ -1045,7 +1045,7 @@ describe('Topbar', () => {
       );
     });
 
-    it('KAN-573: renders + New Issue in Topbar, dispatches kb:create-issue, navigates from non-issues routes, and gates on capability/role', async () => {
+    it('KAN-573: renders + New Work Item in Topbar, dispatches kb:create-issue, navigates from non-issues routes, and gates on capability/role', async () => {
       const { Routes: RouterRoutes, Route: RouterRoute, useLocation: useRouterLocation } = await import('react-router');
       function LocationEcho() {
         const loc = useRouterLocation();
