@@ -1,8 +1,8 @@
 f7d5253244c905243ad373bb421258cf1feb59a2dac740779166cd8a588324f4  docs/qa/KAN-921/api-specialist-review.md
 cc673c0b90efb2a48eadb68ecacc67b1e4f3f2e0d4c2847bfd2b3cea384f27db  docs/qa/KAN-921/build-check.txt
 77ed20d88b32ec4e56537fde5222ef2e992a47a527a0cd75b7e944fcc618b937  docs/qa/KAN-921/git-diff.patch
-335c5d9442fbd0272c7e2f54efae85608253c9535b62ad04fd651e0a229de618  docs/qa/KAN-921/message-to-reality-checker.md
-17777b2638c68aaf83fced19ad2fc6d9dc717520bcb387ccabe5c5a0be2ad1ae  docs/qa/KAN-921/primary-source-excerpts.md
+23f88499ae4a2b0aa98f711535336f253a9edadcc6aaaba2f357c3611db0bf93  docs/qa/KAN-921/message-to-reality-checker.md
+44d66b994a801eb23f56125ee6b71fcfaf9b8a43e2289b49d619357dfc58b09f  docs/qa/KAN-921/primary-source-excerpts.md
 457c56ff0a01009b96f137a20db958767b357aaf9499113ff0857ee5d4cbcc8e  docs/qa/KAN-921/screenshots/01-all-light-desktop.png
 449616705932ff0fe79edaed172c14350d65bea1af28462e170aafbfd897c310  docs/qa/KAN-921/screenshots/01-all-light-mobile.png
 1940748639d5fc5ece076510075ec88131944117a4598e277ca655447d4c946b  docs/qa/KAN-921/screenshots/01-all-light-tablet.png

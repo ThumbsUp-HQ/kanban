@@ -59,7 +59,7 @@ Generated programmatically from disk (`read_text().splitlines()`, 1-indexed) on 
 1096:             exec_row.verdict_json = cur_verdict
 ```
 
-## 2. `kanban/api/v1/activity.py` - default `order="asc"` on issue and project endpoints (L35-L43, L68-L76)
+## 2. `kanban/api/v1/activity.py` - default `order="asc"` on issue and project endpoints (L35-L43, L68-L77)
 ```python
 35: async def list_issue_activity(  # noqa: PLR0913, PLR0917
 36:     issue_ref: str,
@@ -70,7 +70,7 @@ Generated programmatically from disk (`read_text().splitlines()`, 1-indexed) on 
 41:     ] = "all",
 42:     order: Annotated[ActivityOrder, Query(description="Order by timestamp: asc or desc")] = "asc",
 43:     limit: Annotated[int, Query(ge=1, le=100, description="Items per page (1..100)")] = 50,
-# ... (kanban/api/v1/activity.py L68-L76) ...
+# ... (kanban/api/v1/activity.py L68-L77) ...
 68:     summary="List activity feed items across a project with RLS filtering",
 69: )
 70: async def list_project_activity(  # noqa: PLR0913, PLR0917
@@ -80,6 +80,7 @@ Generated programmatically from disk (`read_text().splitlines()`, 1-indexed) on 
 74:     tab: Annotated[
 75:         ActivityTab, Query(description="Tab filter: all, comments, history, gates")
 76:     ] = "all",
+77:     order: Annotated[ActivityOrder, Query(description="Order by timestamp: asc or desc")] = "asc",
 ```
 
 ## 3. `kanban/services/activity_feed.py` - `get_issue_activity` & `get_project_activity` ASC cursor and `order_by` (L644-L654, L884-L894)

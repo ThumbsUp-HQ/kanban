@@ -10,7 +10,7 @@ Read these exact files/ranges first (all line counts verified on disk):
 
 | Order | File / Tool | Exact Size on Disk | What It Proves |
 | :--- | :--- | :--- | :--- |
-| 1 | `docs/qa/KAN-921/primary-source-excerpts.md` | 216 lines (`CHECKED=188`, `EXCERPT_MISMATCHES=0`) | Verbatim 1-indexed excerpts of `workflow_service.py` (`L1031-L1063`, `L1078-L1096`), `activity.py` (`L35-L43`, `L68-L76`), `activity_feed.py` (`L644-L654`, `L884-L894`), `async_gate.py` (`L1297-L1313`, `L1686-L1710`), and `ActivitySection.tsx` (`L82-L97`, `L469-L506`) |
+| 1 | `docs/qa/KAN-921/primary-source-excerpts.md` | 217 lines (`CHECKED=189`, `EXCERPT_MISMATCHES=0`) | Verbatim 1-indexed excerpts of `workflow_service.py` (`L1031-L1063`, `L1078-L1096`), `activity.py` (`L35-L43`, `L68-L77`), `activity_feed.py` (`L644-L654`, `L884-L894`), `async_gate.py` (`L1297-L1313`, `L1686-L1710`), and `ActivitySection.tsx` (`L82-L97`, `L469-L506`) |
 | 2 | `kanban/tests/api/test_activity_causal_order.py` | 659 lines (5 async tests) | End-to-end PG16 causal emission, reject/stale/timeout/cancel, rollback, ungated order, and `.123456` `chain_seq` tie-breaking tests |
 | 3 | `docs/qa/KAN-921/unit-test-results.txt` | 53 lines (`EXIT=0` pytest) | Fresh `COVERAGE_CORE=ctrace` pytest (`5 passed in 4.87s`, isolated PG16 torn down) + Vitest activity suite (`9 files, 179 passed`, `ActivitySection.test.tsx 22/22`) with exact coverage table |
 | 4 | `docs/qa/KAN-921/build-check.txt` | 35 lines (`EXIT=0`) | Fresh `make check` (`7/7`, 139 migrations, single head `p6_72_customizable_rework_breaker_bounds`) + `typecheck` + scoped `eslint --max-warnings 0` + `vite build` |
@@ -31,7 +31,7 @@ All line ranges below were extracted via Python `ast.parse` directly from `kanba
 | Reject, stale-cancel, timeout, and operator cancel never emit `WORK_COMPLETED` | `kanban/workflows/async_gate.py` `L1297-L1313` | `test_gated_complete_work_reject_stale_timeout_cancel_never_emit_work_completed` (`L307-L412`) | PASSED |
 | Sync deterministic hook failure rolls back `IssueComment` and `COMMENT_CREATED` atomically | `kanban/issues/workflow_service.py` `L1031-L1063` | `test_sync_hook_failure_rolls_back_comment_and_activity_atomically` (`L415-L496`) | PASSED |
 | Ungated `complete_work` emits `ISSUE_CREATED -> COMMENT_CREATED -> ISSUE_STATE_CHANGED -> WORK_COMPLETED` in `chain_seq` ASC | `kanban/issues/workflow_service.py` `L1078-L1096` | `test_ungated_complete_work_causal_order` (`L499-L530`) | PASSED |
-| Default `order="asc"`, equal-timestamp `.123456` `chain_seq` keyset cursor pagination, and public share parity | `kanban/api/v1/activity.py` `L35-L43`, `L68-L76`; `kanban/services/activity_feed.py` `L644-L654`, `L884-L894` | `test_equal_timestamp_chain_seq_tie_breaking_cursor_and_public_share` (`L533-L659`) | PASSED |
+| Default `order="asc"`, equal-timestamp `.123456` `chain_seq` keyset cursor pagination, and public share parity | `kanban/api/v1/activity.py` `L35-L43`, `L68-L77`; `kanban/services/activity_feed.py` `L644-L654`, `L884-L894` | `test_equal_timestamp_chain_seq_tie_breaking_cursor_and_public_share` (`L533-L659`) | PASSED |
 | Frontend `compareTimelineAsc`, `All` tab merge, `chain_seq` inheritance, and active `COMMENT_CREATED` dedup | `kanban/web/src/features/activity/ActivitySection.tsx` `L82-L97`, `L469-L506` | `ActivitySection.test.tsx` (`KAN-921: renders strict oldest-first interleaved All timeline...`, 22/22 tests passed) | PASSED |
 
 ## Preserved Specialist Reviews & Additional Evidence
