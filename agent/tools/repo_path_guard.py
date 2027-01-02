@@ -106,8 +106,9 @@ def normalize_repo_relpath(raw: str) -> str:
 
     Strips benign root prefixes ('/', './', '/workspace/repo'), collapses '.' and
     empty segments, and strictly rejects '..', control chars, backslashes, leading
-    '-' (before and after stripping), and paths over 512 UTF-8 bytes. Callers must
-    still run is_secret_repo_path() on the result. Returns "" for the repo root.
+    '-', ':' and '^' Git pathspec magic (before and after stripping and
+    normalization), and paths over 512 UTF-8 bytes. Callers must still run
+    is_secret_repo_path() on the result. Returns "" for the repo root.
 
     Raises:
         RepoToolPolicyError: with code "REPO_PATH_INVALID" on any violation.
