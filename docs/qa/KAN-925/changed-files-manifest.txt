@@ -1,7 +1,7 @@
 673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-925/api-specialist-review.md
-9d9beb9e1419859e04bd64dd0e40accdd6e61ae208790e47a357f4a5444939f4  docs/qa/KAN-925/build-check.txt
-52f1ad07226f0bf7dbaf3630e92a14eb26457ce86bdfa41c8a2b74512aa07e4c  docs/qa/KAN-925/git-diff.patch
-6268a574ef01c2b769a45c93517d3b07d1691dd4e13be18d0e54a8e48abd216f  docs/qa/KAN-925/message-to-reality-checker.md
+2f3af9a8bc8cf9dbcc15e82a02eb96a22c6dc31d917c654740237de2755c2c62  docs/qa/KAN-925/build-check.txt
+8ca58a53984bbf3bd3dd98b3ea478ea17bab0a013cfc8acae373be865cbeb72d  docs/qa/KAN-925/git-diff.patch
+4668ee765175eaabcbb0d2605df22f0e399b7f64a793c5976bcb4479bc4c08d9  docs/qa/KAN-925/message-to-reality-checker.md
 da10146bf806aed28c3ba520ba68236e47337e0c5904bc42b290dadaf5d4871d  docs/qa/KAN-925/primary-source-excerpts.md
 e6fc7515918e86922e6e935c88cbf8be6f1636a45f0f102b94cd99944fe5c652  docs/qa/KAN-925/screenshots/member-editable-desktop-light.png
 6acb581767e959cc77364d89b5c118989b465932aea92141a438276b6807d179  docs/qa/KAN-925/screenshots/viewer-link-graph-desktop-light.png
@@ -12,10 +12,13 @@ c88fd3ed8915a76e6dff711763d0e1917db58384a282ffb761bc5765da001504  docs/qa/KAN-92
 a77e457c4f88d21c51e1d8986f4c3157761037d49050b7ebf57e42379b25ec40  docs/qa/KAN-925/screenshots/viewer-readonly-mobile-light.png
 09cd19a3b803aaff6135cc47bb38f89ad4cb2723bb4f2e079c6222baa6e1a38d  docs/qa/KAN-925/screenshots/viewer-readonly-tablet-light.png
 26369386e1520c77406df8cc6e3f6444c3cf29d270a2c1f9e19f1f77aa0cad2f  docs/qa/KAN-925/ui-specialist-review.md
-d34a5acd8a96d8aaf3ea53a4142ba57fdd7d5c07e4c4a1a61cb9a2e44a7b2fa1  docs/qa/KAN-925/unit-test-results.txt
+66ab47ad04dfd38eb5ab53aa1e46b42ded2e65e8c74b370e54bcef35387f4020  docs/qa/KAN-925/unit-test-results.txt
 8d11bdeb15d8e97f384de6a40c3eecdba8eec2c3d1893a3487ef52b423fd3dd4  kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
 17e2a0f872f643253d4eb9a59b398be82a01d6a4eefc2ba177d7551447dd2c0c  kanban/web/src/features/drawer-actions/IssueOverflowMenu.tsx
+2da711e844edf92563e8ef4620389bba6827da1c7314fdf2c1112bc720193139  kanban/web/src/features/drawer-actions/LinkGraphAction.test.tsx
 3830c638ee29e7a47a5e4d403bef28ccebc6d372f6ce29de84d93380ab327220  kanban/web/src/features/drawer-actions/LinkGraphAction.tsx
-5c3928d5a671e780190d3a3d3081a5d061e7e819014d7a4d4bd104ca7d85b10b  kanban/web/src/features/drawer-rail/PropertiesRail.tsx
+4ffdb0c6ae2776b5b6d96d021575c9f8ce519e8a3306ac25ad4044ef4541367c  kanban/web/src/features/drawer-rail/ParentLabelsRows.tsx
+17f530bd08545e2b106c332756baab005abc568524db0c58c5987c9309c37164  kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
+919d98ebd12db6c3d913d064b5c2174a7787832053649111abd6e8b6bbb6c7b5  kanban/web/src/features/drawer-rail/PropertiesRail.tsx
 30690a8931547514bbf2c112d2e918b8549484cb784e7364bbd58617460d47ec  kanban/web/src/features/drawer/__tests__/permissions.test.ts
 f3d0de47eaefac98d0191d22052caf392df01bc63f002257dab28ee828b8a139  kanban/web/src/features/drawer/permissions.ts

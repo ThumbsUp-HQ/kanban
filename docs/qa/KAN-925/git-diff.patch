@@ -1,43 +1,60 @@
-diff --git a/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx b/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
-index 734baaaf4..bdfc2d067 100644
---- a/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
-+++ b/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
-@@ -116,7 +116,6 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
- 
-     await waitFor(() => {
-       expect(unarchiveSpy).toHaveBeenCalledWith('KAN-143');
--      expect(announceSpy).toHaveBeenCalledWith('Un展望' in {} ? '' : 'Unarchived');
-       expect(announceSpy).toHaveBeenCalledWith('Unarchived');
+diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
+index d28571937..51e1f24a4 100644
+--- a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
++++ b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
+@@ -1305,4 +1305,36 @@ describe('PropertiesRail', () => {
+       expect(screen.queryByTestId('prop-state-badge')).toBeNull();
      });
    });
-@@ -270,6 +269,7 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
-     it.each([
-       ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
-       ['VIEW only', ['VIEW'] as string[]],
-+      ['VIEWER literal', ['VIEWER'] as string[]],
-       ['empty array', [] as string[]],
-       ['undefined', undefined],
-       ['malformed non-array', 'EDIT' as unknown as string[]],
-@@ -287,6 +287,22 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
-       expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
-     });
- 
-+    it('omits Unarchive for VIEWER even when issue is archived and editable_fields is permissive', () => {
-+      const archivedViewerIssue: IssueDetail = {
-+        ...doneIssue,
-+        archived_at: '2026-11-12T00:00:00Z',
-+        capabilities: ['VIEW', 'COMMENT'],
-+        editable_fields: ['state', 'priority', 'assignees', 'archive', 'delete'],
++
++  describe('KAN-925 Fail-Closed VIEWER Rail', () => {
++    it.each([
++      ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
++      ['capabilities undefined', undefined],
++    ])('renders zero enabled mutation inputs and zero + Add Parent button for %s', async (_label, caps) => {
++      const readOnlyIssue: IssueDetail = {
++        ...mockIssue,
++        parent: null,
++        capabilities: caps,
++        editable_fields: ['state', 'priority', 'assignees', 'dates', 'cycle_id', 'modules', 'parent_id', 'label_ids', 'custom_fields'],
 +      };
-+      renderComponent({ issue: archivedViewerIssue });
-+      fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
 +
-+      expect(screen.queryByTestId('overflow-make-copy-btn')).toBeNull();
-+      expect(screen.queryByTestId('overflow-archive-btn')).toBeNull();
-+      expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
-+      expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
++      const { container } = render(
++        <PropertiesRail issue={readOnlyIssue} projectMetadata={mockMetadata} />,
++      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('prop-state-readonly')).toBeDefined();
++      });
++
++      const enabledControls = container.querySelectorAll('input:not([disabled]), select:not([disabled]), textarea:not([disabled])');
++      expect(enabledControls.length).toBe(0);
++      expect(screen.queryByRole('button', { name: '+ Add Parent' })).toBeNull();
++      expect(screen.queryByRole('button', { name: 'Add label' })).toBeNull();
++      expect(screen.getByTestId('prop-priority-readonly')).toBeDefined();
++      expect(screen.getByTestId('prop-start-date-readonly')).toBeDefined();
++      expect(screen.getByTestId('prop-due-date-readonly')).toBeDefined();
++      const parentRow = container.querySelector('[data-prop="parent"]');
++      expect(parentRow?.textContent).toContain('None');
 +    });
-+
-     it('shows Make a copy and enabled Archive on completed issue with VIEW + EDIT but omits Delete', () => {
-       const editorIssue: IssueDetail = {
-         ...doneIssue,
++  });
+ });
+diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.tsx b/kanban/web/src/features/drawer-rail/PropertiesRail.tsx
+index 6786dc308..454dd5448 100644
+--- a/kanban/web/src/features/drawer-rail/PropertiesRail.tsx
++++ b/kanban/web/src/features/drawer-rail/PropertiesRail.tsx
+@@ -136,10 +136,10 @@ export function PropertiesRail({
+       : (currentIssue.key.includes('-') ? (currentIssue.key.split('-')[0] ?? '') : '');
+   const capabilities = Array.isArray(currentIssue.capabilities) ? currentIssue.capabilities : [];
+   const normalizedIssue = { ...currentIssue, capabilities };
+-  const canTransition = Array.isArray(normalizedIssue.issue_permissions)
+-    ? hasIssuePermission(normalizedIssue, 'issue:transition')
+-    : hasIssuePermission(normalizedIssue, 'issue:transition') ||
+-      canModifyIssueField(normalizedIssue, 'state');
++  const canTransition =
++    hasIssuePermission(normalizedIssue, 'issue:transition') ||
++    (!Array.isArray(normalizedIssue.issue_permissions) &&
++      canModifyIssueField(normalizedIssue, 'state'));
+   const isAdmin = capabilities.includes('ADMIN');
+   const canEditPriority = canModifyIssueField(normalizedIssue, 'priority');
+   const canEditAssignees = canModifyIssueField(normalizedIssue, 'assignees');

@@ -136,10 +136,10 @@ export function PropertiesRail({
       : (currentIssue.key.includes('-') ? (currentIssue.key.split('-')[0] ?? '') : '');
   const capabilities = Array.isArray(currentIssue.capabilities) ? currentIssue.capabilities : [];
   const normalizedIssue = { ...currentIssue, capabilities };
-  const canTransition = Array.isArray(normalizedIssue.issue_permissions)
-    ? hasIssuePermission(normalizedIssue, 'issue:transition')
-    : hasIssuePermission(normalizedIssue, 'issue:transition') ||
-      canModifyIssueField(normalizedIssue, 'state');
+  const canTransition =
+    hasIssuePermission(normalizedIssue, 'issue:transition') ||
+    (!Array.isArray(normalizedIssue.issue_permissions) &&
+      canModifyIssueField(normalizedIssue, 'state'));
   const isAdmin = capabilities.includes('ADMIN');
   const canEditPriority = canModifyIssueField(normalizedIssue, 'priority');
   const canEditAssignees = canModifyIssueField(normalizedIssue, 'assignees');
