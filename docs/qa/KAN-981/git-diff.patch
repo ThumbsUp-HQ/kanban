@@ -1,5 +1,5 @@
 diff --git a/docs/tickets/publish_to_board.py b/docs/tickets/publish_to_board.py
-index 645f5147e..fbab99577 100755
+index 645f5147e..3c9f19079 100755
 --- a/docs/tickets/publish_to_board.py
 +++ b/docs/tickets/publish_to_board.py
 @@ -5,12 +5,15 @@ Usage:
@@ -269,18 +269,31 @@ index 645f5147e..fbab99577 100755
  
  
 -def load_all_tickets() -> tuple[dict[str, tuple[dict, str]], dict[str, tuple[dict, str]], list[list[str]]]:
+-    epics: dict[str, tuple[dict, str]] = {}
+-    tickets: dict[str, tuple[dict, str]] = {}
 +def load_all_tickets() -> tuple[
-+    dict[str, tuple[dict, str]], dict[str, tuple[dict, str]], list[list[str]]
++    dict[str, tuple[dict[str, Any], str]], dict[str, tuple[dict[str, Any], str]], list[list[str]]
 +]:
-     epics: dict[str, tuple[dict, str]] = {}
-     tickets: dict[str, tuple[dict, str]] = {}
++    epics: dict[str, tuple[dict[str, Any], str]] = {}
++    tickets: dict[str, tuple[dict[str, Any], str]] = {}
      for path in sorted(TICKETS_DIR.glob("KB-*.md")):
 -        raw = path.read_text(encoding="utf-8")
 +        raw = _read_text_nofollow(path, label=path.name)
          m = re.match(r"^---\n(.*?)\n---\n(.*)$", raw, re.S)
          if not m:
              raise ValueError(f"Missing YAML frontmatter in {path}")
-@@ -143,20 +308,60 @@ def render_final_markdown(local_id: str, real_key: str, body: str, mapping: dict
+@@ -131,7 +296,9 @@ def load_all_tickets() -> tuple[dict[str, tuple[dict, str]], dict[str, tuple[dic
+     return epics, tickets, waves
+ 
+ 
+-def render_final_markdown(local_id: str, real_key: str, body: str, mapping: dict[str, dict]) -> str:
++def render_final_markdown(
++    local_id: str, real_key: str, body: str, mapping: dict[str, dict[str, Any]]
++) -> str:
+     rendered = body.replace("<TICKET_ID>", real_key)
+ 
+     def repl_kb(match: re.Match[str]) -> str:
+@@ -143,20 +310,60 @@ def render_final_markdown(local_id: str, real_key: str, body: str, mapping: dict
          return ref
  
      rendered = re.sub(r"\bKB-(?:E\d+|P\d+-\d+[ab]?)\b", repl_kb, rendered)
@@ -294,7 +307,7 @@ index 645f5147e..fbab99577 100755
 +class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 +    """Refuse all HTTP redirects so x-api-key headers are never forwarded cross-origin."""
 +
-+    def redirect_request(  # type: ignore[override]
++    def redirect_request(
 +        self,
 +        req: urllib.request.Request,
 +        fp: Any,
@@ -344,7 +357,7 @@ index 645f5147e..fbab99577 100755
          url = f"{self.base}/{endpoint.lstrip('/')}"
          headers = {
              "x-api-key": self.api_key,
-@@ -167,39 +372,66 @@ class PlaneClient:
+@@ -167,39 +374,66 @@ class PlaneClient:
          for attempt in range(12):
              req = urllib.request.Request(url, data=payload, headers=headers, method=method)
              try:
@@ -424,7 +437,7 @@ index 645f5147e..fbab99577 100755
      for local_id, info in mapping.items():
          key = info["key"]
          txt = re.sub(
-@@ -207,20 +439,34 @@ def update_index_md(mapping: dict[str, dict]) -> None:
+@@ -207,20 +441,34 @@ def update_index_md(mapping: dict[str, dict]) -> None:
              rf"\1`{key}`",
              txt,
          )
@@ -468,7 +481,7 @@ index 645f5147e..fbab99577 100755
      epics, tickets, waves = load_all_tickets()
      ordered_ids = sorted(epics.keys()) + [tid for wave in waves for tid in wave]
  
-@@ -231,25 +477,61 @@ def main() -> int:
+@@ -231,25 +479,61 @@ def main() -> int:
              f"({len(ordered_ids)} total items across {len(waves)} parallel waves). "
              f"Pandoc HTML check passed ({len(sample_html)} bytes)."
          )
@@ -541,7 +554,7 @@ index 645f5147e..fbab99577 100755
          default=0,
      )
  
-@@ -260,16 +542,23 @@ def main() -> int:
+@@ -260,16 +544,23 @@ def main() -> int:
          fm, body = epics[local_id] if local_id in epics else tickets[local_id]
          title = fm["title"]
          state_id = client.states.get(str(fm.get("state", "Backlog")).lower(), backlog_state)
@@ -568,7 +581,7 @@ index 645f5147e..fbab99577 100755
          actual_seq = int(created["sequence_id"])
          last_seq = actual_seq
          real_key = f"{client.actual_identifier}-{actual_seq}"
-@@ -284,7 +573,11 @@ def main() -> int:
+@@ -284,7 +575,11 @@ def main() -> int:
                  method="PATCH",
                  data={"description_html": markdown_to_html(final_md)},
              )

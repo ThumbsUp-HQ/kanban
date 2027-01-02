@@ -1,44 +1,69 @@
 # Reality Checker Verification Packet: KAN-981
 
 **Ticket:** KAN-981 - `[SEC-RESRC-001] Remove Hardcoded Cookie, Harden Board Publisher, Gate Queue Contradictions, and Wiki Sync`
-**Branch:** `feat/KAN-981`
+**Branch:** `fix/kan981-drift` (based on `348be2e544aee99a58ff67fe2ef41e95dd935326`)
 **UI Gate:** `N/A - Non-UI Ticket` (`docs/qa/KAN-981/ui-specialist-review.md`)
+**Screenshots:** `screenshots/ = N/A - Non-UI Ticket`
+**QA Gate Environment:** Read-only verification packet; all 75 unit tests are pure offline Python tests with zero PostgreSQL/DB dependency (executed via `--noconftest` with `COVERAGE_CORE=ctrace` branch coverage).
 
 > **Operator Action Required (Session Rotation):** Rotate any live `kb_session` cookie associated with the removed hardcoded fallback literal on `kanban-local-import` or any environment that reused that credential. The removed literal is masked as `<REDACTED_LEGACY_COOKIE>` in `docs/qa/KAN-981/git-diff.patch` and is never echoed in logs, code, comments, or commit messages.
 
-## Turn-1 Primary Source Files
+> **API Specialist Review Note:** `docs/qa/KAN-981/api-specialist-review.md` is preserved intact from the prior Round-2 approval for fresh replacement against merged HEAD by the coordinator/verifier pipeline.
 
-Summed line count across primary source slices: **284 lines** (<= 360).
+## First-Step Direct Read List
 
-- `scripts/capture_qa_screenshots.mjs` (lines 1-60): removes hardcoded fallback cookie, fails fast when `SESSION_COOKIE` is unset or has control/whitespace chars, restricts plaintext HTTP to loopback hosts (`127.0.0.1`, `localhost`, `::1`), derives `domain` and `secure`, and scopes `--no-sandbox` behind `ALLOW_CHROME_NO_SANDBOX=1` on loopback targets.
-- `docs/tickets/publish_to_board.py` (lines 154-224): `validate_server_url`, `validate_workspace_slug`, `load_api_key` (strictly `KANBAN_API_KEY_FILE` or `KANBAN_API_KEY`), and `load_mcp_defaults` (repo-local `.gemini/settings.json` removed; no API key auto-load).
-- `docs/tickets/publish_to_board.py` (lines 305-334): `NoRedirectHandler` blocking cross-origin `x-api-key` leaks and `_parse_retry_after_seconds` strict ASCII integer parsing capped at `60.0s`.
-- `scripts/drain_cancelled_gate_queue.py` (lines 139-180): broadened `_RC_CONTRADICTION_RE`, `_BENIGN_ZERO_METRIC_RE`, and tightened `_STRUCTURED_READY_RE` rejecting conditional/negated `READY` lines.
-- `scripts/drain_cancelled_gate_queue.py` (lines 412-437): `_validate_contained_cli_path` checking `path_obj.parts` for `..` and enforcing allowed-root containment on both relative and absolute paths.
-- `scripts/sync_wiki_bundle.py` (lines 1105-1135): `sync_wiki_images` removing silent repo-root fallback, rejecting symlinks on `wiki_path`/`public_dir`/`images_src`/`docs-images`/individual images, enforcing `.svg` active-content validation, and using `O_NOFOLLOW` atomic copy.
-- `scripts/sync_wiki_bundle.py` (lines 1507-1530): `_resolve_allowed_cli_path` dropping `tempfile.gettempdir()` and unsafe `gitdir:` widening, checking `..` in `parts`, and rejecting symlinks before `realpath`.
+Exact disk line counts at packet generation time:
 
-## Verification Evidence Artifacts
+| File | Total Lines | Role |
+| --- | ---: | --- |
+| `docs/qa/KAN-981/primary-source-excerpts.md` | 217 | Verbatim 1-indexed excerpts of core security slices (`EXCERPT_MISMATCHES=0`) |
+| `docs/qa/KAN-981/unit-test-results.txt` | 112 | Verbatim pytest (`-v -W error`, `ctrace` branch coverage), `node --check`, negative subprocess tests, `EXIT=0` |
+| `docs/qa/KAN-981/build-check.txt` | 44 | Verbatim 7-step `make check` output (`STEP_EXIT=0` on all 7 steps, `EXIT=0`) |
+| `docs/qa/KAN-981/api-specialist-review.md` | 42 | Preserved prior Round-2 API review (for fresh replacement against merged HEAD) |
+| `docs/qa/KAN-981/ui-specialist-review.md` | 1 | Literal `N/A - Non-UI Ticket` |
+| `scripts/capture_qa_screenshots.mjs` | 225 | Target: cookie removal, loopback HTTP guard, `--no-sandbox` restriction |
+| `docs/tickets/publish_to_board.py` | 604 | Target: `validate_server_url`, `load_api_key`, `NoRedirectHandler`, `Retry-After` cap, `O_NOFOLLOW` I/O |
+| `scripts/drain_cancelled_gate_queue.py` | 2540 | Target: `_RC_CONTRADICTION_RE`, `_BENIGN_ZERO_METRIC_RE`, `_STRUCTURED_READY_RE`, `_validate_contained_cli_path` |
+| `scripts/sync_wiki_bundle.py` | 1690 | Target: `_validate_svg_bytes`, `sync_wiki_images`, `_resolve_allowed_cli_path` |
+| `scripts/tests/test_publish_to_board.py` | 535 | Test suite (10 AST-verified test functions) |
+| `scripts/tests/test_drain_cancelled_gate_queue.py` | 2589 | Test suite (40 AST-verified test functions) |
+| `scripts/tests/test_sync_wiki_bundle.py` | 766 | Test suite (17 AST-verified test functions) |
+| `kanban/tests/test_wiki_bundle_sync.py` | 316 | Test suite (8 AST-verified test functions) |
+| `docs/qa/KAN-981/git-diff.patch` | 2170 | Cumulative redacted diff (`<REDACTED_LEGACY_COOKIE>`) across all 8 code/test files |
+| `docs/qa/KAN-981/changed-files-manifest.txt` | 15 | SHA-256 manifest verified with `sha256sum -c` (`0 FAILED`) |
 
-- `docs/qa/KAN-981/unit-test-results.txt`: verbatim pytest (`-W error --cov-branch`), `node --check`, negative subprocess checks, and `secret_scan_gate.py --staged` output.
-- `docs/qa/KAN-981/build-check.txt`: verbatim `ruff check .`, `ruff format --check .`, `mypy`, and `check_no_dashes --all` output.
-- `docs/qa/KAN-981/ui-specialist-review.md`: literal `N/A - Non-UI Ticket`.
-- `docs/qa/KAN-981/git-diff.patch`: cumulative diff with the removed legacy cookie masked as `<REDACTED_LEGACY_COOKIE>`.
-- `docs/qa/KAN-981/changed-files-manifest.txt`: SHA-256 digests of all changed and evidence files.
+## Primary Source Highlights
 
-## Requirement Verification Matrix
+- `scripts/capture_qa_screenshots.mjs:10-48`: `validateConfig` removes hardcoded fallback cookie, fails fast when `SESSION_COOKIE` is unset or contains control/whitespace chars, restricts plaintext HTTP to loopback hosts (`127.0.0.1`, `localhost`, `::1`), derives `domain`/`secure`, and scopes `--no-sandbox` behind `ALLOW_CHROME_NO_SANDBOX=1` on loopback targets (`lines 125-138`).
+- `docs/tickets/publish_to_board.py:154-184`: `validate_server_url` requires HTTPS or loopback HTTP, rejects embedded credentials, rejects query/fragment components, and catches invalid ports via `parsed.port` (`ValueError`).
+- `docs/tickets/publish_to_board.py:319-334`: `NoRedirectHandler` blocks HTTP redirects to prevent cross-origin `x-api-key` leaks.
+- `scripts/drain_cancelled_gate_queue.py:139-158, 173-179`: `_RC_CONTRADICTION_RE`, `_BENIGN_ZERO_METRIC_RE`, and tightened `_STRUCTURED_READY_RE` reject conditional/negated `READY` claims.
+- `scripts/drain_cancelled_gate_queue.py:412-439`: `_validate_contained_cli_path` rejects `..` traversal in `path_obj.parts`, rejects symlinks, and enforces allowed-root containment.
+- `scripts/sync_wiki_bundle.py:151-209`: stdlib `xml.etree.ElementTree` SVG validator rejecting NUL bytes, UTF-16/UTF-32 BOMs, invalid UTF-8, `<!DOCTYPE`/`<!ENTITY`, unsafe tags, `on*` handlers, non-fragment URIs, and unsafe CSS styles.
+- `scripts/sync_wiki_bundle.py:1196-1226`: `sync_wiki_images` rejects symlinks on `wiki_path`/`public_dir`/`images_src`/`docs-images`/individual assets, validates `.svg` bytes, and uses `O_NOFOLLOW` atomic copy.
+- `scripts/sync_wiki_bundle.py:1598-1616`: `_resolve_allowed_cli_path` drops `tempfile.gettempdir()` and unsafe `gitdir:` widening, rejects `..` in `parts`, and rejects symlinks before `realpath`.
 
-| Requirement | Implementation Reference | Verified By |
+## AST-Verified Case-Level Test Mapping
+
+| Requirement / Security Invariant | Implementation Reference | Test File & AST-Verified Test Function (`name:line`) |
 | --- | --- | --- |
-| Remove hardcoded `kb_session` fallback; require HTTPS or loopback HTTP; derive `domain`/`secure`; scope `--no-sandbox` | `scripts/capture_qa_screenshots.mjs:10-60, 125-145, 155-169` | `node --check` exit `0`; unset-cookie rc `1`; non-loopback HTTP rc `1`; non-loopback `--no-sandbox` rc `1` |
-| Redact removed legacy cookie in `git-diff.patch` | `docs/qa/KAN-981/git-diff.patch` (`<REDACTED_LEGACY_COOKIE>`) | `secret_scan_gate.py --staged` exit `0`; `SECRET_TOKEN_DETECTED` passes |
-| Remove `.gemini/settings.json` auto-load and `--api-key` flag; env/`*_FILE` only; HTTPS/loopback + `NoRedirectHandler` + bounded reads + ASCII `Retry-After` cap + secret redaction + pandoc `--sandbox` + symlink rejection + canonical `NETALERTXN` guard | `docs/tickets/publish_to_board.py:60-240, 305-412, 427-516` | `scripts/tests/test_publish_to_board.py` (**96%** branch coverage) |
-| Absolute-path containment (`path_obj.parts`), broadened `_RC_CONTRADICTION_RE` across H2 sections 1-6, tightened `_STRUCTURED_READY_RE`, no raw `rc_body` forwarded as `complete_work` summary | `scripts/drain_cancelled_gate_queue.py:139-180, 412-437, 615-626, 2150-2162` | `scripts/tests/test_drain_cancelled_gate_queue.py` (**98%** branch coverage) |
-| Drop `tempfile.gettempdir()` and `gitdir:` widening; reject symlinks on `wiki_path`, `*.md`, `_Sidebar.md`, `images_src`, images, `docs-images`, `out_path` (`O_NOFOLLOW` atomic write); remove silent fallback; validate `.svg` copied to `public/docs-images/` | `scripts/sync_wiki_bundle.py:38-118, 1105-1155, 1230-1240, 1507-1565` | `scripts/tests/test_sync_wiki_bundle.py` (**96%** branch coverage) + `kanban/tests/test_wiki_bundle_sync.py` (coordinator-approved `monkeypatch.chdir(tmp_path)` at line 185) |
+| Hardcoded `kb_session` removed; HTTPS/loopback HTTP; `--no-sandbox` loopback guard | `scripts/capture_qa_screenshots.mjs:10-48, 125-138` | `node --check` exit `0`; negative subprocess rc `1` for unset cookie, non-loopback HTTP, non-loopback `--no-sandbox` (`unit-test-results.txt`) |
+| Redact removed legacy cookie in `git-diff.patch` | `docs/qa/KAN-981/git-diff.patch:614` (`<REDACTED_LEGACY_COOKIE>`) | `python3 scripts/ci/secret_scan_gate.py --staged` exit `0` |
+| `validate_server_url` HTTPS/loopback, no query/fragment/bad port; `validate_workspace_slug` | `docs/tickets/publish_to_board.py:154-192` | `scripts/tests/test_publish_to_board.py`: `test_validate_server_url_and_workspace_slug:56` |
+| Strict `KANBAN_API_KEY_FILE` / `KANBAN_API_KEY` loading; ignore repo-local `.gemini/settings.json` | `docs/tickets/publish_to_board.py:195-240` | `scripts/tests/test_publish_to_board.py`: `test_load_api_key_strict_sources:88`, `test_load_mcp_defaults_ignores_repo_local_settings_and_api_key:123` |
+| `O_NOFOLLOW` helpers, symlink rejection, `pandoc --sandbox` | `docs/tickets/publish_to_board.py:110-152, 240-255` | `scripts/tests/test_publish_to_board.py`: `test_nofollow_helpers_and_symlink_rejection:167`, `test_markdown_to_html_passes_sandbox:214` |
+| Strict ASCII `Retry-After` cap, `NoRedirectHandler`, secret redaction, CLI `--api-key` rejection | `docs/tickets/publish_to_board.py:319-550` | `scripts/tests/test_publish_to_board.py`: `test_retry_after_strict_ascii_and_cap:227`, `test_no_redirect_and_project_resolution_guards:238`, `test_plane_client_bounds_retries_and_secret_redaction:286`, `test_load_tickets_render_and_update_index:349`, `test_main_rejects_api_key_flag_and_runs_hardened_publish:416` |
+| Stdlib-only import guard, RC contradiction/grade-A parity, C1/URL/CLI scalar validation | `scripts/drain_cancelled_gate_queue.py:139-179, 250-410` | `scripts/tests/test_drain_cancelled_gate_queue.py`: `test_script_imports_strictly_python_stdlib:149`, `test_rc_report_validation_parity_with_kanban_proof:165`, `test_nested_rc_ignored_and_ci_url_hardening:378`, `test_validate_base_url_tokens_c1_controls_and_regex_anchors:456`, `test_validate_cli_scalars_and_poll_bounds:506` |
+| Path traversal/symlink/surrogate containment (`_validate_contained_cli_path`) and `O_NOFOLLOW` state I/O | `scripts/drain_cancelled_gate_queue.py:412-520` | `scripts/tests/test_drain_cancelled_gate_queue.py`: `test_state_file_and_qa_root_reject_traversal_symlinks_and_surrogates:534`, `test_state_file_project_mismatch_entry_schemas_and_nofollow:578`, `test_discover_qa_artifacts_and_rc_validation:689` |
+| Fail-closed gate queue transport, YAML parsing, verdict allowlist, error redaction | `scripts/drain_cancelled_gate_queue.py:600-2540` | `scripts/tests/test_drain_cancelled_gate_queue.py`: `test_live_noncanonical_rc_omits_smuggled_report_and_redacts_error:943`, `test_http_transport_fail_closed_on_unparsed_raw_text:1084`, `test_r5_verdict_allowlist_and_post_transition_read_isolation:2417`, `test_r5_m3_m4_parity_and_artifact_priority:2469` (plus 29 additional cases in the same file, 40 total) |
+| SVG active-content XML validation, symlink/`O_NOFOLLOW` image sync, `_resolve_allowed_cli_path` | `scripts/sync_wiki_bundle.py:151-209, 1196-1226, 1598-1616` | `scripts/tests/test_sync_wiki_bundle.py`: `test_path_safety_and_missing_images_branches:341`, `test_symlink_nofollow_and_svg_safety:382`, `test_svg_and_nofollow_edge_cases:438`, `test_nofollow_and_gitdir_edge_cases:495`, `test_sync_wiki_end_to_end_and_cli_main:613` (17 total) |
+| Wiki/public image SHA-256 parity and `sync_wiki_bundle` integration | `scripts/sync_wiki_bundle.py:1196-1226` | `kanban/tests/test_wiki_bundle_sync.py`: `test_wiki_and_public_images_sha256_parity:37`, `test_sync_wiki_bundle_execution:165` (8 total) |
 
 ## Check Results Summary
 
-- **Unit tests & branch coverage (`-W error --cov-branch`):** `75 passed`, `0` warnings (`docs/tickets/publish_to_board.py`: **96%**, `scripts/drain_cancelled_gate_queue.py`: **98%**, `scripts/sync_wiki_bundle.py`: **96%**, `TOTAL`: **97%**).
-- **Static checks:** `ruff check .` passed, `ruff format --check .` passed (`4952` files), `mypy` passed (`1949` files), `check_no_dashes --all` exit `0`.
-- **Secret scan:** `python3 scripts/ci/secret_scan_gate.py --staged` passed (`0` un-allowlisted secrets).
-- **Exact CI/CD build note:** Local worktree verification only; remote CI runs after coordinator merge/push.
+- **Unit tests & branch coverage (`-v -W error`, `COVERAGE_CORE=ctrace`, `--branch`, `--noconftest`):** `75 passed in 10.23s`, `0` warnings, `EXIT=0` (`docs/tickets/publish_to_board.py`: **96%**, `scripts/drain_cancelled_gate_queue.py`: **98%**, `scripts/sync_wiki_bundle.py`: **97%**, `TOTAL`: **98%**).
+- **Static checks (`make check`, 7/7):** `ruff check .`, `ruff format --check .` (`5109` files), `mypy` (`1963` files), `lint-imports` (`2 kept, 0 broken`), `check_no_dashes --all`, `check_docs_taxonomy`, and `check-migrations --static-only` (`139` migrations valid) all returned `STEP_EXIT=0`, `EXIT=0`.
+- **Excerpt verification:** `primary-source-excerpts.md` generated programmatically from disk (`217` lines, `182` checked lines, `EXCERPT_MISMATCHES=0`).
+- **Node syntax & negative checks:** `node_check_exit=0`, `unset_cookie_rc=1`, `non_loopback_http_rc=1`, `non_loopback_nosandbox_rc=1`.
+- **Secret scan:** `python3 scripts/ci/secret_scan_gate.py --staged` verified prior to commit (`exit 0`).
+- **CI/CD note:** Local worktree verification only; remote CI runs after coordinator merge/push.
