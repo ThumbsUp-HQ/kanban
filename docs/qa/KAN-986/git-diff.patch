@@ -1,295 +1,194 @@
 diff --git a/kanban/tests/workflows/test_bulk_reset_rework_breakers.py b/kanban/tests/workflows/test_bulk_reset_rework_breakers.py
-index 968b584cd..7aa5c900e 100644
+index 7aa5c900e..b6577809a 100644
 --- a/kanban/tests/workflows/test_bulk_reset_rework_breakers.py
 +++ b/kanban/tests/workflows/test_bulk_reset_rework_breakers.py
-@@ -283,3 +283,53 @@ async def test_bulk_reset_rework_breakers_rejects_member_caller(
-     assert exc_info.value.status == 403
-     assert exc_info.value.code == "INSUFFICIENT_CAPABILITY"
-     session.commit.assert_not_awaited()
+@@ -11,6 +11,9 @@ in-memory doubles (no live PostgreSQL daemon required):
+     uses SELECT ... FOR UPDATE.
+   - Negative: rejects agent/MCP callers with 403 FORBIDDEN_AGENT.
+   - Negative: rejects non-admin MEMBER callers with 403 INSUFFICIENT_CAPABILITY.
++  - Integration (committed_db / PG16): exercises real POST endpoint, FOR UPDATE,
++    RLS session scoping, skipped_pending_keys, cross-project exclusion, scrubbed
++    note persistence in activity_records, and MEMBER 403 rejection.
+ """
+ 
+ from __future__ import annotations
+@@ -19,11 +22,15 @@ import datetime as dt
+ import json
+ import uuid
+ from types import SimpleNamespace
+-from typing import Any
++from typing import TYPE_CHECKING, Any, cast
+ from unittest.mock import AsyncMock
+ 
+ import pytest
++from sqlalchemy import select, update
+ 
++from database.models.activity import ActivityRecord
++from database.models.issues import Issue
++from database.session import RLSContext
+ from kanban.api.deps import PrincipalContext
+ from kanban.api.problems import ProblemException
+ from kanban.api.v1 import issue_workflow
+@@ -31,6 +38,13 @@ from kanban.api.v1.issue_workflow import ResetReworkBreakerRequest, api_bulk_res
+ from kanban.security.permissions import Capability
+ from kanban.services.activity import ActivityEventType
+ 
++if TYPE_CHECKING:
++    from collections.abc import Awaitable, Callable
++
++    import httpx
++
++    from kanban.tests.api.conftest import ApiEnv, SeededUser
++
+ 
+ def _make_issue(
+     project_id: uuid.UUID,
+@@ -333,3 +347,148 @@ async def test_bulk_reset_rework_breakers_scrubs_secret_in_note(
+     assert synthetic_secret not in persisted_note
+     upper_note = persisted_note.upper()
+     assert "REDACTED" in upper_note or "***" in upper_note
 +
 +
-+@pytest.mark.asyncio
-+async def test_bulk_reset_rework_breakers_scrubs_secret_in_note(
-+    monkeypatch: pytest.MonkeyPatch,
++async def _trip_bulk_test_issues(
++    factory: Any,  # noqa: ANN401
++    ctx_admin: RLSContext,
++    ctx_other: RLSContext,
++    ids: tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID],
 +) -> None:
-+    """Synthetic secret tokens in the audit note are redacted by scrub_text."""
-+    ws_id = uuid.uuid4()
-+    project_id = uuid.uuid4()
-+    project = SimpleNamespace(id=project_id, identifier="SEC", workspace_id=ws_id)
-+    iss_1 = _make_issue(project_id, 1, streak=3)
-+    recorded_activities: list[dict[str, Any]] = []
++    """Trip 3 issues in BLK1 (one with pending gate) and 1 in BLK2."""
++    id_1, id_2, id_pending, id_other = ids
++    now = dt.datetime.now(dt.UTC)
++    async with factory.session(ctx_admin) as session:
++        for iss_id in (id_1, id_2):
++            await session.execute(
++                update(Issue)
++                .where(Issue.id == iss_id)
++                .values(rework_rejection_streak=3, rework_tripped_at=now)
++            )
++        await session.execute(
++            update(Issue)
++            .where(Issue.id == id_pending)
++            .values(
++                rework_rejection_streak=4,
++                rework_tripped_at=now,
++                pending_transition_exec_id=uuid.uuid4(),
++            )
++        )
++        await session.commit()
++    async with factory.session(ctx_other) as session:
++        await session.execute(
++            update(Issue)
++            .where(Issue.id == id_other)
++            .values(rework_rejection_streak=3, rework_tripped_at=now)
++        )
++        await session.commit()
 +
-+    class _FakeSession:
-+        async def execute(self, _stmt: object) -> _FakeScalarsResult:
-+            return _FakeScalarsResult([iss_1])
 +
-+        flush = AsyncMock()
-+        commit = AsyncMock()
++async def _assert_bulk_reset_db_and_audit(
++    factory: Any,  # noqa: ANN401
++    ctx_admin: RLSContext,
++    ctx_other: RLSContext,
++    ids: tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID],
++    synthetic_secret: str,
++) -> None:
++    """Assert unlocked rows, skipped pending row, untouched BLK2 row, and scrubbed audit rows."""
++    id_1, id_2, id_pending, id_other = ids
++    async with factory.session(ctx_admin) as session:
++        for unlocked_id in (id_1, id_2):
++            row = await session.get(Issue, unlocked_id)
++            assert row is not None
++            assert row.rework_rejection_streak == 0
++            assert row.rework_tripped_at is None
++        pending_row = await session.get(Issue, id_pending)
++        assert pending_row is not None
++        assert pending_row.rework_rejection_streak == 4
++        assert pending_row.rework_tripped_at is not None
++        acts = (
++            (
++                await session.execute(
++                    select(ActivityRecord).where(
++                        ActivityRecord.object_id.in_([id_1, id_2, id_pending]),
++                        ActivityRecord.event_type == "ISSUE_FIELD_CHANGED",
++                    )
++                )
++            )
++            .scalars()
++            .all()
++        )
++        bulk_acts = [a for a in acts if a.payload.get("action") == "rework_breaker_bulk_reset"]
++        assert len(bulk_acts) == 2
++        assert {a.object_id for a in bulk_acts} == {id_1, id_2}
++        for act in bulk_acts:
++            note_val = str(act.payload.get("note", ""))
++            assert synthetic_secret not in note_val
++            assert "REDACTED" in note_val.upper() or "***" in note_val
++    async with factory.session(ctx_other) as session:
++        other_row = await session.get(Issue, id_other)
++        assert other_row is not None
++        assert other_row.rework_rejection_streak == 3
++        assert other_row.rework_tripped_at is not None
 +
-+    monkeypatch.setattr(issue_workflow, "get_project_or_404", AsyncMock(return_value=project))
-+    monkeypatch.setattr(issue_workflow, "require_capability", AsyncMock())
 +
-+    async def _fake_record_activity(**kwargs: object) -> None:
-+        recorded_activities.append(kwargs)
++@pytest.mark.committed_db
++async def test_bulk_reset_rework_breakers_real_pg16_rls_and_audit(
++    api_env: ApiEnv,
++    make_user: Callable[..., Awaitable[SeededUser]],
++    make_project: Callable[..., Awaitable[uuid.UUID]],
++    as_principal: Callable[..., httpx.AsyncClient],
++) -> None:
++    """Real PG16 + FORCE RLS integration test for bulk rework breaker reset."""
++    admin = await make_user("admin_bulk_pg", workspace_role="WORKSPACE_ADMIN")
++    other_admin = await make_user("admin_bulk_other", workspace_role="WORKSPACE_ADMIN")
++    member = await make_user("member_bulk_pg")
++    await make_project("BLK1", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"})
++    await make_project("BLK2", created_by=other_admin, roles={other_admin: "PROJECT_ADMIN"})
 +
-+    monkeypatch.setattr(issue_workflow, "record_activity", _fake_record_activity)
++    async def _create(user: SeededUser, proj: str, summary: str) -> tuple[str, uuid.UUID]:
++        resp = await as_principal(user).post(
++            f"/api/v1/projects/{proj}/issues",
++            json={"summary": summary, "description_markdown": "KAN-986 PG16 test"},
++        )
++        assert resp.status_code == 201, resp.text
++        body = resp.json()
++        return str(body["key"]), uuid.UUID(str(body["id"]))
 +
-+    # Assemble synthetic token at runtime so static scanners do not flag fixtures.
-+    synthetic_secret = "ghp_" + ("Ab12" * 9)
-+    caller = PrincipalContext(
-+        principal_id=uuid.uuid4(),
-+        workspace_id=ws_id,
-+        principal_type="user",
++    key_1, id_1 = await _create(admin, "BLK1", "Tripped unlockable 1")
++    key_2, id_2 = await _create(admin, "BLK1", "Tripped unlockable 2")
++    key_pending, id_pending = await _create(admin, "BLK1", "Tripped pending gate")
++    key_other, id_other = await _create(other_admin, "BLK2", "Other project tripped")
++
++    factory = cast("Any", api_env.client._transport).app.state.session_factory  # noqa: SLF001
++    ctx_admin = RLSContext(
++        principal_id=admin.id,
++        workspace_id=admin.workspace_id,
 +        token_scopes=("session",),
++        aal_level=2,
 +    )
-+
-+    resp = await api_bulk_reset_rework_breakers(
-+        project_ref="SEC",
-+        caller=caller,
-+        session=_FakeSession(),  # type: ignore[arg-type]
-+        body=ResetReworkBreakerRequest(note=f"Reset after rotating {synthetic_secret}"),
++    ctx_other = RLSContext(
++        principal_id=other_admin.id,
++        workspace_id=other_admin.workspace_id,
++        token_scopes=("session",),
++        aal_level=2,
 +    )
++    ids = (id_1, id_2, id_pending, id_other)
++    await _trip_bulk_test_issues(factory, ctx_admin, ctx_other, ids)
 +
-+    assert resp.status_code == 200
-+    assert len(recorded_activities) == 1
-+    persisted_note = recorded_activities[0]["payload"]["note"]
-+    assert synthetic_secret not in persisted_note
-+    upper_note = persisted_note.upper()
-+    assert "REDACTED" in upper_note or "***" in upper_note
-diff --git a/kanban/web/src/features/board/BoardView.test.tsx b/kanban/web/src/features/board/BoardView.test.tsx
-index 41ee8ea8d..77c6ec8f1 100644
---- a/kanban/web/src/features/board/BoardView.test.tsx
-+++ b/kanban/web/src/features/board/BoardView.test.tsx
-@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
- import { beforeEach, describe, expect, it, vi } from 'vitest';
- import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
- import * as clientModule from '../../api/client.ts';
-+import * as realtimeStatusModule from '../../api/RealtimeStatus.tsx';
- import { BoardView } from './BoardView.tsx';
- import * as boardApiModule from './boardApi.ts';
- import * as gatesModule from '../gates/index.ts';
-@@ -1491,7 +1492,10 @@ describe('BoardView Component', () => {
-       expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
-     });
- 
--    it('opens bulk modal, calls bulk reset endpoint with audit note, and clears locked pills', async () => {
-+    it('opens bulk modal, calls bulk reset endpoint with audit note, announces, and clears locked pills', async () => {
-+      const announceSpy = vi.spyOn(realtimeStatusModule, 'announce').mockImplementation(() => {
-+        /* no-op */
-+      });
-       const apiFetchSpy = vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
-         status: 'reset',
-         project_key: 'KAN',
-@@ -1509,6 +1513,10 @@ describe('BoardView Component', () => {
-         />,
-       );
- 
-+      // Locked GateStatusPill indicators must exist before unlock.
-+      expect(screen.getByTestId('gate-tripped-KAN-10')).toBeDefined();
-+      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
++    member_resp = await as_principal(member).post("/api/v1/projects/BLK1/reset-rework-breakers")
++    assert member_resp.status_code == 403, member_resp.text
 +
-       const unlockBtn = screen.getByTestId('board-unlock-all-vetos-btn');
-       expect(unlockBtn.textContent).toContain('Unlock All (2)');
-       fireEvent.click(unlockBtn);
-@@ -1536,7 +1544,75 @@ describe('BoardView Component', () => {
-       await waitFor(() => {
-         expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
-         expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
-+        expect(screen.queryByTestId('gate-tripped-KAN-10')).toBeNull();
-+        expect(screen.queryByTestId('gate-tripped-KAN-11')).toBeNull();
-+      });
-+
-+      expect(announceSpy).toHaveBeenCalledWith('Unlocked 2 tickets');
-+    });
-+
-+    it('shows skipped_pending_keys toast and keeps skipped ticket locked', async () => {
-+      const announceSpy = vi.spyOn(realtimeStatusModule, 'announce').mockImplementation(() => {
-+        /* no-op */
-+      });
-+      vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
-+        status: 'reset',
-+        project_key: 'KAN',
-+        unlocked_count: 1,
-+        unlocked_keys: ['KAN-10'],
-+        skipped_pending_keys: ['KAN-11'],
-+      });
-+
-+      renderWithClient(
-+        <BoardView
-+          projectKey="KAN"
-+          states={mockStates}
-+          issues={lockedIssues}
-+          currentUserCapabilities={['PROJECT_ADMIN']}
-+        />,
-+      );
-+
-+      expect(screen.getByTestId('gate-tripped-KAN-10')).toBeDefined();
-+      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
-+
-+      fireEvent.click(screen.getByTestId('board-unlock-all-vetos-btn'));
-+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
-+
-+      await waitFor(() => {
-+        const toast = screen.getByTestId('board-alert-toast');
-+        expect(toast.getAttribute('role')).toBe('alert');
-+        expect(toast.textContent).toContain('Unlocked 1 tickets (1 skipped with pending gates)');
-+      });
-+
-+      expect(screen.queryByTestId('gate-tripped-KAN-10')).toBeNull();
-+      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
-+      expect(announceSpy).toHaveBeenCalledWith('Unlocked 1 tickets');
-+    });
-+
-+    it('renders role=alert error inside bulk modal when API fails and keeps locks intact', async () => {
-+      vi.spyOn(clientModule, 'apiFetch').mockRejectedValue(new Error('Bulk reset failed: 500'));
-+
-+      renderWithClient(
-+        <BoardView
-+          projectKey="KAN"
-+          states={mockStates}
-+          issues={lockedIssues}
-+          currentUserCapabilities={['PROJECT_ADMIN']}
-+        />,
-+      );
-+
-+      fireEvent.click(screen.getByTestId('board-unlock-all-vetos-btn'));
-+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
-+
-+      await waitFor(() => {
-+        const modal = screen.getByTestId('clear-veto-lock-modal');
-+        const alertEl = modal.querySelector('[role="alert"]');
-+        expect(alertEl).not.toBeNull();
-+        expect(alertEl?.textContent).toContain('Bulk reset failed: 500');
-       });
-+
-+      expect(screen.getByTestId('gate-tripped-KAN-10')).toBeDefined();
-+      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
-     });
-   });
- });
-diff --git a/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx b/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
-index 0c1ab7252..f9fd11460 100644
---- a/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
-+++ b/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
-@@ -741,5 +741,121 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
-       });
-       expect(await screen.findByTestId('project-rework-success')).toBeDefined();
-     });
-+
-+    it('KAN-986: hides Unlock All Locked Tickets button for agent and non-admin callers', async () => {
-+      vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
-+      vi.spyOn(client, 'apiFetch').mockImplementation((method: string, path: string) => {
-+        if (method === 'GET' && path === '/api/v1/projects/{project_ref}/issues') {
-+          return Promise.resolve({
-+            items: [
-+              {
-+                id: 'iss-1',
-+                key: 'KAN-1',
-+                summary: 'Locked ticket',
-+                state_id: 'st-1',
-+                board_rank: '0001',
-+                rework_tripped_at: '2026-12-31T18:00:00Z',
-+              },
-+            ],
-+            next_cursor: null,
-+          });
-+        }
-+        return Promise.resolve({ is_project_admin: true });
-+      });
-+
-+      // Agent caller with admin prop must not see the Unlock All button
-+      const agentClient = new QueryClient({
-+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-+      });
-+      agentClient.setQueryData(['me'], { principal_type: 'agent', is_agent: true });
-+      const { unmount } = render(
-+        <QueryClientProvider client={agentClient}>
-+          <MemoryRouter initialEntries={['/projects/KAN/settings/workflows']}>
-+            <WorkflowStudioPage projectKeyOverride="KAN" isAdmin={true} />
-+          </MemoryRouter>
-+        </QueryClientProvider>,
-+      );
-+
-+      await waitFor(() => {
-+        expect(screen.getByTestId('workflow-studio-page')).toBeDefined();
-+      });
-+      expect(screen.queryByTestId('workflow-unlock-all-vetos-btn')).toBeNull();
-+      unmount();
-+
-+      // Non-admin caller must not see the Unlock All button
-+      renderPage({ isAdmin: false });
-+      await waitFor(() => {
-+        expect(screen.getByText('Not found or no access')).toBeDefined();
-+      });
-+      expect(screen.queryByTestId('workflow-unlock-all-vetos-btn')).toBeNull();
-+    });
-+
-+    it('KAN-986: displays skipped pending count and modal error alert on bulk reset failure', async () => {
-+      vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
-+      vi.spyOn(client, 'apiFetch').mockImplementation((method: string, path: string) => {
-+        if (method === 'GET' && path === '/api/v1/projects/{project_ref}/issues') {
-+          return Promise.resolve({
-+            items: [
-+              {
-+                id: 'iss-1',
-+                key: 'KAN-1',
-+                summary: 'Locked ticket 1',
-+                state_id: 'st-1',
-+                board_rank: '0001',
-+                rework_tripped_at: '2026-12-31T18:00:00Z',
-+              },
-+              {
-+                id: 'iss-2',
-+                key: 'KAN-2',
-+                summary: 'Locked ticket 2',
-+                state_id: 'st-1',
-+                board_rank: '0002',
-+                rework_tripped_at: '2026-12-31T18:05:00Z',
-+              },
-+            ],
-+            next_cursor: null,
-+          });
-+        }
-+        if (method === 'POST' && path === '/api/v1/projects/{project_ref}/reset-rework-breakers') {
-+          return Promise.reject(new Error('Server refused bulk unlock'));
-+        }
-+        return Promise.resolve({ is_project_admin: true });
-+      });
-+
-+      renderPage({ isAdmin: true });
-+
-+      const unlockBtn = await screen.findByTestId('workflow-unlock-all-vetos-btn');
-+      expect(unlockBtn.textContent).toContain('Unlock All Locked Tickets (2)');
-+      fireEvent.click(unlockBtn);
-+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
-+
-+      await waitFor(() => {
-+        const modal = screen.getByTestId('clear-veto-lock-modal');
-+        const alertEl = modal.querySelector('[role="alert"]');
-+        expect(alertEl).not.toBeNull();
-+        expect(alertEl?.textContent).toContain('Server refused bulk unlock');
-+      });
-+
-+      // Now simulate partial success with skipped_pending_keys
-+      vi.spyOn(client, 'apiFetch').mockImplementation((method: string, path: string) => {
-+        if (method === 'POST' && path === '/api/v1/projects/{project_ref}/reset-rework-breakers') {
-+          return Promise.resolve({
-+            status: 'reset',
-+            project_key: 'KAN',
-+            unlocked_count: 1,
-+            unlocked_keys: ['KAN-1'],
-+            skipped_pending_keys: ['KAN-2'],
-+          });
-+        }
-+        return Promise.resolve({ is_project_admin: true });
-+      });
-+
-+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
-+      await waitFor(() => {
-+        expect(screen.getByTestId('project-rework-success').textContent).toContain(
-+          'Unlocked 1 tickets (1 skipped with pending gates).',
-+        );
-+      });
-+    });
-   });
- });
++    synthetic_secret = "ghp_" + ("Cd34" * 9)
++    reset_resp = await as_principal(admin).post(
++        "/api/v1/projects/BLK1/reset-rework-breakers",
++        json={"note": f"Bulk unlock after rotating {synthetic_secret}"},
++    )
++    assert reset_resp.status_code == 200, reset_resp.text
++    payload = reset_resp.json()
++    assert payload == {
++        "status": "reset",
++        "project_key": "BLK1",
++        "unlocked_count": 2,
++        "unlocked_keys": [key_1, key_2],
++        "skipped_pending_keys": [key_pending],
++    }
++    assert key_other not in payload["unlocked_keys"]
++    await _assert_bulk_reset_db_and_audit(factory, ctx_admin, ctx_other, ids, synthetic_secret)
