@@ -1,0 +1,88 @@
+{
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "theme": "light",
+  "scrollContainer": "main.kb-main-canvas",
+  "ancestorChain": [
+    "main.kb-main-canvas (overflow-y: auto)",
+    "div.kb-settings-container (padding-bottom: calc(var(--save-bar-h, 72px) + var(--space-4) + env(safe-area-inset-bottom, 0px)))",
+    "div.kb-settings-panel",
+    "form.kb-settings-form",
+    "div.kb-settings-card.kb-general-identity-card -> div.kb-settings-icon-section -> EntityIconPicker (Letters | Emoji | Picture)",
+    "div.kb-settings-form-actions (position: sticky; bottom: 0)"
+  ],
+  "scrollInfo": {
+    "hasMain": true,
+    "hasContainer": true,
+    "hasPickerTabs": true,
+    "hasSave": true,
+    "scrollTopAfterCenter": 569,
+    "scrollHeight": 2032,
+    "clientHeight": 792,
+    "containerPaddingBottom": "88px",
+    "mainOverflowY": "auto",
+    "savePosition": "sticky",
+    "saveBottom": "0px"
+  },
+  "controlsAboveStickySaveBar": {
+    "controlsSelector": "entity-icon-picker__tablist",
+    "controlsRect": {
+      "x": 50,
+      "y": 232.328125,
+      "width": 222,
+      "height": 54,
+      "top": 232.328125,
+      "right": 272,
+      "bottom": 286.328125,
+      "left": 50
+    },
+    "saveBarRect": {
+      "x": 16,
+      "y": 763,
+      "width": 343,
+      "height": 69,
+      "top": 763,
+      "right": 359,
+      "bottom": 832,
+      "left": 16
+    },
+    "clearancePx": 476.67,
+    "controlsAboveSaveBar": true,
+    "containerPaddingBottom": "88px",
+    "mainScrollHeight": 2032,
+    "mainClientHeight": 792,
+    "mainScrollTop": 569,
+    "offlineOrReconnectingMatches": []
+  },
+  "scrollEndState": {
+    "scrollTop": 1240,
+    "scrollHeight": 2032,
+    "clientHeight": 792,
+    "containerPaddingBottom": "88px",
+    "saveBarRect": {
+      "x": 16,
+      "y": 675.40625,
+      "width": 343,
+      "height": 69,
+      "top": 675.40625,
+      "right": 359,
+      "bottom": 744.40625,
+      "left": 16
+    },
+    "saveBtnRect": {
+      "x": 16,
+      "y": 688.40625,
+      "width": 343,
+      "height": 44,
+      "top": 688.40625,
+      "right": 359,
+      "bottom": 732.40625,
+      "left": 16
+    },
+    "saveBtnFullyInViewport": true
+  },
+  "consoleErrors": [],
+  "pageErrors": []
+}
