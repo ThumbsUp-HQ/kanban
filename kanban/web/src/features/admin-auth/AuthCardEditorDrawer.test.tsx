@@ -3125,4 +3125,54 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
       expect(css).toMatch(/\.auth-modal-footer\s*\{[^}]*flex-shrink:\s*0;/);
     });
   });
+
+  describe('KAN-937 Close Button and Footer Cadence Alignment', () => {
+    it('renders unified 16x16 SVG X close icon with aria-label="Close dialog" and closes cleanly', () => {
+      const onClose = vi.fn();
+      render(
+        <AuthCardEditorDrawer
+          isOpen={true}
+          card={null}
+          onClose={onClose}
+          onSave={vi.fn()}
+        />,
+      );
+
+      const closeBtn = screen.getByRole('button', { name: 'Close dialog' });
+      expect(closeBtn.getAttribute('aria-label')).toBe('Close dialog');
+      expect(closeBtn.textContent.trim()).toBe('');
+
+      const closeSvg = closeBtn.querySelector('svg');
+      expect(closeSvg).not.toBeNull();
+      expect(closeSvg?.getAttribute('width')).toBe('16');
+      expect(closeSvg?.getAttribute('height')).toBe('16');
+      expect(closeSvg?.getAttribute('aria-hidden')).toBe('true');
+
+      fireEvent.click(closeBtn);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('exposes kb-drawer-footer-actions-left and kb-drawer-footer-actions-right alongside auth-editor-actions-*', () => {
+      const { container } = render(
+        <AuthCardEditorDrawer
+          isOpen={true}
+          card={null}
+          onClose={vi.fn()}
+          onSave={vi.fn()}
+        />,
+      );
+
+      const footer = container.querySelector('.auth-editor-actions');
+      expect(footer).not.toBeNull();
+
+      const leftGroup = footer?.querySelector('.auth-editor-actions-left.kb-drawer-footer-actions-left');
+      const rightGroup = footer?.querySelector('.auth-editor-actions-right.kb-drawer-footer-actions-right');
+      expect(leftGroup).not.toBeNull();
+      expect(rightGroup).not.toBeNull();
+
+      expect(leftGroup?.querySelector('button')?.textContent).toContain('Test Handshake');
+      const rightButtons = Array.from(rightGroup?.querySelectorAll('button') ?? []);
+      expect(rightButtons.map((btn) => btn.textContent.trim())).toEqual(['Cancel', 'Create Card']);
+    });
+  });
 });
