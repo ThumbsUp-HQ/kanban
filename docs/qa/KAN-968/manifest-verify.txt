@@ -1,0 +1,24 @@
+database/AGENTS.md: OK
+database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql: OK
+database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql: OK
+database/migrations/versions/p6_71_harden_rls_gucs_switch_and_era.py: OK
+database/rls/catalog_inspector.py: OK
+database/session.py: OK
+database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py: OK
+database/tests/test_p1_14_rls_catalog.py: OK
+database/tests/test_p1_17_models.py: OK
+database/tests/test_sec_dbrls_001.py: OK
+docs/qa/KAN-968/api-specialist-review.md: OK
+docs/qa/KAN-968/build-check.txt: OK
+docs/qa/KAN-968/force-rls-catalog.txt: OK
+docs/qa/KAN-968/git-diff.patch: OK
+docs/qa/KAN-968/historical-migrations-unchanged.txt: OK
+docs/qa/KAN-968/message-to-reality-checker.md: OK
+docs/qa/KAN-968/primary-source-excerpts.md: OK
+docs/qa/KAN-968/ui-specialist-review.md: OK
+docs/qa/KAN-968/unit-test-results.txt: OK
+kanban/security/lemmas/rls_prover.py: OK
+kanban/tests/contracts/test_storage_and_url_contracts.py: OK
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py: OK
+FAILED_COUNT=0
+SHA256SUM_EXIT=0

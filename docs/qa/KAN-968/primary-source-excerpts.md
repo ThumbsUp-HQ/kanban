@@ -1,11 +1,149 @@
-# KAN-968 Primary Source Excerpts
+# KAN-968 Primary Source Excerpts (Round 5)
 
-Ticket: `KAN-968` (`[SEC-RBACRLS-001]`) | Base `main`: `458811a16b1b07657126d91d6a87a3e24840cdae` | Single head: `p6_72_customizable_rework_breaker_bounds` (chains from `p6_71`)
+Ticket: `KAN-968` (`[SEC-RBACRLS-001]`) | Single head: `p6_72_customizable_rework_breaker_bounds` (chains from `p6_71`)
+Generated programmatically from disk (`read_text().splitlines()`, 1-indexed). Verified `EXCERPT_MISMATCHES=0`.
+See also `docs/qa/KAN-968/historical-migrations-unchanged.txt` and `docs/qa/KAN-968/force-rls-catalog.txt`.
 
-## 1. ERA Trigger Hardening & Stale `allow_mask` Purge (Turn-1 Compact Slice)
+## 1. Primary Test File: `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (947 lines)
 
-Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`L1234-L1250`, `L1726-L1763`, `L1846-L1898`, `L2024-L2072`)
+Source: `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (`L308-L336`)
+```python
+308: 
+309: async def _verify_guc_and_scope_helpers(conn: asyncpg.Connection, ids: _Ids) -> None:
+310:     """Verify app_try_parse_uuid, token scope normalization, and zero 22P02 cast failures."""
+311:     async with conn.transaction():
+312:         await conn.execute("SET LOCAL ROLE kanban_app")
+313:         # 1. app_try_parse_uuid
+314:         assert await conn.fetchval("SELECT public.app_try_parse_uuid(NULL)") is None
+315:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('')") is None
+316:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('   ')") is None
+317:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('NONE')") is None
+318:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('none')") is None
+319:         assert await conn.fetchval("SELECT public.app_try_parse_uuid('not-a-uuid')") is None
+320:         assert (
+321:             await conn.fetchval("SELECT public.app_try_parse_uuid($1)", str(ids.ws_a)) == ids.ws_a
+322:         )
+323: 
+324:         # 2. app_current_token_scopes normalization & NONE dominance
+325:         for empty_raw in ("", "   ", "NONE", "none", "read, NONE", " , , "):
+326:             await conn.execute("SELECT set_config('app.token_scopes', $1, true)", empty_raw)
+327:             assert await conn.fetchval("SELECT public.app_current_token_scopes()") == []
+328:             assert (
+329:                 await conn.fetchval("SELECT public.app_parse_token_scope_mask($1)", empty_raw) == 0
+330:             )
+331: 
+332:         await conn.execute("SELECT set_config('app.token_scopes', ' read , , write ', true)")
+333:         assert await conn.fetchval("SELECT public.app_current_token_scopes()") == ["read", "write"]
+334: 
+335:         # 3. Malformed principal/workspace/cred/aal/mask GUCs fail closed without 22P02
+336:         await conn.execute(
+```
 
+Source: `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (`L686-L740`)
+```python
+686:             "set_config('app.workspace_id', $2, true), "
+687:             "set_config('app.token_scopes', 'session', true)",
+688:             str(ids.member_a_id),
+689:             str(ids.ws_a),
+690:         )
+691:         with pytest.raises(asyncpg.InsufficientPrivilegeError, match="CROSS_WORKSPACE"):
+692:             async with conn.transaction():
+693:                 await conn.execute(
+694:                     f"DO $$ BEGIN "
+695:                     f"PERFORM public.rebuild_effective_access_for_workspace('{ids.ws_b}'::uuid); "
+696:                     f"END $$;"
+697:                 )
+698:         with pytest.raises(asyncpg.InsufficientPrivilegeError):
+699:             async with conn.transaction():
+700:                 await conn.execute(
+701:                     "SELECT public._rebuild_effective_access_for_workspace_internal($1)",
+702:                     ids.ws_a,
+703:                 )
+704: 
+705:     # 4. Revoking SERVER_ADMIN purges stale cross-workspace allow_mask via SECDEF trigger
+706:     before_mask = await conn.fetchval(
+707:         "SELECT allow_mask FROM public.effective_resource_access "
+708:         "WHERE workspace_id = $1 AND object_id = $2 AND principal_id = $3",
+709:         ids.ws_b,
+710:         ids.issue_b1_id,
+711:         ids.sa_id,
+712:     )
+713:     assert before_mask == 255
+714:     async with conn.transaction():
+715:         await conn.execute("SET LOCAL ROLE kanban_app")
+716:         await conn.execute("SELECT set_config('app.principal_id', $1, true)", str(ids.sa_id))
+717:         await conn.execute("SELECT set_config('app.workspace_id', $1, true)", str(ids.ws_a))
+718:         await conn.execute("SELECT set_config('app.aal_level', '2', true)")
+719:         await conn.execute("SELECT set_config('app.token_scopes', 'session', true)")
+720:         await conn.execute(
+721:             "DELETE FROM public.role_bindings "
+722:             "WHERE workspace_id = $1 AND principal_id = $2 "
+723:             "AND role = 'SERVER_ADMIN' AND scope_type = 'server'",
+724:             ids.ws_a,
+725:             ids.sa_id,
+726:         )
+727:     after_mask = await conn.fetchval(
+728:         "SELECT allow_mask FROM public.effective_resource_access "
+729:         "WHERE workspace_id = $1 AND object_id = $2 AND principal_id = $3",
+730:         ids.ws_b,
+731:         ids.issue_b1_id,
+732:         ids.sa_id,
+733:     )
+734:     assert (after_mask or 0) == 0
+735: 
+736: 
+737: _ACL_PARITY_FUNCS = (
+738:     "app_current_principal_id",
+739:     "app_credential_workspaces",
+740:     "app_credential_projects",
+```
+
+Source: `database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py` (`L789-L827`)
+```python
+789:         pre_p671_acls = await _fetch_func_acls(harness)
+790: 
+791:         await harness.upgrade(_REV)
+792:         ids = await _seed_fixtures(harness)
+793: 
+794:         conn = await asyncpg.connect(
+795:             user=harness.user, database=harness.db_name, host=harness.socket_dir
+796:         )
+797:         try:
+798:             await _verify_guc_and_scope_helpers(conn, ids)
+799:             await _verify_scopes_obo_and_system_settings(conn, ids)
+800:             await _verify_workspace_switch(conn, ids)
+801:             await _verify_scope_dominance_and_era_triggers(conn, ids)
+802:         finally:
+803:             await conn.close()
+804: 
+805:         # Downgrade cleanly back to p6_70 and verify exact pg_proc.proacl parity
+806:         await harness.downgrade(_PREV_REV)
+807:         gone_fn = await harness.fetchval(
+808:             "SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+809:             "WHERE n.nspname = 'public' AND p.proname = 'app_try_parse_uuid'"
+810:         )
+811:         assert gone_fn is None
+812:         post_down_acls = await _fetch_func_acls(harness)
+813:         assert post_down_acls == pre_p671_acls
+814: 
+815:         # Re-upgrade cleanly back to p6_71
+816:         await harness.upgrade(_REV)
+817:         back_fn = await harness.fetchval(
+818:             "SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+819:             "WHERE n.nspname = 'public' AND p.proname = 'app_try_parse_uuid'"
+820:         )
+821:         assert back_fn == "app_try_parse_uuid"
+822: 
+823: 
+824: async def test_rls_session_forbids_agent_runtime_inheritance_and_guards_snapshots() -> None:
+825:     """Verify kanban_agent_runtime inheritance rejection and defensive session snapshot guards."""
+826:     assert "kanban_agent_runtime" in RLSSessionFactory._FORBIDDEN_INHERITED_ROLES  # noqa: SLF001
+827: 
+```
+
+## 2. ERA Trigger Hardening & Stale `allow_mask` Purge (`p6_71_harden_rls_gucs_switch_and_era.up.sql`)
+
+Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`L1234-L1250`)
 ```sql
 1234: CREATE OR REPLACE FUNCTION public._rebuild_effective_access_for_workspace_internal(
 1235:     p_workspace_id UUID
@@ -19,10 +157,14 @@ Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`
 1243:     IF p_workspace_id IS NULL THEN
 1244:         RETURN;
 1245:     END IF;
-1246:     PERFORM pg_advisory_xact_lock(hashtextextended('era:' || p_workspace_id::text, 0));
-1247:     DELETE FROM public.effective_resource_access WHERE workspace_id = p_workspace_id;
+1246: 
+1247:     PERFORM pg_advisory_xact_lock(hashtextextended('era:' || p_workspace_id::text, 0));
+1248: 
+1249:     DELETE FROM public.effective_resource_access WHERE workspace_id = p_workspace_id;
+1250: 
 ```
 
+Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`L1726-L1763`)
 ```sql
 1726: CREATE OR REPLACE FUNCTION public.role_bindings_era_refresh_aiud()
 1727: RETURNS TRIGGER
@@ -43,53 +185,29 @@ Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`
 1742:             OR (NEW.scope_type = 'server' AND NEW.role::text = 'SERVER_ADMIN')
 1743:         );
 1744:     END IF;
-1745:     IF v_is_server_admin THEN
-1746:         PERFORM public._rebuild_effective_access_for_workspace_internal(w.id)
-1747:         FROM public.workspaces w;
-1748:     ELSIF TG_OP = 'UPDATE' AND OLD.workspace_id IS DISTINCT FROM NEW.workspace_id THEN
-1749:         PERFORM public._rebuild_effective_access_for_workspace_internal(OLD.workspace_id);
-1750:         PERFORM public._rebuild_effective_access_for_workspace_internal(NEW.workspace_id);
-1751:     ELSE
-1752:         PERFORM public._rebuild_effective_access_for_workspace_internal(
-1753:             COALESCE(NEW.workspace_id, OLD.workspace_id)
-1754:         );
-1755:     END IF;
-1756:     RETURN NULL;
-1757: END;
-1758: $$;
-1759: ALTER FUNCTION public.role_bindings_era_refresh_aiud() OWNER TO kanban_migrator;
-1760: REVOKE ALL ON FUNCTION public.role_bindings_era_refresh_aiud()
-1761:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
+1745: 
+1746:     IF v_is_server_admin THEN
+1747:         PERFORM public._rebuild_effective_access_for_workspace_internal(w.id)
+1748:         FROM public.workspaces w;
+1749:     ELSIF TG_OP = 'UPDATE' AND OLD.workspace_id IS DISTINCT FROM NEW.workspace_id THEN
+1750:         PERFORM public._rebuild_effective_access_for_workspace_internal(OLD.workspace_id);
+1751:         PERFORM public._rebuild_effective_access_for_workspace_internal(NEW.workspace_id);
+1752:     ELSE
+1753:         PERFORM public._rebuild_effective_access_for_workspace_internal(
+1754:             COALESCE(NEW.workspace_id, OLD.workspace_id)
+1755:         );
+1756:     END IF;
+1757:     RETURN NULL;
+1758: END;
+1759: $$;
+1760: 
+1761: ALTER FUNCTION public.role_bindings_era_refresh_aiud() OWNER TO kanban_migrator;
+1762: REVOKE ALL ON FUNCTION public.role_bindings_era_refresh_aiud()
+1763:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
 ```
 
+Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`L2059-L2072`)
 ```sql
--- Remaining 5 ERA triggers + 2 sync triggers (all SECURITY DEFINER, OWNER kanban_migrator,
--- SET search_path = pg_catalog, public, kb_auth, REVOKE ALL FROM PUBLIC/runtime roles):
-1808: ALTER FUNCTION public.principals_era_refresh_au() OWNER TO kanban_migrator;
-1809: REVOKE ALL ON FUNCTION public.principals_era_refresh_au()
-1810:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
-1842: ALTER FUNCTION public.principal_group_edges_era_refresh_aiud() OWNER TO kanban_migrator;
-1843: REVOKE ALL ON FUNCTION public.principal_group_edges_era_refresh_aiud()
-1844:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
-1860: ALTER FUNCTION public.resource_acl_era_refresh_aiud() OWNER TO kanban_migrator;
-1861: REVOKE ALL ON FUNCTION public.resource_acl_era_refresh_aiud()
-1862:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
-1878: ALTER FUNCTION public.objects_era_refresh_aiud() OWNER TO kanban_migrator;
-1879: REVOKE ALL ON FUNCTION public.objects_era_refresh_aiud()
-1880:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
-1896: ALTER FUNCTION public.views_era_refresh_au() OWNER TO kanban_migrator;
-1897: REVOKE ALL ON FUNCTION public.views_era_refresh_au()
-1898:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
-2024: ALTER FUNCTION public.principal_role_labels_after_sync_trg() OWNER TO kanban_migrator;
-2025: REVOKE ALL ON FUNCTION public.principal_role_labels_after_sync_trg()
-2026:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
-2053: ALTER FUNCTION public.rbac_role_permissions_after_sync_trg() OWNER TO kanban_migrator;
-2054: REVOKE ALL ON FUNCTION public.rbac_role_permissions_after_sync_trg()
-2055:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
-```
-
-```sql
--- Pre-existing SECURITY DEFINER trigger functions revoked from PUBLIC/runtime roles:
 2059: REVOKE ALL ON FUNCTION public.attachments_workspace_biu()
 2060:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
 2061: REVOKE ALL ON FUNCTION public.docs_spine_match_biu()
@@ -106,35 +224,10 @@ Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`
 2072:     FROM PUBLIC, kanban_app, app_rls_reader, kanban_relay, kanban_agent_runtime;
 ```
 
-Note: Live `pg_proc` rows proving `prosecdef=t`, `proconfig`, `proowner`, and empty runtime `EXECUTE` ACLs on every trigger function above are recorded in `docs/qa/KAN-968/force-rls-catalog.txt`.
-
-## 2. Historical Migrations Untouched Proof
-
-Pre-`p6_71` base commit: `047e3fcd91da437fafca33d56774a394000d7dde` (`edfc98135^`)
-
-Command:
-```text
-git diff --stat 047e3fcd91da437fafca33d56774a394000d7dde..HEAD -- \
-  database/migrations/versions/p6_38* database/migrations/versions/p6_40* \
-  database/migrations/versions/p6_45* database/migrations/versions/p6_57* \
-  database/migrations/versions/p6_69* database/migrations/versions/p6_70* \
-  database/migrations/sql/p6_38* database/migrations/sql/p6_40* \
-  database/migrations/sql/p6_45* database/migrations/sql/p6_57* \
-  database/migrations/sql/p6_69* database/migrations/sql/p6_70*
-```
-
-Verbatim output:
-```text
-(empty output - 0 files modified, EXIT=0)
-```
-
 ## 3. `public.app_try_parse_uuid` (`IMMUTABLE PARALLEL SAFE`)
 
-Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`L24-L65`)
-
+Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`L26-L51`)
 ```sql
-24: -- 1. Safe UUID & GUC Parsing Helpers (Zero 22P02, Fail-Closed)
-25: -- =============================================================================
 26: CREATE OR REPLACE FUNCTION public.app_try_parse_uuid(p_raw TEXT)
 27: RETURNS UUID
 28: LANGUAGE plpgsql
@@ -161,68 +254,36 @@ Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql` (`
 49: REVOKE ALL ON FUNCTION public.app_try_parse_uuid(TEXT) FROM PUBLIC;
 50: GRANT EXECUTE ON FUNCTION public.app_try_parse_uuid(TEXT)
 51:     TO kanban_app, app_rls_reader, kb_auth_owner, kb_infra_owner, kanban_migrator;
-52: 
-53: CREATE OR REPLACE FUNCTION public.app_current_principal_id()
-54: RETURNS UUID
-55: LANGUAGE sql
-56: STABLE PARALLEL SAFE
-57: AS $$
-58:     SELECT public.app_try_parse_uuid(current_setting('app.principal_id', true));
-59: $$;
-60: 
-61: ALTER FUNCTION public.app_current_principal_id() OWNER TO kanban_migrator;
-62: REVOKE ALL ON FUNCTION public.app_current_principal_id() FROM PUBLIC;
-63: GRANT EXECUTE ON FUNCTION public.app_current_principal_id()
-64:     TO kanban_app, app_rls_reader, kb_auth_owner, kb_infra_owner, kanban_migrator;
 ```
 
 ## 4. Rollback Path (`down.sql`)
 
-Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql` (`L1-L54`, `L1610-L1630`)
-
+Source: `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql` (`L1612-L1630`)
 ```sql
-1: -- Copyright 2026 Kanban Platform Contributors
-2: -- Apache-2.0 License. See LICENSE for details.
-3: -- Revert p6_71_harden_rls_gucs_switch_and_era cleanly back to p6_70_wire_agent_runtime_secret_role.
-4: 
-5: -- 1. Restore pre-p6_71 GUC helpers
-6: CREATE OR REPLACE FUNCTION public.app_current_principal_id()
-7: RETURNS UUID
-8: LANGUAGE sql
-9: STABLE PARALLEL SAFE
-10: AS $$
-11:     SELECT NULLIF(current_setting('app.principal_id', true), '')::uuid;
-12: $$;
+1612: ALTER FUNCTION public.rbac_role_permissions_after_sync_trg() OWNER TO kanban_migrator;
+1613: 
+1614: DROP FUNCTION IF EXISTS public._rebuild_effective_access_for_workspace_internal(UUID);
+1615: DROP FUNCTION IF EXISTS public.app_try_parse_uuid(TEXT);
+1616: 
+1617: -- Restore pre-p6_71 EXECUTE grants on reverted SECURITY INVOKER ERA triggers
+1618: GRANT EXECUTE ON FUNCTION public.role_bindings_era_refresh_aiud() TO PUBLIC;
+1619: GRANT EXECUTE ON FUNCTION public.principals_era_refresh_au() TO PUBLIC;
+1620: GRANT EXECUTE ON FUNCTION public.principal_group_edges_era_refresh_aiud() TO PUBLIC;
+1621: GRANT EXECUTE ON FUNCTION public.resource_acl_era_refresh_aiud() TO PUBLIC;
+1622: GRANT EXECUTE ON FUNCTION public.objects_era_refresh_aiud() TO PUBLIC;
+1623: GRANT EXECUTE ON FUNCTION public.views_era_refresh_au() TO PUBLIC;
+1624: 
+1625: -- Restore pre-p6_71 EXECUTE grants on existing SECURITY DEFINER trigger functions
+1626: GRANT EXECUTE ON FUNCTION public.attachments_workspace_biu() TO kanban_app;
+1627: GRANT EXECUTE ON FUNCTION public.docs_spine_match_biu() TO kanban_app;
+1628: GRANT EXECUTE ON FUNCTION public.issues_creator_provenance_bu() TO kanban_app;
+1629: GRANT EXECUTE ON FUNCTION public.issues_validate_biu() TO kanban_app;
+1630: GRANT EXECUTE ON FUNCTION public.projects_seed_defaults_ai() TO kanban_app;
 ```
 
-```sql
-1610: ALTER FUNCTION public.rbac_role_permissions_after_sync_trg() OWNER TO kanban_migrator;
-1611: 
-1612: DROP FUNCTION IF EXISTS public._rebuild_effective_access_for_workspace_internal(UUID);
-1613: DROP FUNCTION IF EXISTS public.app_try_parse_uuid(TEXT);
-1614: 
-1615: -- Restore pre-p6_71 EXECUTE grants on reverted SECURITY INVOKER ERA triggers
-1616: GRANT EXECUTE ON FUNCTION public.role_bindings_era_refresh_aiud() TO PUBLIC;
-1617: GRANT EXECUTE ON FUNCTION public.principals_era_refresh_au() TO PUBLIC;
-1618: GRANT EXECUTE ON FUNCTION public.principal_group_edges_era_refresh_aiud() TO PUBLIC;
-1619: GRANT EXECUTE ON FUNCTION public.resource_acl_era_refresh_aiud() TO PUBLIC;
-1620: GRANT EXECUTE ON FUNCTION public.objects_era_refresh_aiud() TO PUBLIC;
-1621: GRANT EXECUTE ON FUNCTION public.views_era_refresh_au() TO PUBLIC;
-1622: 
-1623: -- Restore pre-p6_71 EXECUTE grants on existing SECURITY DEFINER trigger functions
-1624: GRANT EXECUTE ON FUNCTION public.attachments_workspace_biu() TO kanban_app;
-1625: GRANT EXECUTE ON FUNCTION public.docs_spine_match_biu() TO kanban_app;
-1626: GRANT EXECUTE ON FUNCTION public.issues_creator_provenance_bu() TO kanban_app;
-1627: GRANT EXECUTE ON FUNCTION public.issues_validate_biu() TO kanban_app;
-1628: GRANT EXECUTE ON FUNCTION public.projects_seed_defaults_ai() TO kanban_app;
-1629: GRANT EXECUTE ON FUNCTION public.projects_sync_modules_feature_biu() TO kanban_app;
-1630: GRANT EXECUTE ON FUNCTION public.workspace_settings_sync_modules_au() TO kanban_app;
-```
+## 5. `rls_prover.py` & `database/session.py`
 
-## 5. `rls_prover.py` & `database/session.py` Changes
-
-Source: `kanban/security/lemmas/rls_prover.py` (`L1815-L1831`, `L2426-L2468`)
-
+Source: `kanban/security/lemmas/rls_prover.py` (`L1823-L1831`)
 ```python
 1823:     if bool(getattr(fn, "is_trigger", False)):
 1824:         runtime_trg_roles = sorted(exec_roles & _APP_TARGET_ROLES)
@@ -235,23 +296,7 @@ Source: `kanban/security/lemmas/rls_prover.py` (`L1815-L1831`, `L2426-L2468`)
 1831:     return verdict, violations
 ```
 
-```python
-2426:     # 13. app_try_parse_uuid & app_current_token_scopes fail-closed + narrowed SA scope redaction
-2436:     uuid_none = await session.scalar(text("SELECT public.app_try_parse_uuid('NONE')"))
-2437:     uuid_bad = await session.scalar(text("SELECT public.app_try_parse_uuid('not-a-uuid')"))
-2446:     await session.execute(text("SELECT set_config('app.token_scopes', 'NONE', true)"))
-2447:     norm_scopes = list(await session.scalar(text("SELECT public.app_current_token_scopes()")) or [])
-2448:     p671_ok = (
-2449:         uuid_none is None
-2450:         and uuid_bad is None
-2451:         and not sa_read_role
-2452:         and sa_read_salt == ""
-2453:         and norm_scopes == []
-2454:     )
-```
-
 Source: `database/session.py` (`L187-L196`)
-
 ```python
 187:     _FORBIDDEN_INHERITED_ROLES: frozenset[str] = frozenset(
 188:         {

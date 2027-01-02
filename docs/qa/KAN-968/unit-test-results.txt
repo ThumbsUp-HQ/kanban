@@ -1,8 +1,5 @@
-=== PYTEST -W error (KAN-968-r2 PG16) ===
-$ KB_TEST_PGHOST=/tmp/kb-pgsock-kan968-r2b uv run pytest -W error -v database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py database/tests/test_p1_14_rls_catalog.py database/tests/test_p1_17_models.py
-Using CPython 3.12.7
-Creating virtual environment at: .venv
-Installed 124 packages in 41ms
+=== KAN-968-r5 FULL PG16 VERIFICATION (single ephemeral container kan968r5-pg16, torn down after) ===
+$ KB_TEST_PGHOST=/tmp/kb-pgsock-kan968r5 COVERAGE_CORE=ctrace uv run --no-sync coverage run --append --branch --source=database.session,database.rls.catalog_inspector,kanban.security.lemmas.rls_prover -m pytest -v -W error database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py database/tests/test_p1_14_rls_catalog.py database/tests/test_p1_17_models.py database/tests/test_sec_dbrls_001.py kanban/tests/security/lemmas/test_rls_equivalence_prover.py
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan968-a5342c24/.venv/bin/python
 hypothesis profile 'default'
@@ -10,69 +7,62 @@ rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-8
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 14 items
+collecting ... collected 29 items
 
-database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py::test_p6_71_harden_rls_gucs_switch_and_era_migration_lifecycle PASSED [  7%]
-database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py::test_rls_session_forbids_agent_runtime_inheritance_and_guards_snapshots PASSED [ 14%]
-database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate PASSED [ 21%]
-database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 28%]
-database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED [ 35%]
-database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED [ 42%]
-database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 50%]
-database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 57%]
-database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED [ 64%]
-database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED [ 71%]
-database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED [ 78%]
-database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED [ 85%]
-database/tests/test_p1_17_models.py::test_rework_breaker_bounds_model_constraints PASSED [ 92%]
-database/tests/test_p1_17_models.py::test_rework_breaker_bounds_roundtrip_and_constraints PASSED [100%]
+database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py::test_p6_71_harden_rls_gucs_switch_and_era_migration_lifecycle PASSED [  3%]
+database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py::test_rls_session_forbids_agent_runtime_inheritance_and_guards_snapshots PASSED [  6%]
+database/tests/migrations/test_p6_71_harden_rls_gucs_switch_and_era_migration.py::test_rls_managed_session_rollback_and_unbound_guards PASSED [ 10%]
+database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate PASSED [ 13%]
+database/tests/test_p1_17_models.py::test_orm_schema_parity PASSED       [ 17%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_issues_and_knowledge PASSED [ 20%]
+database/tests/test_p1_17_models.py::test_orm_round_trip_stickies_views_and_links PASSED [ 24%]
+database/tests/test_p1_17_models.py::test_ltree_type_validation PASSED   [ 27%]
+database/tests/test_p1_17_models.py::test_supply_chain_checks PASSED     [ 31%]
+database/tests/test_p1_17_models.py::test_commit_attestation_and_repo_truststore_roundtrip PASSED [ 34%]
+database/tests/test_p1_17_models.py::test_issue_workpad_model_roundtrip PASSED [ 37%]
+database/tests/test_p1_17_models.py::test_issue_custom_field_value_model_roundtrip PASSED [ 41%]
+database/tests/test_p1_17_models.py::test_workflow_state_custom_emoji_roundtrip PASSED [ 44%]
+database/tests/test_p1_17_models.py::test_rework_breaker_bounds_model_constraints PASSED [ 48%]
+database/tests/test_p1_17_models.py::test_rework_breaker_bounds_roundtrip_and_constraints PASSED [ 51%]
+database/tests/test_sec_dbrls_001.py::test_01_authorized_happy_path_non_regression PASSED [ 55%]
+database/tests/test_sec_dbrls_001.py::test_02_sec_dbrls_001_exploit_vectors_fail_closed PASSED [ 58%]
+database/tests/test_sec_dbrls_001.py::test_03_environment_mode_and_rls_context_parity PASSED [ 62%]
+database/tests/test_sec_dbrls_001.py::test_04_boundary_limits_and_savepoint_rollback PASSED [ 65%]
+database/tests/test_sec_dbrls_001.py::test_05_rls_context_validation_sync_bind_and_migration_entrypoints PASSED [ 68%]
+database/tests/test_sec_dbrls_001.py::test_06_bind_rls_context_requires_transaction_and_read_only PASSED [ 72%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_is_pinned_safe_search_path_variants PASSED [ 75%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_positive_clean_catalog_100_percent_proven_and_kb_harness_excluded PASSED [ 79%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_negative_savepoint_mutation_traps_a_b_c_d PASSED [ 82%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_negative_savepoint_partition_and_capability_select_traps_e_f PASSED [ 86%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_evaluate_catalog_snapshot_edge_branches PASSED [ 89%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_verify_rls_catalog_equivalence_flags_unbound_leak_when_probe_detects_it PASSED [ 93%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_hypothesis_savepoint_python_vs_sql_force_rls_8bit_equivalence PASSED [ 96%]
+kanban/tests/security/lemmas/test_rls_equivalence_prover.py::test_secdef_helpers_fail_closed_against_cross_tenant_oracles_under_kanban_app PASSED [100%]
 
-============================= 14 passed in 14.67s ==============================
+============================= 29 passed in 28.89s ==============================
+P1_EXIT=0
 
-=== PG16 ALEMBIC VERSION ===
-               version_num                
-------------------------------------------
- p6_72_customizable_rework_breaker_bounds
-(1 row)
+=== ROUND-5 BRANCH COVERAGE TABLE (database.session 99%, catalog_inspector 97%, rls_prover 97%, TOTAL 97%) ===
+Name                                   Stmts   Miss Branch BrPart  Cover   Missing
+----------------------------------------------------------------------------------
+database/rls/catalog_inspector.py        377      7    146     11    97%   309, 311, 316->318, 335->345, 341->339, 344, 357, 434->441, 448, 488, 494
+database/session.py                      145      1     46      1    99%   262
+kanban/security/lemmas/rls_prover.py    1097     29    430     24    97%   534, 568-569, 645-646, 651-652, 798, 842, 844, 847, 857, 889, 910, 977, 1010, 1047-1048, 1127, 1227, 1304, 1370, 1373-1374, 1407, 1434, 1785->1795, 1847, 2480, 2526, 2796->2832
+----------------------------------------------------------------------------------
+TOTAL                                   1619     37    622     36    97%
+COV_EXIT=0
 
-=== PG16 app_try_parse_uuid VOLATILITY CHECK ===
-      proname       | provolatile | proparallel 
---------------------+-------------+-------------
- app_try_parse_uuid | i           | s
-(1 row)
-
-=== PG16 FORCE RLS SUMMARY (public & kb_auth) ===
- nspname | total_tables | force_rls_tables | non_force_rls_tables 
----------+--------------+------------------+----------------------
- public  |          109 |              107 |                    2
-(1 row)
-
-=== PG16 NON-FORCE-RLS TABLES (exact requested query) ===
-     relname      | relrowsecurity | relforcerowsecurity 
-------------------+----------------+---------------------
- alembic_version  | f              | f
- link_type_matrix | f              | f
-(2 rows)
-
-=== PG16 TOTAL TABLE COUNT (public & kb_auth) ===
- total_tables 
---------------
-          109
-(1 row)
-
-EXIT=0
-
-=== KANBAN-CTL LEMMAS VERIFY ===
-$ uv run kanban-ctl lemmas verify --include-rls --require-equivalence-probes --db-url postgresql+asyncpg://kanban_test@/kb_lemmas_r2?host=/tmp/kb-pgsock-kan968-r2b
+=== ROUND-5 KANBAN-CTL LEMMAS VERIFY (kan968r5-pg16) ===
+$ uv run kanban-ctl lemmas verify --include-rls --require-equivalence-probes --db-url postgresql+asyncpg://kanban_test@/kb_lemmas_r5?host=/tmp/kb-pgsock-kan968r5
 Kanban Security Lemma Verification (PASS)
 spec_tree_sha256: d817f5e9f00795079dfc9330e78593f039e096022ab07f79c94efc3d86b1a4fa
 Lemmas: 39/39 PROVEN | Canaries killed: 50/50 | DRT samples: 2048 (mismatches: 0)
 RLS (catalog_and_equivalence_probes): PROVEN (all_proven=True)
 Overall: PASS (exit_code=0)
-EXIT=0
+LEMMAS_EXIT=0
 
-=== STORAGE & URL CONTRACT TESTS (KAN-968-r3 PG16) ===
-$ KB_TEST_PGHOST=/tmp/kb-pgsock-kan968-r3 uv run pytest -W error -v kanban/tests/contracts/test_storage_and_url_contracts.py
+=== ROUND-5 STORAGE & URL CONTRACT TESTS (kan968r5-pg16) ===
+$ KB_TEST_PGHOST=/tmp/kb-pgsock-kan968r5 uv run pytest -v -W error kanban/tests/contracts/test_storage_and_url_contracts.py
 ============================= test session starts ==============================
 platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan968-a5342c24/.venv/bin/python
 hypothesis profile 'default'
@@ -94,5 +84,142 @@ kanban/tests/contracts/test_storage_and_url_contracts.py::test_plane_importer_an
 kanban/tests/contracts/test_storage_and_url_contracts.py::test_scheduled_backup_and_entrypoint_round_trip_attachments_icons_and_keyring PASSED [ 90%]
 kanban/tests/contracts/test_storage_and_url_contracts.py::test_storage_contracts_edge_branches_and_module_coverage PASSED [100%]
 
-============================= 11 passed in 50.03s ==============================
+============================= 11 passed in 50.04s ==============================
+CONTRACTS_EXIT=0
+
+=== ROUND-5 APPENDED SESSION, WITNESS, RLS PROVER & SEC-DBRLS TESTS (132 passed, P2_EXIT=0) ===
+database/tests/test_p1_17_rls_session.py::test_set_local_binding_and_isolation_with_pool_reuse PASSED [  0%]
+database/tests/test_p1_17_rls_session.py::test_unbound_session_guard PASSED [  1%]
+database/tests/test_p1_17_rls_session.py::test_verify_non_bypass_role PASSED [  2%]
+database/tests/test_p1_17_rls_session.py::test_rls_context_validation PASSED [  3%]
+database/tests/test_rls_session_rebegin.py::test_rls_session_rebegin_preserves_guc_context PASSED [  3%]
+database/tests/test_sessions_boundary.py::test_case_7_last_seen_at_throttling_single_update PASSED [  4%]
+database/tests/test_sessions_boundary.py::test_case_11_db_boundary_privilege_denials_and_no_hash_exposure PASSED [  5%]
+database/tests/test_sessions_boundary.py::test_session_ddl_constraints PASSED [  6%]
+database/tests/test_sessions_boundary.py::test_session_revoke_all_for_principal PASSED [  6%]
+database/tests/test_sec_dbrls_006.py::test_01_authorized_agent_runtime_and_admin_access PASSED [  7%]
+database/tests/test_sec_dbrls_006.py::test_02a_kanban_app_cannot_invoke_or_assume_agent_runtime PASSED [  8%]
+database/tests/test_sec_dbrls_006.py::test_02b_ai_provider_secret_blocks_unbound_spoofed_and_low_priv_callers PASSED [  9%]
+database/tests/test_sec_dbrls_006.py::test_03_credential_boundary_and_role_acl_parity PASSED [  9%]
+database/tests/test_sec_dbrls_006.py::test_04_null_disabled_keyless_and_savepoint_boundaries PASSED [ 10%]
+database/tests/test_sec_dbrls_006.py::test_05_agent_runtime_session_factory_read_only_and_secret_unwrap PASSED [ 11%]
+database/tests/test_sec_dbrls_011.py::test_cat1_positive_readonly_ephemeral_single_bind_and_startup PASSED [ 12%]
+database/tests/test_sec_dbrls_011.py::test_cat2_exploit_managed_disarm_repository_and_role_checks PASSED [ 12%]
+database/tests/test_sec_dbrls_011.py::test_cat3_mode_parity_mid_commit_rebind_savepoint_and_readwrite PASSED [ 13%]
+database/tests/test_sec_dbrls_011.py::test_cat4_boundaries_order_failure_cleanup_and_sync_helper PASSED [ 14%]
+database/tests/test_sec_dbrls_012.py::test_cat1_positive_cli_static_and_live_full_validation PASSED [ 15%]
+database/tests/test_sec_dbrls_012.py::test_cat1_positive_valid_set_role_and_bootstrap_cluster PASSED [ 15%]
+database/tests/test_sec_dbrls_012.py::test_cat1_positive_valid_plpgsql_and_raise_exceptions_pass_validator PASSED [ 16%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[kanban_migrator; DROP TABLE users--] PASSED [ 17%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[kanban_migrator"; SELECT 1--] PASSED [ 18%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[kanban_migrator\nSET ROLE postgres] PASSED [ 18%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[kanban_migrator\n] PASSED [ 19%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[1starts_with_digit] PASSED [ 20%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[-starts_with_dash] PASSED [ 21%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[UPPERCASE_ROLE] PASSED [ 21%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[role with spaces] PASSED [ 22%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[   ] PASSED [ 23%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_set_role_sql_injection_rejected_fail_closed[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa] PASSED [ 24%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_cli_static_only_not_shadowed_by_default PASSED [ 25%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_live_validation_catches_unprotected_table_when_db_url_passed PASSED [ 25%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_transaction_control_sql[ALTER TYPE object_kind ADD VALUE 'x';\nCOMMIT;\nBEGIN;\nSELECT 1;\n] PASSED [ 26%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_transaction_control_sql[BEGIN TRANSACTION;\nSELECT 1;\nCOMMIT WORK;\n] PASSED [ 27%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_transaction_control_sql[START TRANSACTION;\nSELECT 1;\nEND TRANSACTION;\n] PASSED [ 28%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_transaction_control_sql[ROLLBACK;\n] PASSED [ 28%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_transaction_control_sql[DO $$ BEGIN COMMIT; END $$;] PASSED [ 29%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_silent_exception_when_others[DO $$ BEGIN PERFORM 1; EXCEPTION WHEN OTHERS THEN NULL; END $$;] PASSED [ 30%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_silent_exception_when_others[silent_exc_sql1] PASSED [ 31%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_validator_rejects_silent_exception_when_others[DO $$ BEGIN PERFORM 1; EXCEPTION WHEN division_by_zero OR OTHERS THEN PERFORM 2; END $$;] PASSED [ 31%]
+database/tests/test_sec_dbrls_012.py::test_cat2_exploit_bootstrap_cluster_immune_to_tmp_symlink_lock_attack PASSED [ 32%]
+database/tests/test_sec_dbrls_012.py::test_cat3_env_mode_parity_static_fallback_and_comments_immunity PASSED [ 33%]
+database/tests/test_sec_dbrls_012.py::test_cat3_legacy_exemption_sets_are_minimal_and_documented PASSED [ 34%]
+database/tests/test_sec_dbrls_012.py::test_cat4_cli_disposes_engine_on_success_and_exception PASSED [ 34%]
+database/tests/test_sec_dbrls_012.py::test_cat4_savepoint_rls_isolation_on_p6_09_p6_53_tables PASSED [ 35%]
+database/tests/test_sec_dbrls_012.py::test_cat4_concurrency_bootstrap_cluster_advisory_lock_and_unlock_on_error PASSED [ 36%]
+database/tests/test_sec_dbrls_012.py::test_cat4_cli_new_migration_and_failure_reporting PASSED [ 37%]
+database/tests/test_sec_dbrls_012.py::test_cat4_validator_static_edge_cases_and_orm_drift_branches PASSED [ 37%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[workspace_id = public.app_current_workspace_id() AND status = 'open' OR true] PASSED [ 38%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[true OR workspace_id = public.app_current_workspace_id() AND 1 = 1] PASSED [ 39%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id = public.app_current_workspace_id())OR(true)] PASSED [ 40%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id = public.app_current_workspace_id()) OR ('a' = 'a')] PASSED [ 40%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id = public.app_current_workspace_id()) OR (1 = 1)] PASSED [ 41%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[NOT (workspace_id = public.app_current_workspace_id())] PASSED [ 42%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[NOT workspace_id = public.app_current_workspace_id()] PASSED [ 43%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[COALESCE(workspace_id = public.app_current_workspace_id(), true)] PASSED [ 43%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[CASE WHEN false THEN workspace_id = public.app_current_workspace_id() ELSE true END] PASSED [ 44%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[NULLIF(workspace_id, workspace_id) IS NULL] PASSED [ 45%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id = public.app_current_workspace_id()) IS FALSE] PASSED [ 46%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id = public.app_current_workspace_id()) IS NOT TRUE] PASSED [ 46%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id = public.app_current_workspace_id()) = false] PASSED [ 47%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id = public.app_current_workspace_id()) IS UNKNOWN] PASSED [ 48%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(true) IS FALSE] PASSED [ 49%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN'])) IS FALSE] PASSED [ 50%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id IS NULL) IS FALSE] PASSED [ 50%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[CASE WHEN workspace_id IS NULL THEN false ELSE false END] PASSED [ 51%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[seq_num BETWEEN 1 AND 10] PASSED [ 52%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(SELECT 1) = 1] PASSED [ 53%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[label = 'O''Brien'] PASSED [ 53%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[workspace_id = public.app_current_workspace_id())] PASSED [ 54%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id = public.app_current_workspace_id()) AND true] PASSED [ 55%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id IS NULL) AND public.app_principal_has_role(id, ARRAY['SERVER_ADMIN'])] PASSED [ 56%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id IS NULL) AND public.app_principal_has_role(NULL, 'SERVER_ADMIN')] PASSED [ 56%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id IS NULL) AND public.app_principal_has_role(NULL, ARRAY[123])] PASSED [ 57%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id IS NULL) AND public.app_principal_has_role(NULL, ARRAY['SERVER_ADMIN', ])] PASSED [ 58%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id IS NULL) AND public.app_principal_has_role(NULL)] PASSED [ 59%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[workspace_id = public.app_current_workspace_id() -- trailing comment] PASSED [ 59%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[/* block comment */ workspace_id = public.app_current_workspace_id()] PASSED [ 60%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[workspace_id = public.app_current_workspace_id() AND kind = E'safe'] PASSED [ 61%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[workspace_id = public.app_current_workspace_id() AND kind = B'1'] PASSED [ 62%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[workspace_id = public.app_current_workspace_id() AND kind = X'41'] PASSED [ 62%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[workspace_id = public.app_current_workspace_id()\x01] PASSED [ 63%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[workspace_id = public.app_current_workspace_id() AND 'unterminated] PASSED [ 64%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[workspace_id = public.app_current_workspace_id() AND 123bad = 1] PASSED [ 65%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[workspace_id = public.app_current_workspace_id() AND $1 = 1] PASSED [ 65%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[(workspace_id = public.app_current_workspace_id()] PASSED [ 66%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[()] PASSED [ 67%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[] PASSED [ 68%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[other_table.workspace_id = public.app_current_workspace_id()] PASSED [ 68%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[evil_workspace_id = public.app_current_workspace_id()] PASSED [ 69%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_adversarial_sql_boolean_predicates_never_prove_workspace_guard[workspace_id = evil_app_current_workspace_id()] PASSED [ 70%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_legitimate_boolean_conjunctions_special_tables_and_nullable_role_allowlist PASSED [ 71%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_comment_reactions_rejects_set_ops_and_subquery_clauses[UNION SELECT 1] PASSED [ 71%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_comment_reactions_rejects_set_ops_and_subquery_clauses[UNION ALL SELECT 1] PASSED [ 72%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_comment_reactions_rejects_set_ops_and_subquery_clauses[INTERSECT SELECT 1] PASSED [ 73%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_comment_reactions_rejects_set_ops_and_subquery_clauses[EXCEPT SELECT 1] PASSED [ 74%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_comment_reactions_rejects_set_ops_and_subquery_clauses[LIMIT 1] PASSED [ 75%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_comment_reactions_rejects_set_ops_and_subquery_clauses[OFFSET 0] PASSED [ 75%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_comment_reactions_rejects_set_ops_and_subquery_clauses[FETCH FIRST 1 ROWS ONLY] PASSED [ 76%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_comment_reactions_rejects_set_ops_and_subquery_clauses[GROUP BY ic.id] PASSED [ 77%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_comment_reactions_rejects_set_ops_and_subquery_clauses[HAVING true] PASSED [ 78%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_comment_reactions_rejects_set_ops_and_subquery_clauses[WINDOW w AS ()] PASSED [ 78%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_comment_reactions_rejects_set_ops_and_subquery_clauses[ORDER BY ic.id] PASSED [ 79%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_attachments_capability_gating_and_p6_62_view_bit_symmetry PASSED [ 80%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_six_roles_reader_write_privs_grandparent_partitions_views_and_secret_secdefs PASSED [ 81%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_catalog_inspector_boolean_reloption_and_secret_column_parsers PASSED [ 81%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_rls_prover_ast_capability_attachments_grandparent_and_hash_allowlist_bypasses PASSED [ 82%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_drt_mcp_connection_scope_detects_workspace_mode_fail_open_drift PASSED [ 83%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_live_pg16_catalog_and_extended_savepoint_probes_all_proven PASSED [ 84%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_live_drt_canonical_and_extended_13_oracles_zero_mismatches PASSED [ 84%]
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py::test_multi_coordinate_2d_pair_shrinking_and_live_oracle_mutation_detection PASSED [ 85%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_mint_assert_bound_and_all_fields PASSED [ 86%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_witness_forgery_vectors_and_no_sentinel_leak PASSED [ 87%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_witness_binding_mismatches_and_combine PASSED [ 87%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_assert_bound_latency_budget_flake_free PASSED [ 88%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_problem_help_catalog_new_codes_and_guard_helpers PASSED [ 89%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_rls_tx_epoch_lifecycle_savepoint_rebind_and_end PASSED [ 90%]
+kanban/tests/security/lemmas/test_witness_and_guards.py::test_fastapi_guards_s34_anti_enum_and_admin_audit PASSED [ 90%]
+kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py::test_zero_database_imports_across_attenuation_receipts_witness_and_guards PASSED [ 91%]
+kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py::test_hypothesis_multihop_attenuation_monotonicity PASSED [ 92%]
+kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py::test_attenuation_ephemeral_issued_at_surface_tools_fingerprints_and_ws_binding PASSED [ 93%]
+kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py::test_guards_admin_scope_clamping_timing_floor_conflicts_and_fencing PASSED [ 93%]
+kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py::test_witness_non_ascii_strict_agent_replay_conj_and_none_promotion PASSED [ 94%]
+kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py::test_witness_nonce_replay_ledger_eviction_and_capacity PASSED [ 95%]
+kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py::test_receipts_hmac_length_prefix_ttl_constants_invariants_and_encoded_secrets PASSED [ 96%]
+kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py::test_receipts_urlencoded_b64_and_pad_len_1_regression PASSED [ 96%]
+kanban/tests/security/lemmas/test_wave_c3_attenuation_guards_receipts_witness.py::test_witness_string_epoch_constant_time_and_non_ascii_mismatch PASSED [ 97%]
+kanban/tests/cli/test_ctl_db_audit_rls.py::test_normalize_async_db_url_variants PASSED [ 98%]
+kanban/tests/cli/test_ctl_db_audit_rls.py::test_ctl_db_audit_rls_live_json_stdout_and_file PASSED [ 99%]
+kanban/tests/cli/test_ctl_db_audit_rls.py::test_ctl_db_audit_rls_exits_2_on_non_proven_and_rejects_secret_argv PASSED [100%]
+======================= 132 passed in 149.53s (0:02:29) ========================
+P2_EXIT=0
 EXIT=0

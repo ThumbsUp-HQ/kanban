@@ -1,0 +1,25 @@
+=== KAN-968 HISTORICAL MIGRATIONS UNCHANGED PROOF (Round 5) ===
+HEAD: 8993c2da5a687965633f6b640f40f415c95a1c9e
+Pre-p6_71 commit (edfc98135^1): 047e3fcd91da437fafca33d56774a394000d7dde
+
+$ git log --oneline -- database/migrations/sql/p6_{38,40,45,57,69,70}_*
+fa6a40a6d fix(ci): guard p6_70 downgrade, preserve complete_work breaker, and align test counts
+63a73b9e5 fix(ci): guard p6_70 role alter, move non-color board tokens, and mock entrypoint role hook
+d87092798 feat(security): wire isolated kanban_agent_runtime secret unwrap pool (KAN-922)
+646eb6a4c fix(KAN-912): resolve RC R1 decoy-salt persistence, AST capability/attachments prover, catalog guard, and DRT oracle masking
+43142822b feat(KAN-912): SQL-boolean AST rls_prover, p6_69 RLS/settings hardening & live DRT oracles
+598e1c1c4 fix(migrations): reassign postgres-owned functions in standalone bootstrap and guard SET LOCAL ROLE in p6_57
+1ba23db8d fix(security): honor scoped session workspace in permissions and privileged seed resolution in p6_57 (KAN-855)
+dcad99081 feat(security): implement pgrls 4-verdict prover, p6_57 restrictive RLS & audit-rls CLI (KAN-855)
+2da441712 fix(ci): resolve stride-security-gate, py-kanban-core, and py-db-tests regressions
+48bd6cf50 fix(rls): fail-close workspace null bypass across 14 tables and empty allowlists (KAN-788)
+8871ba94a Merge branch 'fix/KAN-746-rls-security-definer-rpcs'
+1b91f27cf fix(security): harden SECURITY DEFINER RPCs and isolate outbox relay role (KAN-746)
+bdb580632 Merge branch 'fix/KAN-692-audit-shred-authz'
+8c250630c fix(rbac): enforce SERVER_ADMIN, PG shred tokens, and Stage-2 blast-hash check (KAN-692)
+8bb1b51ad fix(rls): enforce credential boundary GUCs in app_principal_has_role and app_has_object_capability (KAN-654)
+EXIT=0
+
+$ git diff --stat 047e3fcd91da437fafca33d56774a394000d7dde..HEAD -- database/migrations/sql/p6_{38,40,45,57,69,70}_* database/migrations/versions/p6_{38,40,45,57,69,70}_*
+(empty output - 0 files modified)
+EXIT=0
