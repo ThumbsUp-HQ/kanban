@@ -1,7 +1,7 @@
 62cfb1e52a063c66dddd18a0adaec668beb9264edc9808d2af6c903822b63031  docs/qa/KAN-967/api-specialist-review.md
 797d3c4c5ec0b753d893df7142a250a5dc7b13ab2a505a79b8c5234d96fbd1f3  docs/qa/KAN-967/build-check.txt
 0772e3efa0d135a363165f4a86be400775cf1575ab82a0ebaec9f42b3a7faf2d  docs/qa/KAN-967/git-diff.patch
-767f712d6ad88613fe08f357fb251c8252c2dceb8b968cf0193cffee06cc1497  docs/qa/KAN-967/message-to-reality-checker.md
+b447051cd48d211e0ba29773c9d749816d9819ea32a18b88b9e5a884235516b4  docs/qa/KAN-967/message-to-reality-checker.md
 20ea94df5dc983673269ed91b83890f8e247d577cdd7db4ad4846db468121aff  docs/qa/KAN-967/primary-source-excerpts.md
 df2107aa69cec6ec3eddcf0a590c09132798aa95394eb3b77f741c9ff4b2eeb8  docs/qa/KAN-967/screenshots/01-consent-unselected-desktop-light.png
 90d469a4cd1a9684afdbebb3b49a86b4912f589d6fd840b75142f9644fae113c  docs/qa/KAN-967/screenshots/02-scope-only-disabled-desktop-dark.png
@@ -14,7 +14,7 @@ d1f09cc5dad127ff1978697cd5538d01c279518175977272409d6cd857577974  docs/qa/KAN-96
 1d3c0577362c68284f5c6b3f52e934dbd33ed6d1303e800c456b2ea7654a39dc  docs/qa/KAN-967/screenshots/07-completion-approved-desktop-light.png
 1e57caf23d5ec1e99fb54bd1267750b520a210f5c28bd945920c8afc6b9232b4  docs/qa/KAN-967/screenshots/08-completion-denied-desktop-dark.png
 d52e6ea7ca53ae9c9c3c22030e32f78d6627c162655ec3aea1bcfe97e9b31c9e  docs/qa/KAN-967/ui-specialist-review.md
-495445070f6dee55decdded395618029dcab0d319fb5aa6e284f1849fb51e1eb  docs/qa/KAN-967/unit-test-results.txt
+f2d4e8fd3b94b2c3b58e750c40039389c9cae07039262d8686d31bc3a9541938  docs/qa/KAN-967/unit-test-results.txt
 85377caa3f07f0141a7487b235422ce93341e7ed703072c62321ac34e4cbefc9  kanban/api/v1/oauth.py
 d6278c1624dfa50f06a0d81fadd96f5f70cfeb27b2442a70167d241162c2a9fb  kanban/oauth/device.py
 4d29dccfedb012bf2a3af40ae502772e49a77818b1a3700ce282bfd6d0c397b0  kanban/oauth/server.py
