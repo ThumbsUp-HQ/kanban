@@ -110,7 +110,11 @@ async function setupKan984Mocks(page: Page, opts: { isAgent?: boolean } = {}) {
       send() { /* noop */ }
       close() { this.readyState = 3; }
       addEventListener(type: string, cb: EventListener) {
-        if (type === 'open') setTimeout(() => cb(new Event('open')), 0);
+        if (type === 'open') {
+          setTimeout(() => {
+            cb(new Event('open'));
+          }, 0);
+        }
       }
       removeEventListener() { /* noop */ }
     }
@@ -323,7 +327,9 @@ test.describe('KAN-984 Veto Breaker UI & Visual Proofs', () => {
     const breakerPanel = page.getByTestId('project-rework-breaker-panel');
     await expect(breakerPanel).toBeVisible();
     await breakerPanel.scrollIntoViewIfNeeded();
-    await page.evaluate(() => window.scrollBy(0, 120));
+    await page.evaluate(() => {
+      window.scrollBy(0, 120);
+    });
     await page.waitForTimeout(100);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, '04-workflow-studio-bounds-desktop-light.png'), fullPage: false });
 
@@ -339,7 +345,7 @@ test.describe('KAN-984 Veto Breaker UI & Visual Proofs', () => {
 
     // Log summary metrics for unit-test-results.txt
     console.log(
-      `KAN984_PW_METRICS console_errors=${consoleErrors.length} page_errors=${pageErrors.length} reconnecting=${reconnectingCount} confirm_btn_h=${confirmBox?.height ?? 0} cancel_btn_h=${cancelBox?.height ?? 0}`,
+      `KAN984_PW_METRICS console_errors=${String(consoleErrors.length)} page_errors=${String(pageErrors.length)} reconnecting=${String(reconnectingCount)} confirm_btn_h=${String(confirmBox?.height ?? 0)} cancel_btn_h=${String(cancelBox?.height ?? 0)}`,
     );
     expect(pageErrors).toEqual([]);
   });
