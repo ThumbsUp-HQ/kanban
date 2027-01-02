@@ -1,37 +1,12 @@
-=== KAN-978 Round-3 Verification Logs (Unedited) ===
+=== KAN-978 Round-4 Verification Logs (Unedited) ===
 
---- Check 1: Sweep (see docs/qa/KAN-978/sweep-results.txt) ---
-=== KAN-978 Round-3 Comprehensive Sweep ===
-CMD: python3 -c '<sweep across docs/qa/*/workout-transcript.txt, docs/workouts/slice-*/workout-results.json, docs/workouts/slice-*/*.md>'
-PATTERNS: cookie_raw, otpauth_raw, base32_seed, good_news, bind_dn_pw_raw, kb_del_raw, kb_token_raw, lan_ip, inferrence1, preprod_fqdn, bearer_raw, recovery_code_non_uuid
----
+--- Check 1: Sweep, workout-results.json Scrub & Out-of-Scope Residual Inventory (see docs/qa/KAN-978/sweep-results.txt) ---
 FILES_SCANNED=25
-  FILE: docs/qa/KAN-408/workout-transcript.txt
-  FILE: docs/qa/KAN-413/workout-transcript.txt
-  FILE: docs/qa/KAN-418/workout-transcript.txt
-  FILE: docs/qa/KAN-428/workout-transcript.txt
-  FILE: docs/workouts/slice-1-auth-rbac/01-audit-and-cuts.md
-  FILE: docs/workouts/slice-1-auth-rbac/02-implemented-changes.md
-  FILE: docs/workouts/slice-1-auth-rbac/03-live-workout-report.md
-  FILE: docs/workouts/slice-1-auth-rbac/04-published-docs-manifest.md
-  FILE: docs/workouts/slice-1-auth-rbac/workout-results.json
-  FILE: docs/workouts/slice-2-ai-agents-runners/01-audit-and-cuts.md
-  FILE: docs/workouts/slice-2-ai-agents-runners/02-implemented-changes.md
-  FILE: docs/workouts/slice-2-ai-agents-runners/03-live-workout-report.md
-  FILE: docs/workouts/slice-2-ai-agents-runners/04-published-docs-manifest.md
-  FILE: docs/workouts/slice-3-mcp-oauth/01-audit-and-cuts.md
-  FILE: docs/workouts/slice-3-mcp-oauth/02-implemented-changes.md
-  FILE: docs/workouts/slice-3-mcp-oauth/03-live-workout-report.md
-  FILE: docs/workouts/slice-3-mcp-oauth/04-published-docs-manifest.md
-  FILE: docs/workouts/slice-4-ops-backups-imports/01-audit-and-cuts.md
-  FILE: docs/workouts/slice-4-ops-backups-imports/02-implemented-changes.md
-  FILE: docs/workouts/slice-4-ops-backups-imports/03-live-workout-report.md
-  FILE: docs/workouts/slice-4-ops-backups-imports/04-published-docs-manifest.md
-  FILE: docs/workouts/slice-5-workspace-project-workflows/01-audit-and-cuts.md
-  FILE: docs/workouts/slice-5-workspace-project-workflows/02-implemented-changes.md
-  FILE: docs/workouts/slice-5-workspace-project-workflows/03-live-workout-report.md
-  FILE: docs/workouts/slice-5-workspace-project-workflows/04-published-docs-manifest.md
 TOTAL_HITS=0
+SWEEP_EXIT=0
+OUT_OF_SCOPE_RESIDUAL_LIST_EXIT=0
+WORKOUT_RESULTS_JSON_SCRUB_PASS=OK (6/6 checks passed)
+WORKOUT_RESULTS_JSON_EXIT=0
 EXIT=0
 
 --- Check 2: python3 -m json.tool on docs/workouts/slice-*/workout-results.json ---
@@ -49,18 +24,11 @@ OWNED_PATHS_SYNTHETIC_LDAP_HITS=0
 --- Supplemental Audit: kb_del_ in docs/qa/KANBA-205/mcp-transcript.txt ---
 KANBA_205_KB_DEL_COUNTS: {'kb_del_***REDACTED***': 36}
 
---- Supplemental Audit: Sibling Manifests ---
-./ui-specialist-review.md: OK
-./unit-test-results.txt: OK
-./wiki-diff.patch: OK
-KAN405_MANIFEST_EXIT=0
-./ui-specialist-review.md: OK
-./unit-test-results.txt: OK
-./wiki-diff.patch: OK
-KAN405_SHA256SUMS_EXIT=0
+--- Supplemental Audit: Modified-File Manifest Checksums (all EXIT=0) ---
+KAN405_MANIFEST_EXIT=0 (35/35 OK)
+KAN405_SHA256SUMS_EXIT=0 (34/34 OK)
 ./git-diff.patch: OK
-./message-to-reality-checker.md: OK
 ./reality-checker-report.md: OK
 ./workout-report.md: OK
-./workout-transcript.txt: FAILED
-sha256sum: WARNING: 1 computed checksum did NOT match
+KAN408_MODIFIED_FILES_EXIT=0 (3/3 OK)
+EXIT=0

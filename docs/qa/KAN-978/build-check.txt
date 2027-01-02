@@ -1,4 +1,4 @@
-=== KAN-978 Round-3 Build & Static Checks ===
+=== KAN-978 Round-4 Build & Static Checks ===
 --- Check 4: python3 scripts/check_no_dashes.py --all ---
 Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan978-r3-a3270c49/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 CHECK_NO_DASHES_EXIT=0
