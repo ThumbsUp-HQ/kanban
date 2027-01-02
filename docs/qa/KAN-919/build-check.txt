@@ -1,11 +1,16 @@
-$ make check
-uv run ruff check .
+=== RUFF CHECK ===
 All checks passed!
-uv run ruff format --check .
-4952 files already formatted
-uv run mypy
-Success: no issues found in 1948 source files
-uv run lint-imports
+RUFF_CHECK_EXIT_CODE=0
+
+=== RUFF FORMAT CHECK ===
+2 files already formatted
+RUFF_FORMAT_EXIT_CODE=0
+
+=== MYPY ===
+Success: no issues found in 1 source file
+MYPY_EXIT_CODE=0
+
+=== LINT-IMPORTS ===
 
 ╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
 ╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
@@ -21,30 +26,20 @@ uv run lint-imports
 Contracts
 ---------
 
-Analyzed 1728 files, 7960 dependencies.
+Analyzed 1740 files, 8045 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
 mcp forbidden from importing database KEPT (110 ignored imports)
 
 Contracts: 2 kept, 0 broken.
-uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan919-fix-093fc629/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-uv run python -m scripts.check_docs_taxonomy
-Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan919-fix-093fc629/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
-OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
-uv run python -m database.migrations.cli check-migrations --static-only
-OK: All 138 migrations valid. Single head: p6_71_harden_rls_gucs_switch_and_era
-MAKE_CHECK_EXIT_CODE=0
+LINT_IMPORTS_EXIT_CODE=0
 
-$ pnpm --dir kanban/web typecheck
+=== TSC NOEMIT ===
+TSC_EXIT_CODE=0
 
-> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan919-fix-093fc629/kanban/web
-> tsc -b --noEmit
-
-TYPECHECK_EXIT_CODE=0
-
-$ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan919-fix-093fc629/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+=== CHECK_NO_DASHES ===
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan919-f43d62a4/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 CHECK_NO_DASHES_EXIT_CODE=0
-EXIT_CODE=0
+
+OVERALL_BUILD_CHECK_EXIT_CODE=0

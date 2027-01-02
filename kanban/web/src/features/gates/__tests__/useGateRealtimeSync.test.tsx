@@ -818,6 +818,49 @@ describe('useGateRealtimeSync & handleGateEvent (KB-P5-25)', () => {
         queryClient,
       );
       expect(queryClient.getQueryData<IssueDetail>(qk.issue('NOHYPHEN'))?.state?.group).toBe('started');
+
+      // Absent cachedStates + sameState preserves existing group, name, and color_hex
+      const sameStateIssue: BoardIssue = {
+        id: 'i-same',
+        key: 'KAN-43',
+        summary: 'Same state update',
+        state_id: 'state-custom',
+        state: {
+          id: 'state-custom',
+          name: 'Custom Review',
+          group: 'started',
+          color_hex: '#123456',
+        },
+        board_rank: '0|hzzzzz:',
+      };
+      const sameStateUpdated = updateBoardIssueWithGate(sameStateIssue, 'workflow.gate.approved', {
+        issue_key: 'KAN-43',
+        execution_id: 'exec-same',
+        hook_name: 'rc-gate',
+        to_state_id: 'state-custom',
+      });
+      expect(sameStateUpdated.state).toEqual({
+        id: 'state-custom',
+        name: 'Custom Review',
+        group: 'started',
+        color_hex: '#123456',
+      });
+
+      // Absent cachedStates + no issue.state + no fallbackName yields undefined state
+      const noStateIssue: BoardIssue = {
+        id: 'i-none',
+        key: 'KAN-44',
+        summary: 'No state or fallback name',
+        state_id: 'state-unknown',
+        board_rank: '0|hzzzzz:',
+      };
+      const noStateUpdated = updateBoardIssueWithGate(noStateIssue, 'workflow.gate.approved', {
+        issue_key: 'KAN-44',
+        execution_id: 'exec-none',
+        hook_name: 'rc-gate',
+        to_state_id: 'state-unknown',
+      });
+      expect(noStateUpdated.state).toBeUndefined();
     });
 
     it('resolves exact state group from cached project states on Backlog -> Todo approval and IssueDetail', () => {

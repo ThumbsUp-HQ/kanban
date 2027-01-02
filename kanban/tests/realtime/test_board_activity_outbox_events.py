@@ -890,3 +890,58 @@ async def test_realtime_outbox_unit_helpers_and_compaction_edges() -> None:
     clear_realtime_outbox_listener()
     register_realtime_outbox_listener()
     register_realtime_outbox_listener()
+
+
+@pytest.mark.asyncio
+async def test_sticky_outbox_payload_cannot_be_spoofed_by_raw_payload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Caller-supplied routing metadata keys in raw_payload must not override sticky event fields."""
+    sticky_id = uuid.uuid4()
+    proj_id = uuid.uuid4()
+    actor_id = uuid.uuid4()
+    sess = AsyncMock()
+    sess.identity_map = {
+        (Sticky, (sticky_id,)): MagicMock(project_id=proj_id),
+        (Project, (proj_id,)): MagicMock(identifier="REALSTK"),
+    }
+    sess.execute.return_value = MagicMock()
+
+    # Return a trusted label distinct from raw_payload['actor_label'] to prove
+    # sticky_payload excludes caller-supplied routing keys instead of overwriting.
+    monkeypatch.setattr(
+        "kanban.services.realtime_outbox.resolve_actor_label",
+        AsyncMock(return_value="@trusted-actor"),
+    )
+
+    await handle_activity_event(
+        sess,
+        ActivityEnvelope(
+            activity_id=uuid.uuid4(),
+            workspace_id=uuid.uuid4(),
+            object_id=sticky_id,
+            actor_principal_id=actor_id,
+            event_type=ActivityEventType.STICKY_UPDATED,
+            category=ActivityCategory.HISTORY,
+            payload={
+                "id": "spoofed-id",
+                "key": "SPOOF-1",
+                "issue_key": "SPOOF-1",
+                "project_key": "SPOOF",
+                "project_id": str(uuid.uuid4()),
+                "activity_event_type": "ISSUE_DELETED",
+                "actor_label": "@spoofed-admin",
+                "color": "blue",
+            },
+        ),
+    )
+
+    outbox_payload = sess.execute.call_args_list[-1][0][0].compile().params["payload"]
+    assert outbox_payload["id"] == str(sticky_id)
+    assert outbox_payload["activity_event_type"] == ActivityEventType.STICKY_UPDATED.value
+    assert outbox_payload["actor_label"] == "@trusted-actor"
+    assert outbox_payload["project_id"] == str(proj_id)
+    assert outbox_payload["project_key"] == "REALSTK"
+    assert "key" not in outbox_payload
+    assert "issue_key" not in outbox_payload
+    assert outbox_payload["color"] == "blue"
