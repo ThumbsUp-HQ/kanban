@@ -2686,6 +2686,86 @@ describe('IssueSurface', () => {
       drawerRender.unmount();
     });
 
+    it('clears veto lock via IssueHeader tripped pill click in drawer mode (KAN-984)', async () => {
+      const issueWithBreaker = {
+        id: '01932e6b-0000-7000-8000-000000000072',
+        key: 'KAN-71H',
+        project_key: 'KAN',
+        summary: 'Header Pill Breaker Test',
+        description_markdown: 'Header pill test description',
+        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
+        rework_tripped_at: '2026-11-22T20:00:00Z',
+        rework_rejection_streak: 3,
+        rework_max_attempts: 3,
+        rework_remaining_attempts: 0,
+      };
+      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue(issueWithBreaker);
+      const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({ status: 'reset' });
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      queryClient.setQueryData(qk.me(), { id: 'human-1', principal_type: 'USER', is_agent: false });
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71H']}>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71H" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      const headerPill = await screen.findByTestId('drawer-gate-tripped-KAN-71H');
+      fireEvent.focus(headerPill);
+      fireEvent.click(await screen.findByTestId('clear-veto-lock-btn-KAN-71H'));
+      expect(await screen.findByTestId('clear-veto-lock-modal')).toBeDefined();
+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
+
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith(
+          '/api/v1/issues/{issue_key}/reset-rework-breaker',
+          expect.objectContaining({
+            params: { issue_key: 'KAN-71H' },
+            body: { note: null },
+          }),
+        );
+      });
+
+      getSpy.mockRestore();
+      postSpy.mockRestore();
+    });
+
+    it('hides rework-reset-btn and header Clear Veto Lock button for AGENT principals (KAN-984)', async () => {
+      const issueWithBreaker = {
+        id: '01932e6b-0000-7000-8000-000000000074',
+        key: 'KAN-71A',
+        project_key: 'KAN',
+        summary: 'Agent Guard Test',
+        description_markdown: 'Agent cannot self-unlock',
+        capabilities: ['VIEW', 'COMMENT', 'EDIT', 'TRANSITION'],
+        rework_tripped_at: '2026-11-22T20:00:00Z',
+        rework_rejection_streak: 3,
+        rework_max_attempts: 3,
+        rework_remaining_attempts: 0,
+      };
+      const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValue(issueWithBreaker);
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      queryClient.setQueryData(qk.me(), { id: 'agent-1', principal_type: 'AGENT', is_agent: true });
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-71A']}>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-71A" projectKey="KAN" />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByTestId('rework-tripped-banner')).toBeDefined();
+      expect(screen.queryByTestId('rework-reset-btn')).toBeNull();
+      const headerPill = screen.getByTestId('drawer-gate-tripped-KAN-71A');
+      fireEvent.focus(headerPill);
+      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-71A')).toBeNull();
+
+      getSpy.mockRestore();
+    });
+
     it('renders amber rework warning banner when rework_remaining_attempts >= 1', async () => {
       const warningIssue = {
         id: '01932e6b-0000-7000-8000-000000000073',
@@ -3371,6 +3451,8 @@ describe('IssueSurface', () => {
       expect(screen.getByTestId('header-state-badge')).toBeDefined();
       expect(screen.getByTestId('activity-readonly-banner')).toBeDefined();
       expect(screen.queryByTestId('rework-reset-btn')).toBeNull();
+      fireEvent.focus(screen.getByTestId('drawer-gate-tripped-KAN-924'));
+      expect(screen.queryByTestId('clear-veto-lock-btn-KAN-924')).toBeNull();
       expect(screen.queryByTestId('comment-composer')).toBeNull();
       expect(screen.queryByPlaceholderText(/add a comment/i)).toBeNull();
       expect(screen.queryByTestId('header-state-select')).toBeNull();

@@ -1241,4 +1241,55 @@ describe('useGateRealtimeSync & handleGateEvent (KB-P5-25)', () => {
       expect(screen.getByLabelText('Done lane, 0 issues')).toBeDefined();
     });
   });
+
+  describe('KAN-984 rework breaker realtime sync', () => {
+    it('syncs rework_* fields on workflow.gate.rejected to board list and issue detail caches', () => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const initialIssue: BoardIssue = {
+        id: 'issue-984',
+        key: 'KAN-984',
+        summary: 'Breaker sync test',
+        state_id: 'state-in-review',
+        board_rank: '0|hzzzzz:',
+        gate_status: 'pending',
+      };
+      qc.setQueryData(qk.issues('KAN', {}), [initialIssue]);
+      qc.setQueryData<IssueDetail>(qk.issue('KAN-984'), {
+        key: 'KAN-984',
+        project_key: 'KAN',
+        summary: 'Breaker sync test',
+        state: { id: 'state-in-review', name: 'In Review', group: 'started' },
+      });
+
+      const payload = {
+        issue_key: 'KAN-984',
+        execution_id: 'exec-984',
+        hook_name: 'reality-checker',
+        agent_slug: 'reality-checker',
+        from_state: 'In Progress',
+        from_state_id: 'state-in-progress',
+        to_state: 'In Review',
+        to_state_id: 'state-in-review',
+        reason_preview: 'Third rejection trips breaker.',
+        rework_rejection_streak: 3,
+        rework_tripped_at: '2026-12-31T12:00:00Z',
+        rework_max_attempts: 3,
+        rework_remaining_attempts: 0,
+      } as WorkflowGateEventPayload;
+
+      handleGateEvent('workflow.gate.rejected', payload, qc, { projectKey: 'KAN' });
+
+      const boardItems = qc.getQueryData<BoardIssue[]>(qk.issues('KAN', {}));
+      expect(boardItems?.[0]?.rework_rejection_streak).toBe(3);
+      expect(boardItems?.[0]?.rework_tripped_at).toBe('2026-12-31T12:00:00Z');
+      expect(boardItems?.[0]?.rework_max_attempts).toBe(3);
+      expect(boardItems?.[0]?.rework_remaining_attempts).toBe(0);
+
+      const detail = qc.getQueryData<IssueDetail>(qk.issue('KAN-984'));
+      expect(detail?.rework_rejection_streak).toBe(3);
+      expect(detail?.rework_tripped_at).toBe('2026-12-31T12:00:00Z');
+      expect(detail?.rework_max_attempts).toBe(3);
+      expect(detail?.rework_remaining_attempts).toBe(0);
+    });
+  });
 });

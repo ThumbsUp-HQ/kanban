@@ -960,6 +960,35 @@
   outline-color: #fb7185;
 }
 
+/* Distinct visual state for tripped veto lock vs non-locked rejected warning pill */
+.gate-tripped-pill-wrap,
+.gate-rejected-pill-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.gate-tripped-pill-wrap .emoji-hint {
+  background: #ffe4e6;
+  border: 1px solid #be123c;
+  border-radius: var(--radius-sm, 6px);
+}
+
+[data-theme='dark'] .gate-tripped-pill-wrap .emoji-hint {
+  background: rgba(190, 18, 60, 0.35);
+  border-color: #fb7185;
+}
+
+.gate-rejected-pill-wrap .emoji-hint {
+  background: #fef3c7;
+  border: 1px dashed #b45309;
+  border-radius: var(--radius-sm, 6px);
+}
+
+[data-theme='dark'] .gate-rejected-pill-wrap .emoji-hint {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: #fbbf24;
+}
+
 @media (max-width: 767px), (pointer: coarse) {
   .gate-popover__clear-lock-btn,
   .clear-veto-modal__close,

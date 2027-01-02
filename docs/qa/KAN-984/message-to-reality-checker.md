@@ -1,47 +1,37 @@
-# KAN-984 Verification Proof Packet for `reality-checker`
+# KAN-984 Verification Proof Packet (r2) for `reality-checker`
 
 ## Summary
-Implemented `[KB-VETO-BREAKER-02]` (strictly frontend, zero backend edits) on branch `feat/KAN-984` rooted at local `main` (`8b8f9654a`).
+Remediated all `KAN-984` pre-screen findings on branch `fix/kan984-r2` rooted at `main` (`458811a16b1b07657126d91d6a87a3e24840cdae`):
 
-- Added `status="tripped"` danger pill (`Veto Lock Active`) and amber countdown warning in `GateStatusPill.tsx` with exact singular/plural copy from `KAN-983`.
-- Synced `rework_rejection_streak`, `rework_tripped_at`, `rework_max_attempts`, and `rework_remaining_attempts` live on `workflow.gate.rejected` and `issue.updated` events in `useGateRealtimeSync.ts`.
-- Added `ClearVetoLockModal.tsx` (`z-index: 10100`, focus trap, `Escape` cancel, 500-char audit note textarea, `Confirm Clear Veto Lock` initially focused, `mode?: 'single' | 'bulk'` extension hook for `KAN-986`, real error alerts via `role="alert"`).
-- Wired `BoardCard.tsx` with stop-propagation guards so tripped pill/popover/modal interactions never open the peek drawer, and gated `Clear Veto Lock` on authorized human users (`isHumanUser && canTransition`).
-- Wired `IssueHeader.tsx` and `IssueSurface.tsx` (both drawer and split layouts) with `ClearVetoLockModal` and `.surface__rework-tripped-banner` / `.surface__rework-warning-banner`, removing silent `catch {}`.
-- Added customizable `0..20` veto breaker bounds UI in `WorkflowStudioPage.tsx`, `ProjectSettingsPage.tsx`, `AttachHookDialog.tsx`, and `DefaultWorkflowHooksStudio.tsx` with zero inline styles and WCAG AA light/dark contrast.
+- **Wired `IssueHeader.tsx` tripped veto pill:** Added `canClearVetoLock` and `onClearVetoLock` props to `IssueHeader` and passed them from `IssueSurface.tsx` into `<GateStatusPill status="tripped" ... />` so clicking the tripped pill on `IssueHeader` opens `ClearVetoLockModal` identically to `BoardCard` and `IssueSurface`.
+- **Removed dead state:** Deleted unused `reworkResetError` state, JSX error block, and `setReworkResetError(null)` calls in `IssueSurface.tsx`.
+- **Visual differentiation (`tripped` vs `rejected`):** Added `data-status="tripped"` and `data-status="rejected"` wrapper spans in `GateStatusPill.tsx` with distinct CSS styling in `gates.css` (solid crimson danger pill for locked `tripped` vs dashed amber warning pill for non-locked `rejected`) in both light and dark themes.
+- **Preserved `isHumanUser` compatibility:** Confirmed existing unit tests (`IssueSurface.test.tsx`, `BoardCard.test.tsx`, `WorkflowStudioPage.test.tsx`) render without pre-populating `qk.me()`, so the fail-open-on-unhydrated-me behavior was preserved to avoid regressions while strictly gating out `AGENT` principals and read-only viewers.
+- **Added unit tests:**
+  - `kanban/web/src/features/board/BoardCard.test.tsx`: clicks `Confirm Clear Veto Lock`, asserts `POST /api/v1/issues/{issue_key}/reset-rework-breaker`, `onVetoLockCleared('KAN-984')`, and modal dismissal.
+  - `kanban/web/src/features/drawer/IssueSurface.test.tsx`: tests clearing the veto lock via the `IssueHeader` tripped pill click, asserts read-only viewer hides header `clear-veto-lock-btn-*`, and adds negative test verifying an `AGENT` principal hides both `rework-reset-btn` and header `clear-veto-lock-btn-*`.
+  - `kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx`: tests `0..20` bounds validation (`-1` and `21` blocked client-side with error; `0` and `20` PATCH successfully).
+  - `kanban/web/src/features/gates/__tests__/useGateRealtimeSync.test.tsx`: tests `workflow.gate.rejected` syncing `rework_rejection_streak`, `rework_tripped_at`, `rework_max_attempts`, and `rework_remaining_attempts` to both board list and issue detail caches.
+  - `kanban/web/src/features/gates/__tests__/GateStatusPill.test.tsx`: asserts `data-status="tripped"` and `data-status="rejected"` wrappers.
+- **Added Playwright E2E spec:** `kanban/web/e2e/kan984-veto-breaker.spec.ts` verifying pill isolation, human-only guard, `>=44px` mobile touch targets (`confirm_btn_h=44`, `cancel_btn_h=44`), `page_errors=0`, `reconnecting=0`, and capturing 7 light/dark desktop/mobile screenshots (`PLAYWRIGHT_EXIT=0`).
 
-## Turn-1 Primary Source Files
-- `kanban/web/src/features/gates/types.ts`
-- `kanban/web/src/features/gates/GateStatusPill.tsx`
-- `kanban/web/src/features/gates/ClearVetoLockModal.tsx`
-- `kanban/web/src/features/gates/gates.css`
-- `kanban/web/src/features/gates/useGateRealtimeSync.ts`
-- `kanban/web/src/features/gates/index.ts`
-- `kanban/web/src/features/board/boardApi.ts`
-- `kanban/web/src/features/board/BoardCard.tsx`
-- `kanban/web/src/features/drawer/slots.tsx`
+## Primary Source Files
 - `kanban/web/src/features/drawer/IssueHeader.tsx`
 - `kanban/web/src/features/drawer/IssueSurface.tsx`
-- `kanban/web/src/features/drawer/IssueSurface.css`
-- `kanban/web/src/features/workflows/api.ts`
-- `kanban/web/src/features/workflows/WorkflowStudioPage.tsx`
-- `kanban/web/src/features/workflows/AttachHookDialog.tsx`
-- `kanban/web/src/features/workflows/DefaultWorkflowHooksStudio.tsx`
-- `kanban/web/src/features/settings/ProjectSettingsPage.tsx`
+- `kanban/web/src/features/gates/GateStatusPill.tsx`
+- `kanban/web/src/features/gates/gates.css`
 
 ## Test & Verification Artifacts
-- `docs/qa/KAN-984/unit-test-results.txt`: 8 test files passed, 186 tests passed (`EXIT=0`).
-- `docs/qa/KAN-984/build-check.txt`: `TYPECHECK_EXIT=0`, `BUILD_EXIT=0`, `LINT_EXIT=0` (0 warnings, 0 errors across touched files).
-- `docs/qa/KAN-984/git-diff.patch`: Full commit-scoped diff against `8b8f9654a`.
-- `docs/qa/KAN-984/primary-source-excerpts.md`: Focused contract and behavior excerpts.
-- `docs/qa/KAN-984/api-specialist-review.md`: `N/A - UI-Only Ticket`.
+- `docs/qa/KAN-984/unit-test-results.txt`: targeted KAN-984 Vitest `--coverage` (`BoardCard.tsx` 97.78% lines, `IssueHeader.tsx` 100% lines), full 353-file suite summary (`352/353 passed`, `PersonalSettingsPage.onboarding.test.tsx` `3/3` in isolation), and raw Playwright E2E output (`PLAYWRIGHT_EXIT=0`, `page_errors=0`, `reconnecting=0`, `confirm_btn_h=44`, `cancel_btn_h=44`).
+- `docs/qa/KAN-984/build-check.txt`: `TYPECHECK_EXIT=0`, `LINT_EXIT=0` (0 warnings, 0 errors across touched files), `BUILD_EXIT=0`, `CHECK_NO_DASHES_EXIT=0`, `CHECK_DOCS_TAXONOMY_EXIT=0`.
+- `docs/qa/KAN-984/git-diff.patch`: diff against `458811a16b1b07657126d91d6a87a3e24840cdae`.
+- `docs/qa/KAN-984/changed-files-manifest.txt`: SHA-256 manifest covering all modified source, test, and QA files (`sha256sum -c` OK, `0 FAILED`).
 - `docs/qa/KAN-984/screenshots/`:
   - `01-board-tripped-pill-desktop-light.png`
-  - `02-clear-veto-modal-desktop-dark.png` (verified `#be123c` crimson background with `#ffffff` text after dark-mode WCAG contrast fix)
+  - `02-clear-veto-modal-desktop-dark.png`
   - `03-issue-surface-warning-desktop-light.png`
+  - `03a-issue-surface-tripped-desktop-light.png`
+  - `03b-issue-surface-tripped-desktop-dark.png`
   - `04-workflow-studio-bounds-desktop-light.png`
   - `05-clear-veto-modal-mobile-light.png`
-- `docs/qa/KAN-984/ui-specialist-review.md` (`APPROVED` by `Wave UI Designer`).
-
-## Note on Visual Capture Environment
-All 5 screenshots were captured against the production Vite bundle served locally with mocked API endpoints (`/api/v1/auth/session` + `/api/v1/setup/status`) and WebSocket/SSE stubbed `OPEN` (`readyState = 1`). Zero offline or reconnecting banners appear in any screenshot.
+- `docs/qa/KAN-984/ui-specialist-review.md`: left intact for fresh replacement by `Wave UI Designer` against merged HEAD.
