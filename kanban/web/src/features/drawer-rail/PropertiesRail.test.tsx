@@ -98,16 +98,16 @@ describe('PropertiesRail', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(railApi.fetchProjectMetadata).mockResolvedValue(mockMetadata);
-    vi.mocked(railApi.fetchProjectPriorities).mockResolvedValue(mockMetadata.priorities ?? []);
-    vi.mocked(railApi.fetchProjectLabels).mockResolvedValue(mockMetadata.labels ?? []);
-    vi.mocked(railApi.fetchProjectCycles).mockResolvedValue([
+    vi.mocked(railApi.fetchProjectMetadata).mockReset().mockResolvedValue(mockMetadata);
+    vi.mocked(railApi.fetchProjectPriorities).mockReset().mockResolvedValue(mockMetadata.priorities ?? []);
+    vi.mocked(railApi.fetchProjectLabels).mockReset().mockResolvedValue(mockMetadata.labels ?? []);
+    vi.mocked(railApi.fetchProjectCycles).mockReset().mockResolvedValue([
       { id: 'cyc-1', name: 'Sprint 1', status: 'active', completed_count: 2, issue_count: 5 },
     ]);
-    vi.mocked(railApi.fetchProjectModules).mockResolvedValue([
+    vi.mocked(railApi.fetchProjectModules).mockReset().mockResolvedValue([
       { id: 'mod-1', name: 'Auth Module' },
     ]);
-    vi.mocked(railApi.patchIssue).mockResolvedValue(mockIssue);
+    vi.mocked(railApi.patchIssue).mockReset().mockResolvedValue(mockIssue);
     vi.mocked(railApi.addAssignee).mockResolvedValue({
       id: 'asg-new',
       kind: 'principal',
