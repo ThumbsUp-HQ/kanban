@@ -4,8 +4,8 @@
 28774f63939c16fcf078ab2c76f797bcce3bb1f6d3d1510ecebc0fe543aaa7a8  docs/qa/KAN-982/api-specialist-review.md
 6a27c7a2b4da37d90c8bac021444fa1796f922a85c77294aacabc75f754a3828  docs/qa/KAN-982/build-check.txt
 6f03021b194abda33f8d0b2ec2be6b87f7781f4219194e17f673406d98ade5f3  docs/qa/KAN-982/git-diff.patch
-dca196f81c2c777751adbe2485065dfc1341d1d3ff3c5407299eeff6b4ccb6d5  docs/qa/KAN-982/message-to-reality-checker.md
-4eee96439fc668365c598c6e989055e5903024317baa2375144807ce435cb3f6  docs/qa/KAN-982/primary-source-excerpts.md
+328aab814173620eb069d866928f5122bc18aa355b746008626181bc5e092df1  docs/qa/KAN-982/message-to-reality-checker.md
+14dabbeb4faf0c593b1fcf64ba920ae543078d1c22b551d8141dc1afbb428ea0  docs/qa/KAN-982/primary-source-excerpts.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-982/ui-specialist-review.md
 500a09aed39848635a93ddc0946cba75c08ffb4bf683a5b88d2de0f7ffb7a34d  docs/qa/KAN-982/unit-test-results.txt
 d687a5977e512333cf5c8167e89218e9563e096bc84afc8938385e449809cd55  examples/sparkle/seed_rls_demo.sql
