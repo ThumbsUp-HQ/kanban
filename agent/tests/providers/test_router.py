@@ -734,3 +734,172 @@ async def test_all_candidates_probe_in_flight_last_err_none() -> None:
     e_req = EmbedBatchRequest(model="test", inputs=("text",))
     with pytest.raises(AllProvidersUnavailable):
         await router.embed_batch(e_req)
+
+
+@pytest.mark.asyncio
+async def test_open_primary_skips_cloud_and_routes_to_same_tier_priority_2() -> None:
+    """Priority 0 (local-eu, OPEN) skips Priority 1 (cloud-us) and routes to Priority 2."""
+    ws_id = uuid4()
+    p0_id = uuid4()
+    p0 = MockStreamProvider(residency_tier="local-eu")
+    p1_cloud = MockStreamProvider(residency_tier="cloud-us")
+    p2_local = MockStreamProvider(residency_tier="local-eu")
+
+    router = ProviderRouter(
+        ws_id,
+        [
+            RouteCandidate(p0_id, p0, "local-eu", 0),
+            RouteCandidate(uuid4(), p1_cloud, "cloud-us", 1),
+            RouteCandidate(uuid4(), p2_local, "local-eu", 2),
+        ],
+        air_gap_mode=False,
+        required_residency_tier=None,
+    )
+    for _ in range(5):
+        router._breakers.record_failure(ws_id, p0_id)  # noqa: SLF001
+
+    req = CompletionRequest(model="test", prompt="hello")
+    chunks = [c async for c in router.stream_complete(req)]
+    assert chunks
+    assert p0.call_count == 0
+    assert p1_cloud.call_count == 0
+    assert p2_local.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_router_remaining_coverage_branches() -> None:  # noqa: PLR0915
+    """Cover _is_candidate_available, _get_eligible_candidates, egress denial, and probe edges."""
+    import asyncio  # noqa: PLC0415
+
+    from agent.providers.base import ToolCallRequest, ToolDefinition, ToolProbeResult  # noqa: PLC0415
+    from agent.providers.errors import EgressDenied, ProviderPolicyError  # noqa: PLC0415
+
+    ws_id = uuid4()
+    breakers = CircuitBreaker(failure_threshold=1)
+    c_open = uuid4()
+    c_probe = uuid4()
+    c_ok = uuid4()
+
+    breakers.record_failure(ws_id, c_open, ProviderHTTPError("503", status=503))
+    breakers.record_failure(ws_id, c_probe, ProviderHTTPError("503", status=503))
+    probe_entry = breakers._get_entry(ws_id, c_probe)  # noqa: SLF001
+    probe_entry.state = CircuitBreakerState.HALF_OPEN
+    probe_entry.probe_in_flight = True
+
+    class _UrlProvider(MockStreamProvider):
+        kind = "ollama"
+        base_url = "http://169.254.169.254/latest/meta-data/"
+
+    class _SlowToolProvider(MockStreamProvider):
+        async def probe_tool_call(self, req: ToolCallRequest) -> ToolProbeResult:  # noqa: ARG002
+            await asyncio.sleep(0.2)
+            return ToolProbeResult(ttft_ms=1.0, total_latency_ms=1.0)
+
+    p_local = MockStreamProvider(residency_tier="local")
+    p_cloud = MockStreamProvider(residency_tier="cloud")
+    p_cloud.kind = "openai"
+    p_url = _UrlProvider(residency_tier="local")
+    p_tool = _SlowToolProvider(residency_tier="local")
+
+    router = ProviderRouter(
+        ws_id,
+        [
+            RouteCandidate(c_open, p_local, "local", 0),
+            RouteCandidate(c_probe, p_local, "local", 1),
+            RouteCandidate(c_ok, p_cloud, "cloud", 2),
+        ],
+        breakers=breakers,
+        air_gap_mode=True,
+    )
+    # _is_candidate_available: OPEN and probe_in_flight branches
+    assert router._is_candidate_available(c_open) is False  # noqa: SLF001
+    assert router._is_candidate_available(c_probe) is False  # noqa: SLF001
+    assert router._is_candidate_available(c_ok) is True  # noqa: SLF001
+
+    # _select_eligible_from_candidates with nonexistent required_residency_tier
+    with pytest.raises(AllProvidersUnavailable) as exc_nf:
+        router._select_eligible_from_candidates(  # noqa: SLF001
+            [RouteCandidate(c_ok, p_local, "local", 0)],
+            required_residency_tier="nonexistent",
+        )
+    assert exc_nf.value.code == "NO_PROVIDER_IN_RESIDENCY_TIER"
+
+    # _get_eligible_candidates with air_gap_mode=True filters cloud candidate
+    eligible_sync = router._get_eligible_candidates()  # noqa: SLF001
+    assert all(c.residency_tier == "local" for c in eligible_sync)
+
+    # _enforce_air_gap_egress denies metadata URL with EgressDenied
+    router_url = ProviderRouter(
+        ws_id,
+        [RouteCandidate(uuid4(), p_url, "local", 0)],
+        air_gap_mode=True,
+    )
+    with pytest.raises(EgressDenied):
+        await router_url._enforce_air_gap_egress(router_url._candidates[0])  # noqa: SLF001
+
+    # probe_tool_call: probe_in_flight skip + ttft timeout branch
+    tool_probe_id = uuid4()
+    tool_slow_id = uuid4()
+    b2 = CircuitBreaker(failure_threshold=1)
+    b2.record_failure(ws_id, tool_probe_id, ProviderHTTPError("503", status=503))
+    te = b2._get_entry(ws_id, tool_probe_id)  # noqa: SLF001
+    te.state = CircuitBreakerState.HALF_OPEN
+    te.probe_in_flight = True
+
+    t_router = ProviderRouter(
+        ws_id,
+        [
+            RouteCandidate(tool_probe_id, p_tool, "local", 0),
+            RouteCandidate(tool_slow_id, p_tool, "local", 1),
+        ],
+        breakers=b2,
+        air_gap_mode=False,
+    )
+    sample_tool = (
+        ToolDefinition(
+            name="echo",
+            description="Echo",
+            parameters={"type": "object", "properties": {}},
+        ),
+    )
+    with pytest.raises(AllProvidersUnavailable):
+        await t_router.probe_tool_call(
+            ToolCallRequest(
+                model="test",
+                prompt="hi",
+                tools=sample_tool,
+                ttft_deadline_ms=10,
+            )
+        )
+
+    # probe_tool_call when all candidates skipped (last_err is None, no probing candidate)
+    b3 = CircuitBreaker(failure_threshold=1)
+    p_skip_id = uuid4()
+    b3.record_failure(ws_id, p_skip_id, ProviderHTTPError("503", status=503))
+    se = b3._get_entry(ws_id, p_skip_id)  # noqa: SLF001
+    se.state = CircuitBreakerState.HALF_OPEN
+    se.probe_in_flight = True
+    t_router_skip = ProviderRouter(
+        ws_id,
+        [RouteCandidate(p_skip_id, p_tool, "local", 0)],
+        breakers=b3,
+        air_gap_mode=False,
+    )
+    with pytest.raises(ProviderPolicyError):
+        await t_router_skip.probe_tool_call(
+            ToolCallRequest(model="test", prompt="hi", tools=sample_tool)
+        )
+
+    # embed_batch when all candidates fail with availability error
+    class _FailEmbedProvider(MockStreamProvider):
+        async def embed_batch(self, req: EmbedBatchRequest) -> list[list[float]]:  # noqa: ARG002
+            msg = "503"
+            raise ProviderHTTPError(msg, status=503)
+
+    e_router = ProviderRouter(
+        ws_id,
+        [RouteCandidate(uuid4(), _FailEmbedProvider(residency_tier="local"), "local", 0)],
+        air_gap_mode=False,
+    )
+    with pytest.raises(AllProvidersUnavailable):
+        await e_router.embed_batch(EmbedBatchRequest(model="test", inputs=("a",)))

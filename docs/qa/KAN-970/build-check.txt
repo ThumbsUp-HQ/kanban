@@ -1,4 +1,4 @@
-=== KAN-970 ROUND 4 STATIC CHECKS (make check) ===
+=== KAN-970 ROUND 5 STATIC CHECKS (make check) ===
 uv run ruff check .
 All checks passed!
 uv run ruff format --check .
