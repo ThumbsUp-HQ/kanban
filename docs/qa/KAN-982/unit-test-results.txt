@@ -1,19 +1,23 @@
 === Isolated testdb_up.sh ===
-SOCK_DIR=/tmp/kb-pgsock-kan982-r2-VzP08c
- Network kan982-r2-r2-1798849031_default Creating 
- Network kan982-r2-r2-1798849031_default Creating 
- Network kan982-r2-r2-1798849031_default Created 
- Network kan982-r2-r2-1798849031_default Created 
- Container kan982-r2-r2-1798849031-pg-test-1 Creating 
- Container kan982-r2-r2-1798849031-pg-test-1 Created 
- Container kan982-r2-r2-1798849031-pg-test-1 Starting 
- Container kan982-r2-r2-1798849031-pg-test-1 Started 
- Container kan982-r2-r2-1798849031-pg-test-1 Waiting 
- Container kan982-r2-r2-1798849031-pg-test-1 Healthy 
+SOCK_DIR=/tmp/kb-pgsock-kan982-r3-0KYcdp
+ Network swarm-b-fix-kan982-r3-d7b2f824_default Creating 
+ Network swarm-b-fix-kan982-r3-d7b2f824_default Creating 
+ Network swarm-b-fix-kan982-r3-d7b2f824_default Created 
+ Network swarm-b-fix-kan982-r3-d7b2f824_default Created 
+ Container swarm-b-fix-kan982-r3-d7b2f824-pg-test-1 Creating 
+ Container swarm-b-fix-kan982-r3-d7b2f824-pg-test-1 Created 
+ Container swarm-b-fix-kan982-r3-d7b2f824-pg-test-1 Starting 
+ Container swarm-b-fix-kan982-r3-d7b2f824-pg-test-1 Started 
+ Container swarm-b-fix-kan982-r3-d7b2f824-pg-test-1 Waiting 
+ Container swarm-b-fix-kan982-r3-d7b2f824-pg-test-1 Healthy 
 TESTDB_UP_EXIT_CODE=0
 SOCK_STAT=1000:126:700
 
 === pytest (database/tests/test_p1_14_rls_catalog.py + scripts/tests/test_workout_companions_security.py) ===
+NOTE: pyproject.toml [tool.coverage.run] omit excludes scripts/kan413_*.py, scripts/*_companion*.py, and scripts/slice1_*.py.
+Using an explicit minimal coverage config (branch=true, concurrency=greenlet,thread, relative_files=true, no omit) to measure real coverage of the imported KAN-982 Python modules.
+Non-Python targets (scripts/testdb_up.sh, scripts/testdb_down.sh, docker-compose.test.yml, examples/sparkle/seed_rls_demo.sql, scripts/capture_kan413_screenshots.mjs) are validated via static/live tests, bash -n, shellcheck, and node --check rather than Python coverage.
+
 👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
@@ -155,16 +159,18 @@ SOCK_STAT=1000:126:700
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_69_harden_system_settings_and_rls_gucs -> p6_70_wire_agent_runtime_secret_role, wire_agent_runtime_secret_role.
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_70_wire_agent_runtime_secret_role -> p6_71_harden_rls_gucs_switch_and_era, Harden RLS GUC helpers, workspace switch, role scope dominance, and ERA triggers.
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_71_harden_rls_gucs_switch_and_era -> p6_72_customizable_rework_breaker_bounds, customizable rework breaker bounds.
-......................../home/adamoutler/kanban/.venv/lib/python3.12/site-packages/coverage/control.py:967: CoverageWarning: No data was collected. (no-data-collected); see https://coverage.readthedocs.io/en/7.17.2/messages.html#warning-no-data-collected
-  self._warn("No data was collected.", slug="no-data-collected")
-/home/adamoutler/kanban/.venv/lib/python3.12/site-packages/pytest_cov/plugin.py:366: CovReportWarning: Failed to generate report: No data to report.
+........................                                                 [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
-  warnings.warn(CovReportWarning(message), stacklevel=1)
-
-WARNING: Failed to generate report: No data to report.
-
-                                                                         [100%]
-24 passed in 12.47s
+Name                                Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------
+scripts/kan413_workout_runner.py      465    385     28      1    17%   134, 137-210, 227-1024, 1027
+scripts/oidc_jwks_companion.py        259     15     72      3    95%   61-62, 411, 420-431
+scripts/slice1_live_companions.py     450    191    120      9    55%   84-85, 88->90, 114, 251-261, 265-275, 279-297, 301-311, 318-323, 327-371, 388-513, 516-539, 542-548, 615->617, 669->688, 690, 747, 812-827, 831-833, 835->837
+-------------------------------------------------------------------------------
+TOTAL                                1174    591    220     13    51%
+24 passed in 10.54s
 PYTEST_EXIT_CODE=0
 
 === Isolated testdb_down.sh ===
