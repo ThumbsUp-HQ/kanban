@@ -1337,4 +1337,34 @@ describe('PropertiesRail', () => {
       expect(parentRow?.textContent).toContain('None');
     });
   });
+
+  describe('PropertiesRail fallback branches (KAN-932 r3)', () => {
+    it('formats read-only priority slug, cycle zero completed count, and dev link variants safely', async () => {
+      vi.mocked(railApi.fetchProjectPriorities).mockResolvedValue([]);
+      vi.mocked(railApi.fetchProjectCycles).mockResolvedValue([
+        { id: 'c-zero', name: 'Sprint Zero', status: 'active', issue_count: 5 },
+      ]);
+      const fallbackIssue = {
+        ...mockIssue,
+        capabilities: ['VIEW'],
+        editable_fields: [],
+        priority: { slug: 'custom-slug', sort_order: 1 },
+        cycle_id: 'c-zero',
+        cycle: { id: 'c-zero', name: 'Sprint Zero', status: 'active', issue_count: 5 },
+        links: [
+          null,
+          { id: 'l-pr', link_type: 'pr', link_state: 'active', label: 'PR #12' },
+          { id: 'l-dev', link_type: 'development', link_state: 'active', label: 'commit abc' },
+        ],
+      } as unknown as IssueDetail;
+
+      render(<PropertiesRail issue={fallbackIssue} projectMetadata={mockMetadata} />);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('(0/5)');
+      });
+      expect(screen.getByTestId('prop-priority-readonly').textContent).toBe('custom-slug');
+      expect(screen.getByTestId('advanced-active-badge').textContent).toBe('2 custom settings active');
+    });
+  });
 });

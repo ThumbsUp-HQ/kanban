@@ -1,92 +1,65 @@
-# Verification Handoff - KAN-932 (r2)
+# Verification Handoff - KAN-932 (r3)
 
-Ticket: **KAN-932** (`[DESIGN-AUDIT-09] Fix Issue Drawer mobile +149px right clipping and desktop Properties Rail overflow`, r2 bounce fix)
-Branch: `fix/kan932-r2` (branched from `519c54030`)
+Ticket: **KAN-932** (`[DESIGN-AUDIT-09] Fix Issue Drawer mobile +149px right clipping and desktop Properties Rail overflow`, r3 bounce fix)
+Branch: `fix/kan932-r3` (branched from `main` `17739c13331dd84a0de6e8d112c5932a929f3b37`)
 Specialist Reviews:
 - API Specialist (`docs/qa/KAN-932/api-specialist-review.md`): `N/A - UI-Only Ticket`
-- UI Specialist (`docs/qa/KAN-932/ui-specialist-review.md`): `APPROVED` (prior Pass 3 / r2 audit; this round edits only `PropertiesRail.css`, `PropertiesRail.test.tsx`, and `docs/qa/KAN-932/`)
+- UI Specialist (`docs/qa/KAN-932/ui-specialist-review.md`): `APPROVED` (prior r2 audit; r3 edits only `PropertiesRail.test.tsx`, `docs/qa/KAN-932/` evidence, and recaptured `08`/`09` PNGs)
 
 `IssueSurface.tsx` is untouched (disjoint from KAN-985).
+
+## First-Turn Visual Inspection Targets
+
+Inspect these 4 screenshots first:
+1. `docs/qa/KAN-932/screenshots/01-drawer-kan1-desktop-1440x900-light.png` - Desktop `1440x900` Light (`Cycle` selector and `vendor-contact@example.com` pill unclipped inside `320px` rail).
+2. `docs/qa/KAN-932/screenshots/02-drawer-kan1-desktop-1440x900-dark.png` - Desktop `1440x900` Dark (same verified bounds).
+3. `docs/qa/KAN-932/screenshots/08-drawer-kan1-mobile-390x844-rail-light.png` - Mobile `390x844` Light Properties Rail (recaptured r3: **zero `Reconnecting...` pill**; `QA Sentinel Bot`, `vendor-contact@example.com`, `Phase 0 - Foundation [active] (5/12)` Cycle select, wrapped **`Target Environment`** custom field label + `Staging` select + `Staging` badge, and `Advanced Properties` card all clearly visible and unclipped inside `390px`).
+4. `docs/qa/KAN-932/screenshots/09-drawer-kan1-mobile-390x844-rail-dark.png` - Mobile `390x844` Dark Properties Rail (recaptured r3: **zero `Reconnecting...` pill**; same verified bounds).
+
+## r3 Defect Resolutions
+
+1. **`PropertiesRail.tsx` branch coverage raised from `94.05%` to `96.26%` (`>= 95.0%`):**
+   - Added targeted unit test in `kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx` (`PropertiesRail fallback branches (KAN-932 r3)`) covering read-only priority slug fallback, cycle zero `completed_count` fallback (`(0/5)`), and `devLinksCount` filtering (`null`, `pr`, `development`).
+   - Exact verbatim Vitest v8 coverage table from `docs/qa/KAN-932/unit-test-results.txt` (`Test Files  4 passed (4)`, `Tests  138 passed (138)`, `EXIT=0`):
+
+| File | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| All files | 99.42 | 97.16 | 98.9 | 99.37 | |
+| `AssigneesRow.tsx` | 100 | 98.31 | 100 | 100 | `109,218` |
+| `PropertiesRail.tsx` | 99.07 | 96.26 | 98.27 | 98.97 | `462,731` |
+| `StatePriorityRows.tsx` | 100 | 100 | 100 | 100 | |
+
+2. **`build-check.txt` re-run with exact DoD command `uv run python -m scripts.check_no_dashes --all`:**
+   - `pnpm --dir kanban/web run typecheck` -> `EXIT=0`
+   - `pnpm --dir kanban/web run lint` -> `EXIT=0`
+   - `pnpm --dir kanban/web run build` -> `EXIT=0`
+   - `uv run python -m scripts.check_no_dashes --all` -> `EXIT=0` (exact DoD command, not bare `python3`)
+
+3. **Mobile rail visual proof recaptured cleanly (`08` and `09`):**
+   - `08-drawer-kan1-mobile-390x844-rail-light.png`: `docScrollWidth=390`, `drawerWidth=390`, `railWidth=390`, `envVisible=true` (`envRect: x=16, y=678, w=116, h=33, right=132`), `vendorRect: x=16, y=261, w=236, h=22, right=252`, `reconnectingChip=null`.
+   - `09-drawer-kan1-mobile-390x844-rail-dark.png`: `docScrollWidth=390`, `drawerWidth=390`, `railWidth=390`, `envVisible=true` (`envRect: x=16, y=678, w=116, h=33, right=132`), `vendorRect: x=16, y=261, w=236, h=22, right=252`, `reconnectingChip=null`.
 
 ## Turn-1 Primary Source Files
 
 | File | Range | DoD Clause & Verified Evidence |
 | :--- | :--- | :--- |
 | `kanban/web/src/features/drawer/IssueSurface.css` | `L1-L19`, `L47-L54`, `L84-L90`, `L307-L341` | `.surface--drawer` (`L7`), `.surface__body` (`L50`), and `.surface__rail` (`L87`) all explicitly declare `min-width: 0;` and `overflow-x: hidden;`. Reconciled against `IssueSurface.test.tsx:3452-3469`. |
-| `kanban/web/src/features/drawer-rail/PropertiesRail.css` | `L19-L28`, `L102-L121`, `L220-L222`, `L244-L256` | Base `.prop-row` keeps `grid-template-columns: minmax(96px, 0.8fr) minmax(0, 1.2fr);`. Added `.prop-row[data-prop="cycle"], .prop-row[data-prop="assignees"]` full-width stacking (`grid-template-columns: minmax(0, 1fr); row-gap: 4px;`) so desktop `1440x900` Cycle select and `vendor-contact@example.com` pill fit unclipped inside the `320px` rail. `.assignee-pill > :not(.assignee-pill__text)` (`L220-L222`) and `.assignee-pill__remove` (`L244-L256`) enforce `flex-shrink: 0;`. |
-| `kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx` | `L1216-L1308` | Verifies `.prop-row` base grid, full-width stacking rule for `cycle` and `assignees`, `.assignee-pill__text` ellipsis, `flex-shrink: 0`, and mobile/container resets. |
-| `kanban/web/src/features/drawer-rail/AssigneesRow.tsx` | `L27-L34`, `L206-L250` | Exact chip-rendering rules documented below. |
-| `docs/qa/KAN-932/unit-test-results.txt` | full file | Untruncated Vitest + v8 coverage output (`4 passed (4)`, `126 passed (126)`, `All files: 99.12% Stmts / 95.71% Branch / 98.9% Funcs / 99.37% Lines`, `AssigneesRow.tsx: 100% / 98.26% / 100% / 100%`, `PropertiesRail.tsx: 98.61% / 94.05% / 98.27% / 98.97%`, `StatePriorityRows.tsx: 100% / 100% / 100% / 100%`, literal `EXIT=0`). |
-| `docs/qa/KAN-932/build-check.txt` | full file | Untruncated build verification with literal `EXIT=0` per command: `pnpm --dir kanban/web typecheck`, `pnpm --dir kanban/web lint`, `pnpm --dir kanban/web build`, and `python3 -m scripts.check_no_dashes --all`. |
+| `kanban/web/src/features/drawer-rail/PropertiesRail.css` | `L19-L28`, `L102-L121`, `L220-L222`, `L244-L256` | Base `.prop-row` keeps `grid-template-columns: minmax(96px, 0.8fr) minmax(0, 1.2fr);`. Full-width stacking on `.prop-row[data-prop="cycle"], .prop-row[data-prop="assignees"]` keeps desktop Cycle select and `vendor-contact@example.com` pill unclipped inside the `320px` rail. |
+| `kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx` | `L1216-L1367` | Verifies `.prop-row` responsive CSS invariants and r3 fallback branches (`PropertiesRail.tsx` branch coverage `96.26%`). |
+| `kanban/web/src/features/drawer-rail/AssigneesRow.tsx` | `L27-L34`, `L206-L250` | `normalizeHandle`, `formatHandleLabel`, email-as-handle `display_name` preference, tooltip, and remove button rules. |
+| `docs/qa/KAN-932/unit-test-results.txt` | full file | Untruncated Vitest + v8 coverage output (`4 passed (4)`, `138 passed (138)`, literal `EXIT=0`). |
+| `docs/qa/KAN-932/build-check.txt` | full file | Untruncated output with literal `EXIT=0` per command including `uv run python -m scripts.check_no_dashes --all`. |
 | `docs/qa/KAN-932/api-specialist-review.md` | `L1` | Literal `N/A - UI-Only Ticket`. |
 
-## Verbatim `@media (max-width: 767px)` Block (`IssueSurface.css:307-341`)
+## Full Screenshot Inventory (`docs/qa/KAN-932/screenshots/`)
 
-```css
-@media (max-width: 767px), (max-height: 540px) {
-  .surface--drawer,
-  .surface--full,
-  .surface--split {
-    position: fixed;
-    top: var(--topbar-h, 52px);
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: 100vw;
-    max-width: 100%;
-    height: calc(100dvh - var(--topbar-h, 52px));
-    min-height: calc(100dvh - var(--topbar-h, 52px));
-    z-index: 100;
-    border-left: none;
-    border-top: none;
-    box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.2);
-    padding-bottom: max(env(safe-area-inset-bottom, 0px), env(keyboard-inset-height, 0px), var(--keyboard-inset-height, 0px));
-  }
-  .surface__body,
-  .surface--drawer .surface__body,
-  .surface--full .surface__body,
-  .surface--split .surface__body {
-    grid-template-columns: minmax(0, 1fr);
-    grid-auto-rows: max-content;
-  }
-  .surface__rail {
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    box-sizing: border-box;
-    border-left: 0;
-    border-top: 1px solid var(--border-subtle);
-  }
-}
-```
-
-## Exact `AssigneesRow.tsx` Chip-Rendering Rules
-
-- `normalizeHandle(handle)` (`kanban/web/src/features/drawer-rail/AssigneesRow.tsx:27-29`): strips whitespace and leading `@` characters via `handle.trim().replace(/^@+/, '')`.
-- `formatHandleLabel(cleanHandle)` (`AssigneesRow.tsx:31-34`): returns `''` if empty, otherwise returns `cleanHandle` unchanged when `cleanHandle.includes('@')` (no `@` prepended to email-as-handle values or handles that already contained `@`), and prepends `@` only for plain handles (`@${cleanHandle}`).
-- String assignee normalization (`AssigneesRow.tsx:58-73`): when a raw string assignee starts with `@`, leading `@` is stripped via `normalizeHandle` and stored as a principal handle/display_name.
-- Chip label selection (`AssigneesRow.tsx:206-215`):
-  - For agents (`isAgent`): `displayName || formattedHandle || 'Agent'`.
-  - For email-as-handle principals (`isEmailHandle = cleanHandle.includes('@')`): `displayName || formattedHandle` (prefers compact `display_name`, e.g. `Adam Outler`).
-  - For plain handle principals: `formattedHandle || displayName || 'user'` (e.g. `@alex_rivera`).
-- Tooltip and remove button (`AssigneesRow.tsx:216-220`, `L240-L248`): tooltip is `${displayName} (${formattedHandle})` when distinct for agent/email handles, and the remove button uses `aria-label="Remove ${removeTarget}"`.
-- Non-shrinking icon and remove button (`kanban/web/src/features/drawer-rail/PropertiesRail.css:220-222`, `L244-L256`):
-  - `.assignee-pill > :not(.assignee-pill__text) { flex-shrink: 0; }`
-  - `.assignee-pill__remove { ... flex-shrink: 0; }`
-
-## Turn-2 Visual Proof Screenshots & Measurements
-
-All 10 PNGs were re-captured against built `kanban/web/dist` and visually inspected via `read_file`:
-
-- `01-drawer-kan1-desktop-1440x900-light.png`: `1440x900` Light. `docScrollWidth=1440`, `drawerWidth=960`, `railWidth=320`, `cycleRectWidth=271` vs `cycleTextWidth=224` (`Phase 0 - Foundation [active] (5/12)` completely unclipped), `vendorTextClientWidth=185` === `vendorTextScrollWidth=185` (`vendor-contact@example.com` completely unclipped).
-- `02-drawer-kan1-desktop-1440x900-dark.png`: `1440x900` Dark. Same verified bounds; Cycle select and `vendor-contact@example.com` pill are completely unclipped.
-- `03-drawer-kan1-tablet-1024x768-light.png`: `1024x768` Light, scrolled to Properties Rail. `docScrollWidth=1024`, `drawerWidth=696`, `railWidth=695`, `cycleRectWidth=663` vs `cycleTextWidth=224`.
-- `04-drawer-kan1-tablet-1024x768-dark.png`: `1024x768` Dark, scrolled to Properties Rail (consistent with `03`). Same verified bounds.
-- `05-drawer-kan1-mobile-390x844-light.png`: `390x844` Light top of drawer. `docScrollWidth=390`, `drawerWidth=390`, `drawerScrollWidth=390`.
-- `06-drawer-kan1-mobile-390x844-dark.png`: `390x844` Dark top of drawer. `docScrollWidth=390`, `drawerWidth=390`, `drawerScrollWidth=390`.
+- `01-drawer-kan1-desktop-1440x900-light.png`: `1440x900` Light. Unclipped Cycle select and `vendor-contact@example.com` pill inside `320px` rail.
+- `02-drawer-kan1-desktop-1440x900-dark.png`: `1440x900` Dark. Same verified bounds.
+- `03-drawer-kan1-tablet-1024x768-light.png`: `1024x768` Light, Properties Rail.
+- `04-drawer-kan1-tablet-1024x768-dark.png`: `1024x768` Dark, Properties Rail.
+- `05-drawer-kan1-mobile-390x844-light.png`: `390x844` Light top of drawer.
+- `06-drawer-kan1-mobile-390x844-dark.png`: `390x844` Dark top of drawer.
 - `07-drawer-kan1-tablet-1024x768-rail-dark.png`: `1024x768` Dark Properties Rail.
-- `08-drawer-kan1-mobile-390x844-rail-light.png`: `390x844` Light Properties Rail. `cycleRectWidth=358` vs `cycleTextWidth=264`, `vendorTextClientWidth=185` === `vendorTextScrollWidth=185`.
-- `09-drawer-kan1-mobile-390x844-rail-dark.png`: `390x844` Dark Properties Rail. Same verified bounds.
-- `10-drawer-kan1-mobile-390x844-comment-light.png`: `390x844` Light Comment card. Zero right clipping.
-
-Note: In static-dist captures without a live WebSocket server, the bottom-left `Reconnecting...` pill appears solely because `/ws` is mocked/aborted offline.
+- `08-drawer-kan1-mobile-390x844-rail-light.png`: `390x844` Light Properties Rail (r3 recapture, zero `Reconnecting...` chip, `Target Environment` + `Staging` + `vendor-contact@example.com` + `Cycle` all visible and unclipped).
+- `09-drawer-kan1-mobile-390x844-rail-dark.png`: `390x844` Dark Properties Rail (r3 recapture, zero `Reconnecting...` chip, same verified bounds).
+- `10-drawer-kan1-mobile-390x844-comment-light.png`: `390x844` Light Comment card.
