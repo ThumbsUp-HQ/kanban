@@ -116,7 +116,6 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
 
     await waitFor(() => {
       expect(unarchiveSpy).toHaveBeenCalledWith('KAN-143');
-      expect(announceSpy).toHaveBeenCalledWith('Un展望' in {} ? '' : 'Unarchived');
       expect(announceSpy).toHaveBeenCalledWith('Unarchived');
     });
   });
@@ -270,6 +269,7 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
     it.each([
       ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
       ['VIEW only', ['VIEW'] as string[]],
+      ['VIEWER literal', ['VIEWER'] as string[]],
       ['empty array', [] as string[]],
       ['undefined', undefined],
       ['malformed non-array', 'EDIT' as unknown as string[]],
@@ -279,6 +279,22 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
         capabilities: caps,
       };
       renderComponent({ issue: viewerIssue });
+      fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
+
+      expect(screen.queryByTestId('overflow-make-copy-btn')).toBeNull();
+      expect(screen.queryByTestId('overflow-archive-btn')).toBeNull();
+      expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
+      expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
+    });
+
+    it('omits Unarchive for VIEWER even when issue is archived and editable_fields is permissive', () => {
+      const archivedViewerIssue: IssueDetail = {
+        ...doneIssue,
+        archived_at: '2026-11-12T00:00:00Z',
+        capabilities: ['VIEW', 'COMMENT'],
+        editable_fields: ['state', 'priority', 'assignees', 'archive', 'delete'],
+      };
+      renderComponent({ issue: archivedViewerIssue });
       fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
 
       expect(screen.queryByTestId('overflow-make-copy-btn')).toBeNull();
