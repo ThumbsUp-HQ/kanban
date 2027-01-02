@@ -391,7 +391,32 @@ MAX_PUBLIC_CUSTOM_FIELD_VALUE_BYTES: Final[int] = 32768
 MAX_PUBLIC_ISSUE_CUSTOM_FIELDS_BYTES: Final[int] = 65536
 MAX_PUBLIC_CUSTOM_FIELD_DICT_KEY_LEN: Final[int] = 128
 
-_FORBIDDEN_PUBLIC_CF_DICT_KEYS: Final[frozenset[str]] = frozenset({"avatar_url"})
+PUBLIC_USER_CF_DICT_KEYS: Final[frozenset[str]] = frozenset(
+    {"display_name", "name", "kind", "initials", "color_token"}
+)
+PUBLIC_DISPLAY_CF_DICT_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "value",
+        "label",
+        "color_token",
+        "color_hex",
+        "color",
+        "name",
+        "title",
+        "href",
+        "url",
+        "text",
+        "status",
+        "kind",
+        "emoji",
+        "icon",
+        "display_name",
+        "initials",
+    }
+)
+ALLOWED_PUBLIC_CF_DICT_KEYS: Final[frozenset[str]] = (
+    PUBLIC_USER_CF_DICT_KEYS | PUBLIC_DISPLAY_CF_DICT_KEYS
+)
 _ALLOWED_PUBLIC_HISTORY_SUMMARY_KEYS: Final[frozenset[str]] = frozenset(
     {
         "key",
@@ -494,8 +519,8 @@ def _validate_public_cf_dict(
                 f"{MAX_PUBLIC_CUSTOM_FIELD_DICT_KEY_LEN} characters"
             )
             raise ValueError(msg)
-        if k.strip().lower() in _FORBIDDEN_PUBLIC_CF_DICT_KEYS:
-            msg = f"Custom field dict key '{k}' is forbidden on public shares"
+        if k.strip().lower() not in ALLOWED_PUBLIC_CF_DICT_KEYS:
+            msg = f"Custom field dict key '{k}' is not allowlisted on public shares"
             raise ValueError(msg)
         out[k] = _validate_public_cf_primitive(v)
     return out

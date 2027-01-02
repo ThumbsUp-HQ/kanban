@@ -936,7 +936,7 @@ def test_sec_pubshr_006_schema_rejects_non_allowlisted_and_oversized_values() ->
         False,
         None,
         ["a", 1, 2.5, True, None],
-        {"value": "p1", "label": "P1", "count": 3, "active": True, "note": None},
+        {"value": 3, "label": "P1", "status": True, "text": None, "color_token": "info"},
         [{"value": "a", "label": "A"}, "plain"],
     ]
     for valid_val in valid_values:
@@ -975,6 +975,7 @@ def test_sec_pubshr_006_schema_rejects_non_allowlisted_and_oversized_values() ->
         {f"k{i}": i for i in range(MAX_PUBLIC_CUSTOM_FIELD_DICT_KEYS + 1)},
         [{"a": object()}],
         [b"bytes-in-list"],
+        {"count": 3, "active": True, "note": None},
     ]
     for bad_val in invalid_values:
         with pytest.raises(ValidationError):

@@ -22,12 +22,13 @@ Covers:
 from __future__ import annotations
 
 import hashlib
+import inspect
 import uuid
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import select, text
 
 from database.models import (
@@ -43,6 +44,7 @@ from database.models import (
     ViewLayout,
     WorkflowState,
 )
+from kanban.api.v1.schemas import public_share as ps_schema
 from kanban.api.v1.schemas.public_share import (
     MAX_PUBLIC_CUSTOM_FIELD_STRING_BYTES,
     MAX_PUBLIC_CUSTOM_FIELD_VALUE_BYTES,
@@ -222,13 +224,35 @@ def test_cf_dict_strict_allowlist_and_key_value_scrubbing() -> None:
         is svc._OMIT_CUSTOM_FIELD  # noqa: SLF001
     )
 
-    # Schema-level defense-in-depth rejects avatar_url key directly
-    with pytest.raises(ValidationError, match="avatar_url"):
-        PublicShareCustomFieldValue(
-            slug="u",
-            name="User",
-            output_format="user",
-            value={"display_name": "Alice", "avatar_url": "/api/v1/attachments/1"},
+    # Schema-level strict positive allowlist rejects avatar_url and any unlisted key
+    for forbidden_key in ("avatar_url", "email", "principal_id", "secret_token", "internal_note"):
+        with pytest.raises(ValidationError, match="not allowlisted"):
+            PublicShareCustomFieldValue(
+                slug="u",
+                name="User",
+                output_format="user",
+                value={"display_name": "Alice", forbidden_key: "nope"},
+            )
+
+    # Allowlisted keys pass schema validation cleanly
+    valid_cf = PublicShareCustomFieldValue(
+        slug="opt",
+        name="Option",
+        output_format="select",
+        value={"value": "high", "label": "High", "color_token": "danger"},
+    )
+    assert valid_cf.value == {"value": "high", "label": "High", "color_token": "danger"}
+
+    # Every public share Pydantic DTO enforces extra="forbid"
+    dto_classes = [
+        obj
+        for _name, obj in inspect.getmembers(ps_schema, inspect.isclass)
+        if issubclass(obj, BaseModel) and obj.__module__ == ps_schema.__name__
+    ]
+    assert dto_classes
+    for dto_cls in dto_classes:
+        assert dto_cls.model_config.get("extra") == "forbid", (
+            f"{dto_cls.__name__} missing extra='forbid'"
         )
 
 
@@ -538,7 +562,16 @@ def test_analytics_cache_policy_hash_and_tenant_anti_eviction() -> None:
     )
 
     quiet_key = (ws_quiet, proj_q, share_q, h_a, (90, 14, 20, 100, 1))
+    quiet_key_pol_b = (ws_quiet, proj_q, share_q, h_b, (90, 14, 20, 100, 1))
     svc._PUBLIC_ANALYTICS_CACHE[quiet_key] = (9e18, dummy_resp)  # noqa: SLF001
+    # Same (workspace_id, project_id, share_id, query_params) with a different policy_hash
+    # MUST occupy a distinct cache slot so policy changes never serve stale responses.
+    assert quiet_key != quiet_key_pol_b
+    assert quiet_key_pol_b not in svc._PUBLIC_ANALYTICS_CACHE  # noqa: SLF001
+    pol_b_resp = dummy_resp.model_copy(update={"window_days": 30})
+    svc._PUBLIC_ANALYTICS_CACHE[quiet_key_pol_b] = (9e18, pol_b_resp)  # noqa: SLF001
+    assert svc._PUBLIC_ANALYTICS_CACHE[quiet_key][1].window_days == 90  # noqa: SLF001
+    assert svc._PUBLIC_ANALYTICS_CACHE[quiet_key_pol_b][1].window_days == 30  # noqa: SLF001
 
     # Noisy tenant inserts far more than per-workspace cap
     for seed in range(svc.PUBLIC_SHARE_ANALYTICS_CACHE_MAX_ENTRIES_PER_WORKSPACE + 40):
