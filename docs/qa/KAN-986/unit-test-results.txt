@@ -1,17 +1,51 @@
-=== pytest --noconftest kanban/tests/workflows/test_bulk_reset_rework_breakers.py ===
+=== KAN-986 Pytest (hardened PG16 via scripts/testdb_up.sh, head p6_72_customizable_rework_breaker_bounds, -W error, coverage) ===
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan986-64886cb3/.venv/bin/python
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan986-37ebedbf/.venv/bin/python3
 hypothesis profile 'default'
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan986-64886cb3
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan986-37ebedbf
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 4 items
+collecting ... collected 5 items
 
-kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_unlocks_and_skips_pending PASSED [ 25%]
-kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_empty_body_succeeds PASSED [ 50%]
-kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_rejects_agent_caller PASSED [ 75%]
-kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_rejects_member_caller PASSED [100%]
+kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_unlocks_and_skips_pending PASSED [ 20%]
+kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_empty_body_succeeds PASSED [ 40%]
+kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_rejects_agent_caller PASSED [ 60%]
+kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_rejects_member_caller PASSED [ 80%]
+kanban/tests/workflows/test_bulk_reset_rework_breakers.py::test_bulk_reset_rework_breakers_scrubs_secret_in_note PASSED [100%]
 
-============================== 4 passed in 3.49s ===============================
-EXIT=0
+============================== 5 passed in 0.80s ===============================
+Name                              Stmts   Miss Branch BrPart  Cover   Missing
+-----------------------------------------------------------------------------
+kanban/api/v1/issue_workflow.py     250    139     46      1    41%   50-51, 60-67, 83, 99-119, 195-252, 272-327, 347-405, 419-429, 453-462, 480-553, 592->595
+-----------------------------------------------------------------------------
+TOTAL                               250    139     46      1    41%
+PYTEST_EXIT=0
+
+=== KAN-986 Vitest Targeted (BoardView.test.tsx + WorkflowStudioPage.test.tsx, --coverage) ===
+Note: Vitest global 95% threshold fails on a 2-file subset (All files 7.03%); targeted tests passed 51/51.
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan986-37ebedbf/kanban/web
+ ✓ src/features/board/BoardView.test.tsx (29 tests) 2225ms
+ ✓ src/features/workflows/__tests__/WorkflowStudioPage.test.tsx (22 tests) 2177ms
+ Test Files  2 passed (2)
+      Tests  51 passed (51)
+   Duration  9.56s (tests 39%, transform 37%, import 12%, environment 11%, worker 1%)
+All files          |    7.03 |     5.11 |    5.52 |    7.17 |                   
+Targeted file coverage rows:
+  BoardView.tsx    |   84.94 |    79.31 |   72.05 |   84.77 | ...69,274,338-381 
+  ...LockModal.tsx |    62.5 |    46.59 |   58.82 |    62.5 | ...90-221,274-291 
+  ...tudioPage.tsx |   73.51 |    72.72 |      72 |   74.88 | ...43,808-813,859 
+TARGETED_VITEST_TESTS_EXIT=0
+
+=== Full Vitest Suite (--coverage, 353 files) ===
+stderr | src/app/__tests__/MenuConsolidation_KAN366.test.tsx > MenuConsolidation KAN-366 Feature Unit Tests > Test Case 3: Action Slots Mutations in Split Mode > triggers fullscreen transition from split-pane overflow menu slot
+   ✓ MenuConsolidation KAN-366 Feature Unit Tests (9)
+   ✓ DocsCenterImages & Visual Media Tests (KAN-323 / KAN-311) (24)
+   ✓ MediaLightbox Component Direct Tests (3)
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  src/editor/clipboard/markdownPasteUtils.test.ts > markdownPasteUtils > isStandaloneSvgXml > completes in under 50ms on adversarial ReDoS comment chains
+ FAIL  src/features/reports/__tests__/ReportExportModal.test.tsx > ReportExportModal > KAN-467: Default value indicators for formats and templates > satisfies HTML 4.10.4 label semantics for format group, parameters, and archive password
+ Test Files  2 failed | 351 passed (353)
+      Tests  2 failed | 5551 passed (5553)
+   Duration  225.97s (tests 54%, environment 28%, import 13%, transform 3%, worker 2%)
+Note: Both failures above are unrelated to KAN-986 (pre-existing timing / ReportExportModal tests).

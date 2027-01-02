@@ -5,7 +5,7 @@
 #### Findings
 
 1. **Human-Only RBAC & Anti-Enumeration Guard (PASS):**
-   - `kanban/api/v1/issue_workflow.py:31-42` enforces `timing_floor(floor_ms=25.0)`, rejects `caller.is_agent_or_mcp_caller` with `403 FORBIDDEN_AGENT` prior to any DB lookup, resolves the project via `get_project_or_404(session, caller, project_ref)`, and enforces `require_capability(session, caller, project.id, Capability.ADMIN | Capability.EDIT | Capability.TRANSITION)`.
+   - `kanban/api/v1/issue_workflow.py:576-587` enforces `timing_floor(floor_ms=25.0)`, rejects `caller.is_agent_or_mcp_caller` with `403 FORBIDDEN_AGENT` prior to any DB lookup, resolves the project via `get_project_or_404(session, caller, project_ref)`, and enforces `require_capability(session, caller, project.id, Capability.ADMIN | Capability.EDIT | Capability.TRANSITION)`.
    - Zero agent bypass or authorization regression.
 
 2. **Rate Limiting (PASS):**
@@ -26,7 +26,8 @@
    - `kanban/tests/workflows/test_bulk_reset_rework_breakers.py` verifies unlock + pending skip, empty body, SQL query contract (`FOR UPDATE`, deleted/archived/project/tripped filters), agent `403 FORBIDDEN_AGENT` before DB lookup, and non-admin `403 INSUFFICIENT_CAPABILITY` without commit.
 
 #### Informational Notes (Non-Blocking)
-- Consider adding a unit test assertion with a synthetic secret token in `ResetReworkBreakerRequest.note` to exercise `scrub_text` redaction directly.
-- Once OpenAPI types are regenerated, remove the `apiFetch as unknown as ...` cast in `ClearVetoLockModal.tsx`.
+- `kanban/tests/workflows/test_bulk_reset_rework_breakers.py` now includes a test asserting `scrub_text` redacts a synthetic secret token in `ResetReworkBreakerRequest.note`.
+- Follow-up: Once OpenAPI types are regenerated, remove the `apiFetch as unknown as ...` cast in `ClearVetoLockModal.tsx:156`.
+- Follow-up: `WorkflowStudioPage.tsx:127-133` counts locked issues via `fetchAllBoardIssues(..., { maxPages: 10 })` (1,000-issue cap); consider a dedicated count endpoint for very large projects.
 
 **Verdict:** **`APPROVED`**

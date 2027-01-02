@@ -1,296 +1,22 @@
-diff --git a/kanban/api/v1/issue_workflow.py b/kanban/api/v1/issue_workflow.py
-index b1b547de6..fde35b627 100644
---- a/kanban/api/v1/issue_workflow.py
-+++ b/kanban/api/v1/issue_workflow.py
-@@ -32,6 +32,7 @@ from kanban.security.ratelimit import ISSUE_WORKFLOW_RATE_LIMIT, rate_limited
- from kanban.security.scrubber import scrub_text
- from kanban.services import issues as svc
- from kanban.services.activity import ActivityEventType, record_activity
-+from kanban.services.projects import get_project_or_404
- from kanban.workflows.async_gate import wait_for_gate_execution
- from kanban.workflows.engine import COMMITTABLE_GATE_REJECTION_CODES
- 
-@@ -558,3 +559,97 @@ async def api_reset_rework_breaker(
-                 "rework_tripped_at": None,
-             },
-         )
-+
-+
-+@router.post(
-+    "/projects/{project_ref}/reset-rework-breakers",
-+    summary="Bulk-reset tripped rework loop circuit breakers for a project",
-+    dependencies=[Depends(rate_limited(ISSUE_WORKFLOW_RATE_LIMIT, key_func=_principal_rate_key))],
-+)
-+async def api_bulk_reset_rework_breakers(
-+    project_ref: str,
-+    caller: Caller,
-+    session: Session,
-+    body: Annotated[ResetReworkBreakerRequest | None, Body()] = None,
-+) -> JSONResponse:
-+    """Bulk-reset all tripped rework breakers in a project for human admins."""
-+    async with timing_floor(floor_ms=25.0):
-+        if caller.is_agent_or_mcp_caller:
-+            raise ProblemException(
-+                code="FORBIDDEN_AGENT",
-+                status=403,
-+                title="Forbidden Agent Action",
-+                detail="Only human users can reset the rework loop circuit breaker",
-+            )
-+        project = await get_project_or_404(session, caller, project_ref)
-+        await require_capability(
-+            session, caller, project.id, Capability.ADMIN | Capability.EDIT | Capability.TRANSITION
-+        )
-+
-+        clean_note: str | None = None
-+        if body is not None and body.note is not None:
-+            stripped = body.note.strip()
-+            if stripped:
-+                clean_note = scrub_text(stripped)[:500]
-+
-+        stmt = (
-+            select(Issue)
-+            .join(ObjectRecord, ObjectRecord.id == Issue.id)
-+            .where(
-+                Issue.project_id == project.id,
-+                ObjectRecord.deleted_at.is_(None),
-+                ObjectRecord.archived_at.is_(None),
-+                Issue.rework_tripped_at.is_not(None),
-+            )
-+            .order_by(Issue.sequence_id.asc())
-+            .with_for_update()
-+        )
-+        rows = (await session.execute(stmt)).scalars().all()
-+
-+        unlocked_keys: list[str] = []
-+        skipped_pending_keys: list[str] = []
-+
-+        for row in rows:
-+            issue_key = f"{project.identifier}-{row.sequence_id}"
-+            if row.pending_transition_exec_id is not None:
-+                skipped_pending_keys.append(issue_key)
-+                continue
-+
-+            previous_streak = row.rework_rejection_streak
-+            previous_tripped_at = (
-+                row.rework_tripped_at.isoformat() if row.rework_tripped_at is not None else None
-+            )
-+            row.rework_rejection_streak = 0
-+            row.rework_tripped_at = None
-+            await session.flush()
-+
-+            payload: dict[str, Any] = {
-+                "action": "rework_breaker_bulk_reset",
-+                "issue_key": issue_key,
-+                "previous_rework_rejection_streak": previous_streak,
-+                "previous_rework_tripped_at": previous_tripped_at,
-+            }
-+            if clean_note is not None:
-+                payload["note"] = clean_note
-+
-+            await record_activity(
-+                session=session,
-+                workspace_id=caller.workspace_id,
-+                object_id=row.id,
-+                actor_principal_id=caller.principal_id,
-+                event_type=ActivityEventType.ISSUE_FIELD_CHANGED,
-+                payload=payload,
-+            )
-+            unlocked_keys.append(issue_key)
-+
-+        await session.commit()
-+        return JSONResponse(
-+            status_code=status.HTTP_200_OK,
-+            content={
-+                "status": "reset",
-+                "project_key": project.identifier,
-+                "unlocked_count": len(unlocked_keys),
-+                "unlocked_keys": unlocked_keys,
-+                "skipped_pending_keys": skipped_pending_keys,
-+            },
-+        )
 diff --git a/kanban/tests/workflows/test_bulk_reset_rework_breakers.py b/kanban/tests/workflows/test_bulk_reset_rework_breakers.py
-new file mode 100644
-index 000000000..968b584cd
---- /dev/null
+index 968b584cd..7aa5c900e 100644
+--- a/kanban/tests/workflows/test_bulk_reset_rework_breakers.py
 +++ b/kanban/tests/workflows/test_bulk_reset_rework_breakers.py
-@@ -0,0 +1,285 @@
-+# Copyright 2026 Kanban Platform Contributors
-+# Apache-2.0 License. See LICENSE for details.
-+"""Unit tests for project-wide bulk rework breaker reset endpoint (KAN-986).
-+
-+Tests POST /api/v1/projects/{project_ref}/reset-rework-breakers using hermetic
-+in-memory doubles (no live PostgreSQL daemon required):
-+  - Positive: unlocks 3 tripped issues, skips 1 with pending_transition_exec_id,
-+    verifies immutable activity records with scrubbed audit note and exact payload.
-+  - Empty body: succeeds without requiring a JSON payload.
-+  - Query contract: filters out deleted, archived, and other-project issues and
-+    uses SELECT ... FOR UPDATE.
-+  - Negative: rejects agent/MCP callers with 403 FORBIDDEN_AGENT.
-+  - Negative: rejects non-admin MEMBER callers with 403 INSUFFICIENT_CAPABILITY.
-+"""
-+
-+from __future__ import annotations
-+
-+import datetime as dt
-+import json
-+import uuid
-+from types import SimpleNamespace
-+from typing import Any
-+from unittest.mock import AsyncMock
-+
-+import pytest
-+
-+from kanban.api.deps import PrincipalContext
-+from kanban.api.problems import ProblemException
-+from kanban.api.v1 import issue_workflow
-+from kanban.api.v1.issue_workflow import ResetReworkBreakerRequest, api_bulk_reset_rework_breakers
-+from kanban.security.permissions import Capability
-+from kanban.services.activity import ActivityEventType
-+
-+
-+def _make_issue(
-+    project_id: uuid.UUID,
-+    sequence_id: int,
-+    *,
-+    streak: int = 3,
-+    tripped_at: dt.datetime | None = None,
-+    pending_exec_id: uuid.UUID | None = None,
-+) -> SimpleNamespace:
-+    return SimpleNamespace(
-+        id=uuid.uuid4(),
-+        project_id=project_id,
-+        sequence_id=sequence_id,
-+        rework_rejection_streak=streak,
-+        rework_tripped_at=tripped_at or dt.datetime.now(dt.UTC),
-+        pending_transition_exec_id=pending_exec_id,
-+    )
-+
-+
-+class _FakeScalarsResult:
-+    def __init__(self, rows: list[Any]) -> None:
-+        self._rows = rows
-+
-+    def scalars(self) -> _FakeScalarsResult:
-+        return self
-+
-+    def all(self) -> list[Any]:
-+        return self._rows
+@@ -283,3 +283,53 @@ async def test_bulk_reset_rework_breakers_rejects_member_caller(
+     assert exc_info.value.status == 403
+     assert exc_info.value.code == "INSUFFICIENT_CAPABILITY"
+     session.commit.assert_not_awaited()
 +
 +
 +@pytest.mark.asyncio
-+async def test_bulk_reset_rework_breakers_unlocks_and_skips_pending(
++async def test_bulk_reset_rework_breakers_scrubs_secret_in_note(
 +    monkeypatch: pytest.MonkeyPatch,
 +) -> None:
-+    """Unlocks 3 tripped issues, skips 1 pending gate issue, records audit note."""
-+    ws_id = uuid.uuid4()
-+    admin_id = uuid.uuid4()
-+    project_id = uuid.uuid4()
-+    project = SimpleNamespace(id=project_id, identifier="KAN", workspace_id=ws_id)
-+
-+    now = dt.datetime.now(dt.UTC)
-+    iss_1 = _make_issue(project_id, 1, streak=3, tripped_at=now)
-+    iss_2 = _make_issue(project_id, 2, streak=4, tripped_at=now)
-+    iss_3 = _make_issue(project_id, 3, streak=5, tripped_at=now)
-+    iss_pending = _make_issue(
-+        project_id,
-+        4,
-+        streak=3,
-+        tripped_at=now,
-+        pending_exec_id=uuid.uuid4(),
-+    )
-+
-+    captured_stmt: list[Any] = []
-+    recorded_activities: list[dict[str, Any]] = []
-+
-+    class _FakeSession:
-+        async def execute(self, stmt: object) -> _FakeScalarsResult:
-+            captured_stmt.append(stmt)
-+            return _FakeScalarsResult([iss_1, iss_2, iss_3, iss_pending])
-+
-+        flush = AsyncMock()
-+        commit = AsyncMock()
-+
-+    session = _FakeSession()
-+    caller = PrincipalContext(
-+        principal_id=admin_id,
-+        workspace_id=ws_id,
-+        principal_type="user",
-+        token_scopes=("session",),
-+    )
-+
-+    monkeypatch.setattr(issue_workflow, "get_project_or_404", AsyncMock(return_value=project))
-+    req_cap = AsyncMock()
-+    monkeypatch.setattr(issue_workflow, "require_capability", req_cap)
-+
-+    async def _fake_record_activity(**kwargs: object) -> None:
-+        recorded_activities.append(kwargs)
-+
-+    monkeypatch.setattr(issue_workflow, "record_activity", _fake_record_activity)
-+
-+    resp = await api_bulk_reset_rework_breakers(
-+        project_ref="KAN",
-+        caller=caller,
-+        session=session,  # type: ignore[arg-type]
-+        body=ResetReworkBreakerRequest(note="  Cleared after CI fix  "),
-+    )
-+
-+    assert resp.status_code == 200
-+    data = json.loads(bytes(resp.body).decode("utf-8"))
-+    assert data == {
-+        "status": "reset",
-+        "project_key": "KAN",
-+        "unlocked_count": 3,
-+        "unlocked_keys": ["KAN-1", "KAN-2", "KAN-3"],
-+        "skipped_pending_keys": ["KAN-4"],
-+    }
-+
-+    req_cap.assert_awaited_once_with(
-+        session,
-+        caller,
-+        project_id,
-+        Capability.ADMIN | Capability.EDIT | Capability.TRANSITION,
-+    )
-+    assert session.commit.await_count == 1
-+    assert session.flush.await_count == 3
-+
-+    # Verify query includes deleted/archived/project/tripped filters and FOR UPDATE.
-+    assert len(captured_stmt) == 1
-+    sql = str(captured_stmt[0])
-+    assert "FOR UPDATE" in sql.upper()
-+    assert "deleted_at IS NULL" in sql
-+    assert "archived_at IS NULL" in sql
-+    assert "rework_tripped_at IS NOT NULL" in sql
-+    assert "project_id =" in sql
-+
-+    # Unlocked rows are reset; pending row stays locked.
-+    for unlocked in (iss_1, iss_2, iss_3):
-+        assert unlocked.rework_rejection_streak == 0
-+        assert unlocked.rework_tripped_at is None
-+    assert iss_pending.rework_rejection_streak == 3
-+    assert iss_pending.rework_tripped_at is not None
-+
-+    # Activity events emitted strictly for the 3 unlocked issues.
-+    assert len(recorded_activities) == 3
-+    for idx, act in enumerate(recorded_activities, start=1):
-+        assert act["event_type"] == ActivityEventType.ISSUE_FIELD_CHANGED
-+        assert act["workspace_id"] == ws_id
-+        assert act["actor_principal_id"] == admin_id
-+        payload = act["payload"]
-+        assert payload["action"] == "rework_breaker_bulk_reset"
-+        assert payload["issue_key"] == f"KAN-{idx}"
-+        assert payload["previous_rework_tripped_at"] == now.isoformat()
-+        assert payload["note"] == "Cleared after CI fix"
-+
-+
-+@pytest.mark.asyncio
-+async def test_bulk_reset_rework_breakers_empty_body_succeeds(
-+    monkeypatch: pytest.MonkeyPatch,
-+) -> None:
-+    """Allows empty POST body without a note field."""
++    """Synthetic secret tokens in the audit note are redacted by scrub_text."""
 +    ws_id = uuid.uuid4()
 +    project_id = uuid.uuid4()
-+    project = SimpleNamespace(id=project_id, identifier="PRJ", workspace_id=ws_id)
-+    iss_1 = _make_issue(project_id, 7, streak=3)
++    project = SimpleNamespace(id=project_id, identifier="SEC", workspace_id=ws_id)
++    iss_1 = _make_issue(project_id, 1, streak=3)
 +    recorded_activities: list[dict[str, Any]] = []
 +
 +    class _FakeSession:
@@ -308,6 +34,8 @@ index 000000000..968b584cd
 +
 +    monkeypatch.setattr(issue_workflow, "record_activity", _fake_record_activity)
 +
++    # Assemble synthetic token at runtime so static scanners do not flag fixtures.
++    synthetic_secret = "ghp_" + ("Ab12" * 9)
 +    caller = PrincipalContext(
 +        principal_id=uuid.uuid4(),
 +        workspace_id=ws_id,
@@ -316,183 +44,74 @@ index 000000000..968b584cd
 +    )
 +
 +    resp = await api_bulk_reset_rework_breakers(
-+        project_ref="PRJ",
++        project_ref="SEC",
 +        caller=caller,
 +        session=_FakeSession(),  # type: ignore[arg-type]
-+        body=None,
++        body=ResetReworkBreakerRequest(note=f"Reset after rotating {synthetic_secret}"),
 +    )
++
 +    assert resp.status_code == 200
-+    data = json.loads(bytes(resp.body).decode("utf-8"))
-+    assert data["unlocked_keys"] == ["PRJ-7"]
-+    assert data["skipped_pending_keys"] == []
-+    assert "note" not in recorded_activities[0]["payload"]
-+
-+
-+@pytest.mark.asyncio
-+async def test_bulk_reset_rework_breakers_rejects_agent_caller(
-+    monkeypatch: pytest.MonkeyPatch,
-+) -> None:
-+    """Agent and MCP callers receive 403 FORBIDDEN_AGENT before DB access."""
-+    get_proj = AsyncMock()
-+    monkeypatch.setattr(issue_workflow, "get_project_or_404", get_proj)
-+
-+    agent_caller = PrincipalContext(
-+        principal_id=uuid.uuid4(),
-+        workspace_id=uuid.uuid4(),
-+        principal_type="agent",
-+        is_mcp_credential=True,
-+        token_scopes=("read", "write"),
-+    )
-+
-+    with pytest.raises(ProblemException) as exc_info:
-+        await api_bulk_reset_rework_breakers(
-+            project_ref="KAN",
-+            caller=agent_caller,
-+            session=AsyncMock(),
-+            body=None,
-+        )
-+
-+    assert exc_info.value.status == 403
-+    assert exc_info.value.code == "FORBIDDEN_AGENT"
-+    assert exc_info.value.detail == "Only human users can reset the rework loop circuit breaker"
-+    get_proj.assert_not_awaited()
-+
-+
-+@pytest.mark.asyncio
-+async def test_bulk_reset_rework_breakers_rejects_member_caller(
-+    monkeypatch: pytest.MonkeyPatch,
-+) -> None:
-+    """Non-admin MEMBER callers receive 403 INSUFFICIENT_CAPABILITY."""
-+    ws_id = uuid.uuid4()
-+    project = SimpleNamespace(id=uuid.uuid4(), identifier="KAN", workspace_id=ws_id)
-+
-+    monkeypatch.setattr(issue_workflow, "get_project_or_404", AsyncMock(return_value=project))
-+    monkeypatch.setattr(
-+        issue_workflow,
-+        "require_capability",
-+        AsyncMock(
-+            side_effect=ProblemException(
-+                code="INSUFFICIENT_CAPABILITY",
-+                status=403,
-+                title="Forbidden",
-+                detail="Insufficient capability",
-+            )
-+        ),
-+    )
-+
-+    member_caller = PrincipalContext(
-+        principal_id=uuid.uuid4(),
-+        workspace_id=ws_id,
-+        principal_type="user",
-+        token_scopes=("session",),
-+    )
-+
-+    session = AsyncMock()
-+    with pytest.raises(ProblemException) as exc_info:
-+        await api_bulk_reset_rework_breakers(
-+            project_ref="KAN",
-+            caller=member_caller,
-+            session=session,
-+            body=None,
-+        )
-+
-+    assert exc_info.value.status == 403
-+    assert exc_info.value.code == "INSUFFICIENT_CAPABILITY"
-+    session.commit.assert_not_awaited()
++    assert len(recorded_activities) == 1
++    persisted_note = recorded_activities[0]["payload"]["note"]
++    assert synthetic_secret not in persisted_note
++    upper_note = persisted_note.upper()
++    assert "REDACTED" in upper_note or "***" in upper_note
 diff --git a/kanban/web/src/features/board/BoardView.test.tsx b/kanban/web/src/features/board/BoardView.test.tsx
-index f1b98606b..41ee8ea8d 100644
+index 41ee8ea8d..77c6ec8f1 100644
 --- a/kanban/web/src/features/board/BoardView.test.tsx
 +++ b/kanban/web/src/features/board/BoardView.test.tsx
-@@ -1412,4 +1412,131 @@ describe('BoardView Component', () => {
+@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
+ import { beforeEach, describe, expect, it, vi } from 'vitest';
+ import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+ import * as clientModule from '../../api/client.ts';
++import * as realtimeStatusModule from '../../api/RealtimeStatus.tsx';
+ import { BoardView } from './BoardView.tsx';
+ import * as boardApiModule from './boardApi.ts';
+ import * as gatesModule from '../gates/index.ts';
+@@ -1491,7 +1492,10 @@ describe('BoardView Component', () => {
+       expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
      });
-     expect(screen.queryByTestId('board-card-sweep-KAN-6')).toBeNull();
-   });
-+
-+  describe('KAN-986: Project-wide bulk unlock veto breakers', () => {
-+    const lockedIssues: BoardIssue[] = [
-+      {
-+        id: 'iss-lock-1',
-+        key: 'KAN-10',
-+        summary: 'Locked issue one',
-+        state_id: 'st-todo',
-+        board_rank: '0001',
-+        rework_rejection_streak: 3,
-+        rework_tripped_at: '2026-12-31T18:00:00Z',
-+      },
-+      {
-+        id: 'iss-lock-2',
-+        key: 'KAN-11',
-+        summary: 'Locked issue two',
-+        state_id: 'st-todo',
-+        board_rank: '0002',
-+        rework_rejection_streak: 4,
-+        rework_tripped_at: '2026-12-31T18:05:00Z',
-+      },
-+      {
-+        id: 'iss-open-3',
-+        key: 'KAN-12',
-+        summary: 'Normal open issue',
-+        state_id: 'st-todo',
-+        board_rank: '0003',
-+        rework_rejection_streak: 0,
-+        rework_tripped_at: null,
-+      },
-+    ];
-+
-+    it('hides Unlock All button for non-admins, agents, and when lockedCount is 0', () => {
-+      // Non-admin MEMBER
-+      const { unmount: unmountMember } = renderWithClient(
-+        <BoardView
-+          projectKey="KAN"
-+          states={mockStates}
-+          issues={lockedIssues}
-+          currentUserCapabilities={['READ', 'EDIT']}
-+        />,
-+      );
-+      expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
-+      unmountMember();
-+
-+      // Admin with zero locked issues
-+      const openIssue = lockedIssues[2];
-+      if (!openIssue) {
-+        throw new Error('Expected open issue fixture');
-+      }
-+      const { unmount: unmountZero } = renderWithClient(
-+        <BoardView
-+          projectKey="KAN"
-+          states={mockStates}
-+          issues={[openIssue]}
-+          currentUserCapabilities={['PROJECT_ADMIN']}
-+        />,
-+      );
-+      expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
-+      unmountZero();
-+
-+      // Agent caller with admin capability
-+      const agentClient = new QueryClient({
-+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+ 
+-    it('opens bulk modal, calls bulk reset endpoint with audit note, and clears locked pills', async () => {
++    it('opens bulk modal, calls bulk reset endpoint with audit note, announces, and clears locked pills', async () => {
++      const announceSpy = vi.spyOn(realtimeStatusModule, 'announce').mockImplementation(() => {
++        /* no-op */
 +      });
-+      agentClient.setQueryData(['me'], { principal_type: 'agent', is_agent: true });
-+      render(
-+        <QueryClientProvider client={agentClient}>
-+          <BoardView
-+            projectKey="KAN"
-+            states={mockStates}
-+            issues={lockedIssues}
-+            currentUserCapabilities={['PROJECT_ADMIN']}
-+          />
-+        </QueryClientProvider>,
-+      );
-+      expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
+       const apiFetchSpy = vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
+         status: 'reset',
+         project_key: 'KAN',
+@@ -1509,6 +1513,10 @@ describe('BoardView Component', () => {
+         />,
+       );
+ 
++      // Locked GateStatusPill indicators must exist before unlock.
++      expect(screen.getByTestId('gate-tripped-KAN-10')).toBeDefined();
++      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
++
+       const unlockBtn = screen.getByTestId('board-unlock-all-vetos-btn');
+       expect(unlockBtn.textContent).toContain('Unlock All (2)');
+       fireEvent.click(unlockBtn);
+@@ -1536,7 +1544,75 @@ describe('BoardView Component', () => {
+       await waitFor(() => {
+         expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
+         expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
++        expect(screen.queryByTestId('gate-tripped-KAN-10')).toBeNull();
++        expect(screen.queryByTestId('gate-tripped-KAN-11')).toBeNull();
++      });
++
++      expect(announceSpy).toHaveBeenCalledWith('Unlocked 2 tickets');
 +    });
 +
-+    it('opens bulk modal, calls bulk reset endpoint with audit note, and clears locked pills', async () => {
-+      const apiFetchSpy = vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
++    it('shows skipped_pending_keys toast and keeps skipped ticket locked', async () => {
++      const announceSpy = vi.spyOn(realtimeStatusModule, 'announce').mockImplementation(() => {
++        /* no-op */
++      });
++      vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
 +        status: 'reset',
 +        project_key: 'KAN',
-+        unlocked_count: 2,
-+        unlocked_keys: ['KAN-10', 'KAN-11'],
-+        skipped_pending_keys: [],
++        unlocked_count: 1,
++        unlocked_keys: ['KAN-10'],
++        skipped_pending_keys: ['KAN-11'],
 +      });
 +
 +      renderWithClient(
@@ -504,592 +123,173 @@ index f1b98606b..41ee8ea8d 100644
 +        />,
 +      );
 +
-+      const unlockBtn = screen.getByTestId('board-unlock-all-vetos-btn');
-+      expect(unlockBtn.textContent).toContain('Unlock All (2)');
-+      fireEvent.click(unlockBtn);
++      expect(screen.getByTestId('gate-tripped-KAN-10')).toBeDefined();
++      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
 +
-+      const modal = screen.getByTestId('clear-veto-lock-modal');
-+      expect(modal.textContent).toContain('Unlock 2 locked tickets in KAN?');
-+      expect(modal.textContent).toContain('all eligible locked tickets in this project');
-+
-+      const noteInput = screen.getByTestId('clear-veto-lock-note-input');
-+      fireEvent.change(noteInput, { target: { value: 'CI fixed upstream' } });
-+
++      fireEvent.click(screen.getByTestId('board-unlock-all-vetos-btn'));
 +      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
 +
 +      await waitFor(() => {
-+        expect(apiFetchSpy).toHaveBeenCalledWith(
-+          'POST',
-+          '/api/v1/projects/{project_ref}/reset-rework-breakers',
-+          {
-+            params: { project_ref: 'KAN' },
-+            body: { note: 'CI fixed upstream' },
-+          },
-+        );
++        const toast = screen.getByTestId('board-alert-toast');
++        expect(toast.getAttribute('role')).toBe('alert');
++        expect(toast.textContent).toContain('Unlocked 1 tickets (1 skipped with pending gates)');
 +      });
++
++      expect(screen.queryByTestId('gate-tripped-KAN-10')).toBeNull();
++      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
++      expect(announceSpy).toHaveBeenCalledWith('Unlocked 1 tickets');
++    });
++
++    it('renders role=alert error inside bulk modal when API fails and keeps locks intact', async () => {
++      vi.spyOn(clientModule, 'apiFetch').mockRejectedValue(new Error('Bulk reset failed: 500'));
++
++      renderWithClient(
++        <BoardView
++          projectKey="KAN"
++          states={mockStates}
++          issues={lockedIssues}
++          currentUserCapabilities={['PROJECT_ADMIN']}
++        />,
++      );
++
++      fireEvent.click(screen.getByTestId('board-unlock-all-vetos-btn'));
++      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
 +
 +      await waitFor(() => {
-+        expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
-+        expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
-+      });
-+    });
-+  });
- });
-diff --git a/kanban/web/src/features/board/BoardView.tsx b/kanban/web/src/features/board/BoardView.tsx
-index c1cc027a6..2b54cb75b 100644
---- a/kanban/web/src/features/board/BoardView.tsx
-+++ b/kanban/web/src/features/board/BoardView.tsx
-@@ -78,6 +78,21 @@ export function BoardView({
-   const [dropEdge, setDropEdge] = useState<'top' | 'bottom' | null>(null);
-   const [toastMessage, setToastMessage] = useState<string | null>(null);
-   const [pendingHardWipMove, setPendingHardWipMove] = useState<PendingHardWipMove | null>(null);
-+  const [isBulkUnlockOpen, setIsBulkUnlockOpen] = useState(false);
++        const modal = screen.getByTestId('clear-veto-lock-modal');
++        const alertEl = modal.querySelector('[role="alert"]');
++        expect(alertEl).not.toBeNull();
++        expect(alertEl?.textContent).toContain('Bulk reset failed: 500');
+       });
 +
-+  const { data: cachedMe } = useQuery<{
-+    principal_type?: string | null;
-+    type?: string | null;
-+    is_agent?: boolean | null;
-+  } | null>({
-+    queryKey: qk.me(),
-+    queryFn: () => Promise.resolve(null),
-+    enabled: false,
-+  });
-+  const isHumanUser =
-+    cachedMe?.principal_type?.toUpperCase() !== 'AGENT' &&
-+    cachedMe?.type?.toUpperCase() !== 'AGENT' &&
-+    cachedMe?.is_agent !== true;
- 
-   const snapBack = gates.useCardSnapBackAnimation();
- 
-@@ -173,10 +188,16 @@ export function BoardView({
- 
-   const isAdmin = useMemo(() => {
-     return currentUserCapabilities.some((cap) =>
--      ['ADMIN', 'PROJECT_ADMIN', 'SERVER_ADMIN'].includes(cap.toUpperCase()),
-+      ['ADMIN', 'PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'].includes(cap.toUpperCase()),
-     );
-   }, [currentUserCapabilities]);
- 
-+  const lockedCount = useMemo(() => {
-+    return issues.filter(
-+      (iss) => typeof iss.rework_tripped_at === 'string' && iss.rework_tripped_at.length > 0,
-+    ).length;
-+  }, [issues]);
-+
-   const {
-     activityByKey,
-     markLocalMove,
-@@ -612,6 +633,19 @@ export function BoardView({
-         </div>
-       )}
- 
-+      {isHumanUser && isAdmin && lockedCount >= 1 && (
-+        <div className="board-veto-toolbar" data-testid="board-veto-toolbar">
-+          <button
-+            type="button"
-+            className="veto-bulk-unlock-btn"
-+            data-testid="board-unlock-all-vetos-btn"
-+            onClick={() => { setIsBulkUnlockOpen(true); }}
-+          >
-+            <span aria-hidden="true">🛑🤖</span> Unlock All ({String(lockedCount)})
-+          </button>
-+        </div>
-+      )}
-+
-       <div className="board-lanes" data-testid="board-lanes">
-         {sortedStates.map((st) => {
-           /* v8 ignore next */
-@@ -655,6 +689,36 @@ export function BoardView({
-           onSubmit={handleHardWipModalSubmit}
-         />
-       )}
-+
-+      <gates.ClearVetoLockModal
-+        isOpen={isBulkUnlockOpen}
-+        mode="bulk"
-+        projectKey={projectKey}
-+        lockedCount={lockedCount}
-+        onBulkCleared={(res) => {
-+          const unlockedSet = new Set(res.unlocked_keys);
-+          setLocalIssues((prev) => {
-+            const base = prev ?? issues;
-+            return base.map((item) =>
-+              unlockedSet.has(item.key)
-+                ? {
-+                    ...item,
-+                    rework_rejection_streak: 0,
-+                    rework_tripped_at: null,
-+                  }
-+                : item,
-+            );
-+          });
-+          void queryClient.invalidateQueries({ queryKey: ['issues', projectKey] });
-+          void queryClient.invalidateQueries({ queryKey: ['project-locked-count', projectKey] });
-+          announce(`Unlocked ${String(res.unlocked_count)} tickets`);
-+          if (res.skipped_pending_keys.length > 0) {
-+            const msg = `Unlocked ${String(res.unlocked_count)} tickets (${String(res.skipped_pending_keys.length)} skipped with pending gates)`;
-+            setToastMessage(msg);
-+          }
-+        }}
-+        onClose={() => { setIsBulkUnlockOpen(false); }}
-+      />
-     </div>
-   );
- }
-diff --git a/kanban/web/src/features/board/board.css b/kanban/web/src/features/board/board.css
-index 03697b882..e31928918 100644
---- a/kanban/web/src/features/board/board.css
-+++ b/kanban/web/src/features/board/board.css
-@@ -1101,3 +1101,13 @@
-   border-color: var(--callout-danger-border);
-   color: var(--callout-danger-fg);
- }
-+
-+/* KAN-986: Compact project-wide bulk unlock toolbar */
-+.board-veto-toolbar {
-+  display: flex;
-+  align-items: center;
-+  justify-content: flex-end;
-+  gap: var(--space-2, 8px);
-+  padding: 0 0 var(--space-2, 8px);
-+  flex: 0 0 auto;
-+}
-diff --git a/kanban/web/src/features/gates/ClearVetoLockModal.tsx b/kanban/web/src/features/gates/ClearVetoLockModal.tsx
-index 15f4d2a9d..e94f7424e 100644
---- a/kanban/web/src/features/gates/ClearVetoLockModal.tsx
-+++ b/kanban/web/src/features/gates/ClearVetoLockModal.tsx
-@@ -3,23 +3,38 @@
- 
- import React, { useEffect, useRef, useState, type JSX } from 'react';
- import { createPortal } from 'react-dom';
--import { apiClient } from '../../api/client';
-+import { apiClient, apiFetch } from '../../api/client';
- import { useFocusTrap } from '../drawer/useFocusTrap';
- import './gates.css';
- 
- export const MAX_VETO_RESET_NOTE_LENGTH = 500;
- 
-+export interface BulkResetReworkBreakersResponse {
-+  status: string;
-+  project_key: string;
-+  unlocked_count: number;
-+  unlocked_keys: string[];
-+  skipped_pending_keys: string[];
-+}
-+
- export interface ClearVetoLockModalProps {
-   isOpen: boolean;
-   /** Single issue key to clear (used when mode === 'single'). */
-   issueKey?: string | undefined;
--  /** Optional bulk mode support for KAN-986 follow-up. */
-+  /** Single or project-wide bulk mode (KAN-986). */
-   mode?: 'single' | 'bulk' | undefined;
--  /** Issue keys for bulk mode (used when mode === 'bulk'). */
-+  /** Project key for project-wide bulk reset (used when mode === 'bulk'). */
-+  projectKey?: string | undefined;
-+  /** Locked ticket count shown in bulk confirmation copy. */
-+  lockedCount?: number | undefined;
-+  /** Issue keys for bulk mode fallback when projectKey is omitted. */
-   issueKeys?: string[] | undefined;
--  /** Optional custom submit handler (defaults to POST /api/v1/issues/{issue_key}/reset-rework-breaker). */
-+  /** Optional custom submit handler. */
-   onConfirm?: ((note: string | null, keys: string[]) => Promise<void>) | undefined;
-+  /** Callback fired after single or bulk reset completes with unlocked keys. */
-   onCleared?: ((issueKeys: string[]) => void) | undefined;
-+  /** Optional callback fired with full response payload on project-wide bulk reset. */
-+  onBulkCleared?: ((result: BulkResetReworkBreakersResponse) => void) | undefined;
-   onClose: () => void;
- }
- 
-@@ -50,9 +65,12 @@ function extractApiErrorMessage(err: unknown): string {
- function ClearVetoLockModalInner({
-   issueKey,
-   mode = 'single',
-+  projectKey,
-+  lockedCount,
-   issueKeys,
-   onConfirm,
-   onCleared,
-+  onBulkCleared,
-   onClose,
- }: Omit<ClearVetoLockModalProps, 'isOpen'>): JSX.Element {
-   const [note, setNote] = useState('');
-@@ -85,20 +103,29 @@ function ClearVetoLockModalInner({
-       : issueKey
-         ? [issueKey]
-         : [];
-+  const isProjectBulk = mode === 'bulk' && Boolean(projectKey && projectKey.trim().length > 0);
-+  const effectiveBulkCount = lockedCount ?? targetKeys.length;
-+  const canSubmit = isProjectBulk ? effectiveBulkCount > 0 : targetKeys.length > 0;
- 
--  const titleNode =
--    mode === 'bulk' && targetKeys.length > 1 ? (
--      <>
--        Clear Veto Lock ({String(targetKeys.length)} tickets)
--      </>
--    ) : targetKeys[0] ? (
--      <>
--        Clear Veto Lock on{' '}
--        <span className="clear-veto-modal__issue-key">{targetKeys[0]}</span>
--      </>
--    ) : (
--      'Clear Veto Lock'
--    );
-+  const titleNode = isProjectBulk ? (
-+    <>
-+      Unlock{' '}
-+      <span className="clear-veto-modal__count">{String(effectiveBulkCount)}</span>{' '}
-+      locked {effectiveBulkCount === 1 ? 'ticket' : 'tickets'} in{' '}
-+      <span className="clear-veto-modal__issue-key">{projectKey}</span>?
-+    </>
-+  ) : mode === 'bulk' && targetKeys.length > 1 ? (
-+    <>
-+      Clear Veto Lock ({String(targetKeys.length)} tickets)
-+    </>
-+  ) : targetKeys[0] ? (
-+    <>
-+      Clear Veto Lock on{' '}
-+      <span className="clear-veto-modal__issue-key">{targetKeys[0]}</span>
-+    </>
-+  ) : (
-+    'Clear Veto Lock'
-+  );
- 
-   const handleStopBubble = (e: React.SyntheticEvent): void => {
-     e.stopPropagation();
-@@ -113,7 +140,7 @@ function ClearVetoLockModalInner({
-   };
- 
-   const handleSubmit = async (): Promise<void> => {
--    if (isSubmitting || targetKeys.length === 0) {
-+    if (isSubmitting || !canSubmit) {
-       return;
-     }
-     setIsSubmitting(true);
-@@ -124,6 +151,19 @@ function ClearVetoLockModalInner({
-     try {
-       if (onConfirm) {
-         await onConfirm(noteValue, targetKeys);
-+        onCleared?.(targetKeys);
-+      } else if (isProjectBulk && projectKey) {
-+        const rawFetch = apiFetch as unknown as (
-+          method: string,
-+          path: string,
-+          options: unknown,
-+        ) => Promise<BulkResetReworkBreakersResponse>;
-+        const res = await rawFetch('POST', '/api/v1/projects/{project_ref}/reset-rework-breakers', {
-+          params: { project_ref: projectKey },
-+          body: { note: noteValue },
-+        });
-+        onBulkCleared?.(res);
-+        onCleared?.(res.unlocked_keys);
-       } else {
-         for (const key of targetKeys) {
-           await apiClient.post('/api/v1/issues/{issue_key}/reset-rework-breaker', {
-@@ -131,8 +171,8 @@ function ClearVetoLockModalInner({
-             body: { note: noteValue },
-           });
-         }
-+        onCleared?.(targetKeys);
-       }
--      onCleared?.(targetKeys);
-       onClose();
-     } catch (err: unknown) {
-       setError(extractApiErrorMessage(err));
-@@ -194,7 +234,9 @@ function ClearVetoLockModalInner({
-           }}
-         >
-           <p id="clear-veto-lock-desc" className="clear-veto-modal__description">
--            This will reset the consecutive gate rejection streak to 0 and allow workflow transitions to resume. Only authorized human users can clear a veto lock.
-+            {isProjectBulk
-+              ? 'This will reset consecutive gate rejection streaks to 0 on all eligible locked tickets in this project and skip any tickets with a pending transition gate. Only authorized human admins can perform a bulk unlock.'
-+              : 'This will reset the consecutive gate rejection streak to 0 and allow workflow transitions to resume. Only authorized human users can clear a veto lock.'}
-           </p>
- 
-           {error && (
-@@ -256,9 +298,15 @@ function ClearVetoLockModalInner({
-               type="submit"
-               className="clear-veto-modal__btn clear-veto-modal__btn--confirm"
-               data-testid="clear-veto-lock-confirm-btn"
--              disabled={isSubmitting || targetKeys.length === 0}
-+              disabled={isSubmitting || !canSubmit}
-             >
--              {isSubmitting ? 'Clearing...' : 'Confirm Clear Veto Lock'}
-+              {isProjectBulk
-+                ? isSubmitting
-+                  ? 'Unlocking...'
-+                  : 'Confirm Unlock All'
-+                : isSubmitting
-+                  ? 'Clearing...'
-+                  : 'Confirm Clear Veto Lock'}
-             </button>
-           </div>
-         </form>
-diff --git a/kanban/web/src/features/gates/gates.css b/kanban/web/src/features/gates/gates.css
-index 2a7e1cd7f..54366e076 100644
---- a/kanban/web/src/features/gates/gates.css
-+++ b/kanban/web/src/features/gates/gates.css
-@@ -801,7 +801,8 @@
-   color: var(--danger-fg, #9f1239);
- }
- 
--.clear-veto-modal__issue-key {
-+.clear-veto-modal__issue-key,
-+.clear-veto-modal__count {
-   white-space: nowrap;
- }
- 
-@@ -924,10 +925,46 @@
-   cursor: not-allowed;
- }
- 
-+.veto-bulk-unlock-btn {
-+  display: inline-flex;
-+  align-items: center;
-+  gap: var(--space-1, 4px);
-+  padding: var(--space-1, 4px) var(--space-3, 12px);
-+  border-radius: var(--radius-sm, 6px);
-+  border: 1px solid #9f1239;
-+  background: #be123c;
-+  color: #ffffff;
-+  font-size: 0.75rem;
-+  font-weight: 700;
-+  line-height: 1.25;
-+  white-space: nowrap;
-+  cursor: pointer;
-+}
-+
-+.veto-bulk-unlock-btn:hover {
-+  filter: brightness(0.92);
-+}
-+
-+.veto-bulk-unlock-btn:focus-visible {
-+  outline: 2px solid #9f1239;
-+  outline-offset: 2px;
-+}
-+
-+[data-theme='dark'] .veto-bulk-unlock-btn {
-+  border-color: #fb7185;
-+  background: #be123c;
-+  color: #ffffff;
-+}
-+
-+[data-theme='dark'] .veto-bulk-unlock-btn:focus-visible {
-+  outline-color: #fb7185;
-+}
-+
- @media (max-width: 767px), (pointer: coarse) {
-   .gate-popover__clear-lock-btn,
-   .clear-veto-modal__close,
--  .clear-veto-modal__btn {
-+  .clear-veto-modal__btn,
-+  .veto-bulk-unlock-btn {
-     min-height: var(--tap-min, 44px);
-     min-width: var(--tap-min, 44px);
-   }
-diff --git a/kanban/web/src/features/gates/index.ts b/kanban/web/src/features/gates/index.ts
-index ea85ad0a1..41c8946df 100644
---- a/kanban/web/src/features/gates/index.ts
-+++ b/kanban/web/src/features/gates/index.ts
-@@ -8,4 +8,7 @@ export * from './useGateRealtimeSync';
- export * from './GateActivityRow';
- 
- export { GateTranscriptModal } from './GateTranscriptModal';
--export { ClearVetoLockModal } from './ClearVetoLockModal';
-+export {
-+  ClearVetoLockModal,
-+  type BulkResetReworkBreakersResponse,
-+} from './ClearVetoLockModal';
-diff --git a/kanban/web/src/features/views/viewRegistry.tsx b/kanban/web/src/features/views/viewRegistry.tsx
-index 4563d865a..df723c4e0 100644
---- a/kanban/web/src/features/views/viewRegistry.tsx
-+++ b/kanban/web/src/features/views/viewRegistry.tsx
-@@ -1615,6 +1615,14 @@ export function IssuesWorkspaceRoute({
-         gate_status: gateStatus,
-         pending_gate: (issue as { pending_gate?: PendingGateInfo | null }).pending_gate ?? null,
-         latest_gate_verdict: (issue as { latest_gate_verdict?: LatestGateVerdict | null }).latest_gate_verdict ?? null,
-+        rework_rejection_streak:
-+          (issue as { rework_rejection_streak?: number | null | undefined }).rework_rejection_streak ?? null,
-+        rework_tripped_at:
-+          (issue as { rework_tripped_at?: string | null | undefined }).rework_tripped_at ?? null,
-+        rework_max_attempts:
-+          (issue as { rework_max_attempts?: number | null | undefined }).rework_max_attempts ?? null,
-+        rework_remaining_attempts:
-+          (issue as { rework_remaining_attempts?: number | null | undefined }).rework_remaining_attempts ?? null,
-         has_explicit_acl: Boolean(issue.has_explicit_acl),
-       };
++      expect(screen.getByTestId('gate-tripped-KAN-10')).toBeDefined();
++      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
      });
-diff --git a/kanban/web/src/features/workflows/WorkflowStudioPage.tsx b/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
-index e15ce67ca..7c5a9e59d 100644
---- a/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
-+++ b/kanban/web/src/features/workflows/WorkflowStudioPage.tsx
-@@ -7,8 +7,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
- import { qk } from '../../api/queryKeys';
- import { Callout } from '../../components/ui/Callout';
- import { apiFetch, isAal2StepUpCancelled } from '../../api/client';
-+import { announce } from '../../api/RealtimeStatus';
- import { NotFoundView } from '../../app/routes';
- import { useAuth } from '../auth/AuthContext';
-+import { fetchAllBoardIssues } from '../board/boardApi';
-+import { ClearVetoLockModal } from '../gates/ClearVetoLockModal';
- import { TransitionRuleCard } from './TransitionRuleCard';
- import { AttachHookDialog } from './AttachHookDialog';
- import { DryRunDrawer } from './DryRunDrawer';
-@@ -91,11 +94,49 @@ export function WorkflowStudioPage({
-     if (projectQuery.data?.is_project_admin === true) return true;
-     const caps = projectQuery.data?.capabilities;
-     if (caps && Array.isArray(caps)) {
--      return caps.includes('ADMIN') || caps.includes('PROJECT_ADMIN');
-+      return (
-+        caps.includes('ADMIN') ||
-+        caps.includes('PROJECT_ADMIN') ||
-+        caps.includes('WORKSPACE_ADMIN') ||
-+        caps.includes('SERVER_ADMIN')
-+      );
-     }
-     return false;
-   }, [queryNonAdmin, propIsAdmin, projectQuery.data]);
- 
-+  const { data: cachedMe } = useQuery<{
-+    principal_type?: string | null;
-+    type?: string | null;
-+    is_agent?: boolean | null;
-+  } | null>({
-+    queryKey: qk.me(),
-+    queryFn: () => Promise.resolve(null),
-+    enabled: false,
-+  });
-+  const isHumanUser =
-+    cachedMe?.principal_type?.toUpperCase() !== 'AGENT' &&
-+    cachedMe?.type?.toUpperCase() !== 'AGENT' &&
-+    cachedMe?.is_agent !== true;
-+
-+  const [isBulkUnlockOpen, setIsBulkUnlockOpen] = useState(false);
-+
-+  const lockedIssuesQuery = useQuery({
-+    queryKey: ['project-locked-count', projectKey],
-+    queryFn: async (): Promise<number> => {
-+      try {
-+        const all = await fetchAllBoardIssues(projectKey, { lod: 'summary', maxPages: 10 });
-+        return all.filter(
-+          (i) => typeof i.rework_tripped_at === 'string' && i.rework_tripped_at.length > 0,
-+        ).length;
-+      } catch {
-+        return 0;
-+      }
-+    },
-+    enabled: isUserAdmin && isHumanUser && projectKey.length > 0,
-+    staleTime: 15_000,
-+  });
-+  const lockedCount = lockedIssuesQuery.data ?? 0;
-+
-   // Main rules query
-   const rulesQuery = useQuery({
-     queryKey: ['workflow-hooks', projectKey],
-@@ -705,6 +746,16 @@ export function WorkflowStudioPage({
-             >
-               {isSavingRework ? 'Saving...' : 'Save'}
-             </button>
-+            {isHumanUser && lockedCount >= 1 && (
-+              <button
-+                type="button"
-+                className="veto-bulk-unlock-btn"
-+                data-testid="workflow-unlock-all-vetos-btn"
-+                onClick={() => { setIsBulkUnlockOpen(true); }}
-+              >
-+                <span aria-hidden="true">🛑🤖</span> Unlock All Locked Tickets ({String(lockedCount)})
-+              </button>
-+            )}
-           </div>
-         </div>
-         {reworkSuccess && (
-@@ -810,6 +861,24 @@ export function WorkflowStudioPage({
-         />
-       )}
- 
-+      <ClearVetoLockModal
-+        isOpen={isBulkUnlockOpen}
-+        mode="bulk"
-+        projectKey={projectKey}
-+        lockedCount={lockedCount}
-+        onBulkCleared={(res) => {
-+          setReworkSuccess(
-+            res.skipped_pending_keys.length > 0
-+              ? `Unlocked ${String(res.unlocked_count)} tickets (${String(res.skipped_pending_keys.length)} skipped with pending gates).`
-+              : `Unlocked ${String(res.unlocked_count)} tickets.`,
-+          );
-+          setReworkError(null);
-+          void queryClient.invalidateQueries({ queryKey: ['issues', projectKey] });
-+          void queryClient.invalidateQueries({ queryKey: ['project-locked-count', projectKey] });
-+          announce(`Unlocked ${String(res.unlocked_count)} tickets`);
-+        }}
-+        onClose={() => { setIsBulkUnlockOpen(false); }}
-+      />
- 
-     </div>
-   );
+   });
+ });
 diff --git a/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx b/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
-index 4716d78b8..0c1ab7252 100644
+index 0c1ab7252..f9fd11460 100644
 --- a/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
 +++ b/kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx
-@@ -686,5 +686,60 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
-         );
+@@ -741,5 +741,121 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
        });
+       expect(await screen.findByTestId('project-rework-success')).toBeDefined();
      });
 +
-+    it('KAN-986: displays Unlock All Locked Tickets (N) when locked issues exist and confirms bulk reset', async () => {
++    it('KAN-986: hides Unlock All Locked Tickets button for agent and non-admin callers', async () => {
 +      vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
-+      const apiFetchSpy = vi.spyOn(client, 'apiFetch').mockImplementation(
-+        (method: string, path: string) => {
-+          if (method === 'GET' && path === '/api/v1/projects/{project_ref}/issues') {
-+            return Promise.resolve({
-+              items: [
-+                {
-+                  id: 'iss-1',
-+                  key: 'KAN-1',
-+                  summary: 'Locked ticket',
-+                  state_id: 'st-1',
-+                  board_rank: '0001',
-+                  rework_tripped_at: '2026-12-31T18:00:00Z',
-+                },
-+              ],
-+              next_cursor: null,
-+            });
-+          }
-+          if (method === 'POST' && path === '/api/v1/projects/{project_ref}/reset-rework-breakers') {
-+            return Promise.resolve({
-+              status: 'reset',
-+              project_key: 'KAN',
-+              unlocked_count: 1,
-+              unlocked_keys: ['KAN-1'],
-+              skipped_pending_keys: [],
-+            });
-+          }
-+          return Promise.resolve({ is_project_admin: true });
-+        },
++      vi.spyOn(client, 'apiFetch').mockImplementation((method: string, path: string) => {
++        if (method === 'GET' && path === '/api/v1/projects/{project_ref}/issues') {
++          return Promise.resolve({
++            items: [
++              {
++                id: 'iss-1',
++                key: 'KAN-1',
++                summary: 'Locked ticket',
++                state_id: 'st-1',
++                board_rank: '0001',
++                rework_tripped_at: '2026-12-31T18:00:00Z',
++              },
++            ],
++            next_cursor: null,
++          });
++        }
++        return Promise.resolve({ is_project_admin: true });
++      });
++
++      // Agent caller with admin prop must not see the Unlock All button
++      const agentClient = new QueryClient({
++        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
++      });
++      agentClient.setQueryData(['me'], { principal_type: 'agent', is_agent: true });
++      const { unmount } = render(
++        <QueryClientProvider client={agentClient}>
++          <MemoryRouter initialEntries={['/projects/KAN/settings/workflows']}>
++            <WorkflowStudioPage projectKeyOverride="KAN" isAdmin={true} />
++          </MemoryRouter>
++        </QueryClientProvider>,
 +      );
++
++      await waitFor(() => {
++        expect(screen.getByTestId('workflow-studio-page')).toBeDefined();
++      });
++      expect(screen.queryByTestId('workflow-unlock-all-vetos-btn')).toBeNull();
++      unmount();
++
++      // Non-admin caller must not see the Unlock All button
++      renderPage({ isAdmin: false });
++      await waitFor(() => {
++        expect(screen.getByText('Not found or no access')).toBeDefined();
++      });
++      expect(screen.queryByTestId('workflow-unlock-all-vetos-btn')).toBeNull();
++    });
++
++    it('KAN-986: displays skipped pending count and modal error alert on bulk reset failure', async () => {
++      vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
++      vi.spyOn(client, 'apiFetch').mockImplementation((method: string, path: string) => {
++        if (method === 'GET' && path === '/api/v1/projects/{project_ref}/issues') {
++          return Promise.resolve({
++            items: [
++              {
++                id: 'iss-1',
++                key: 'KAN-1',
++                summary: 'Locked ticket 1',
++                state_id: 'st-1',
++                board_rank: '0001',
++                rework_tripped_at: '2026-12-31T18:00:00Z',
++              },
++              {
++                id: 'iss-2',
++                key: 'KAN-2',
++                summary: 'Locked ticket 2',
++                state_id: 'st-1',
++                board_rank: '0002',
++                rework_tripped_at: '2026-12-31T18:05:00Z',
++              },
++            ],
++            next_cursor: null,
++          });
++        }
++        if (method === 'POST' && path === '/api/v1/projects/{project_ref}/reset-rework-breakers') {
++          return Promise.reject(new Error('Server refused bulk unlock'));
++        }
++        return Promise.resolve({ is_project_admin: true });
++      });
 +
 +      renderPage({ isAdmin: true });
 +
 +      const unlockBtn = await screen.findByTestId('workflow-unlock-all-vetos-btn');
-+      expect(unlockBtn.textContent).toContain('Unlock All Locked Tickets (1)');
++      expect(unlockBtn.textContent).toContain('Unlock All Locked Tickets (2)');
 +      fireEvent.click(unlockBtn);
-+
-+      const modal = screen.getByTestId('clear-veto-lock-modal');
-+      expect(modal.textContent).toContain('Unlock 1 locked ticket in KAN?');
 +      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
 +
 +      await waitFor(() => {
-+        expect(apiFetchSpy).toHaveBeenCalledWith(
-+          'POST',
-+          '/api/v1/projects/{project_ref}/reset-rework-breakers',
-+          {
-+            params: { project_ref: 'KAN' },
-+            body: { note: null },
-+          },
++        const modal = screen.getByTestId('clear-veto-lock-modal');
++        const alertEl = modal.querySelector('[role="alert"]');
++        expect(alertEl).not.toBeNull();
++        expect(alertEl?.textContent).toContain('Server refused bulk unlock');
++      });
++
++      // Now simulate partial success with skipped_pending_keys
++      vi.spyOn(client, 'apiFetch').mockImplementation((method: string, path: string) => {
++        if (method === 'POST' && path === '/api/v1/projects/{project_ref}/reset-rework-breakers') {
++          return Promise.resolve({
++            status: 'reset',
++            project_key: 'KAN',
++            unlocked_count: 1,
++            unlocked_keys: ['KAN-1'],
++            skipped_pending_keys: ['KAN-2'],
++          });
++        }
++        return Promise.resolve({ is_project_admin: true });
++      });
++
++      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
++      await waitFor(() => {
++        expect(screen.getByTestId('project-rework-success').textContent).toContain(
++          'Unlocked 1 tickets (1 skipped with pending gates).',
 +        );
 +      });
-+      expect(await screen.findByTestId('project-rework-success')).toBeDefined();
 +    });
    });
  });
