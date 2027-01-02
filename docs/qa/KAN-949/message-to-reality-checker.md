@@ -27,7 +27,7 @@ Specialist Reviews:
 | `kanban/web/src/features/board/BoardColumn.tsx` | `343` | `L10-L18`, `L122-L163` | Adds optional `totalCount?: number | undefined` and computes lane `count` via `totalCount ?? (hasStateIssueCount ? Math.max(rawStateIssueCount, issues.length) : issues.length)` so WIP warnings, `aria-label`, and `.board-column-count` reflect full totals across pagination while `useVirtualizer` indexes loaded cards. Preserves dual `(WIP 3 / max 5)` label and warning classes; zero JSX inline `style={{}}`. |
 | `kanban/web/src/features/board/BoardColumn.test.tsx` | `435` | `L377-L435` | Unit tests proving authoritative WIP warnings stay visible across pagination via `totalCount` and `state.issue_count` (including `Math.max` when loaded cards exceed stale `issue_count`), and proving `null` limits render zero `.board-column-wip` badge or warning tint. |
 | `kanban/web/src/features/views/viewRegistry.test.tsx` | `4227` | `L2180-L2227`, `L3715-L3795` | Seeds authoritative `['states', 'KAN']` in the Hard WIP prompt test instead of relying on removed fake fallback; adds KAN-949 tests verifying neutral pre-load columns and server `null`-limit responses. |
-| `docs/qa/KAN-949/primary-source-excerpts.md` | `303` | `L1-L303` | Programmatically extracted verbatim code/test excerpts verified against disk (`EXCERPT_MISMATCHES=0`). |
+| `docs/qa/KAN-949/primary-source-excerpts.md` | `316` | `L1-L316` | Programmatically extracted verbatim code/test excerpts verified against disk (`EXCERPT_MISMATCHES=0`), including out-of-scope `BoardView.tsx:47-53` `DEFAULT_STATES`. |
 | `docs/qa/KAN-949/build-check.txt` | `33` | `L1-L33` | Verbatim `tsc -b --noEmit`, `eslint --max-warnings 0` on all 4 touched files, `vite build`, `python3 -m scripts.check_no_dashes --all`, and `python3 -m scripts.check_docs_taxonomy` (`exit=0` each). |
 | `docs/qa/KAN-949/unit-test-results.txt` | `139` | `L105-L139` | Verbatim Vitest (`13/13` files, `342/342` tests, `exit=0`) plus Playwright multi-viewport audit and verbatim console error log (`PLAYWRIGHT_EXIT=0`). |
 | `docs/qa/KAN-949/git-diff.patch` | `816` | `L1-L816` | Scoped diff of the 4 KAN-949 code/test files against merge-base `de0b630ffa17`. |
@@ -59,5 +59,5 @@ Specialist Reviews:
 
 ## Out-of-Scope Notes
 
-- `kanban/web/src/features/board/BoardView.tsx` still defines standalone `DEFAULT_STATES` fallbacks when rendered without a `states` prop; it is outside the 4-file KAN-949 scope.
+- `kanban/web/src/features/board/BoardView.tsx` (`L47-L53`, included verbatim in `primary-source-excerpts.md`) still retains `wip_soft_limit: 3` on `state-in-progress` and `wip_hard_limit: 3` on `state-in-review` inside standalone `DEFAULT_STATES` when rendered without a `states` prop; it is outside the 4-file KAN-949 scope.
 - `viewRegistry.tsx` reports `94.95%` branch individually while the combined targeted suite clears all four `95%` global thresholds (`95.22%` Branch).

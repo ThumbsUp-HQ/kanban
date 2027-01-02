@@ -147,6 +147,19 @@ Source: `kanban/web/src/features/board/BoardColumn.tsx` (`L122-L163` of `343` li
  163:   }
 ```
 
+## Out-of-scope standalone DEFAULT_STATES (note: still retains wip_soft_limit: 3 on state-in-progress and wip_hard_limit: 3 on state-in-review when rendered standalone without a states prop)
+Source: `kanban/web/src/features/board/BoardView.tsx` (`L47-L53` of `724` lines)
+
+```tsx
+  47: const DEFAULT_STATES: BoardWorkflowState[] = [
+  48:   { id: 'state-backlog', name: 'Backlog', group: 'backlog', sort_order: 1 },
+  49:   { id: 'state-todo', name: 'To Do', group: 'unstarted', sort_order: 2 },
+  50:   { id: 'state-in-progress', name: 'In Progress', group: 'started', sort_order: 3, wip_soft_limit: 3 },
+  51:   { id: 'state-in-review', name: 'In Review', group: 'started', sort_order: 4, wip_hard_limit: 3 },
+  52:   { id: 'state-done', name: 'Done', group: 'completed', sort_order: 5 },
+  53: ];
+```
+
 ## KAN-949 BoardColumn unit tests (totalCount, issue_count, Math.max, null limits)
 Source: `kanban/web/src/features/board/BoardColumn.test.tsx` (`L377-L435` of `435` lines)
 
