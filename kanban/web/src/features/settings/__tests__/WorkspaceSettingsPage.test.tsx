@@ -3455,10 +3455,10 @@ describe('WorkspaceSettingsPage (KANBA-202)', () => {
       expect(await screen.findByTestId('trash-empty-state')).toBeDefined();
       window.history.replaceState(null, '', '/settings/workspace#tab-access');
       fireEvent(window, new HashChangeEvent('hashchange'));
-      expect(screen.getByTestId('trash-empty-state')).toBeDefined();
+      expect(await screen.findByTestId('trash-empty-state')).toBeDefined();
       window.history.replaceState(null, '', '/settings/workspace');
       fireEvent(window, new HashChangeEvent('hashchange'));
-      expect(screen.getByTestId('trash-empty-state')).toBeDefined();
+      expect(await screen.findByTestId('trash-empty-state')).toBeDefined();
       uProjOnly();
     });
   });
