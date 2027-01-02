@@ -14,6 +14,7 @@ Covers CWE-269 closure for standalone OpsSocketServer:
 from __future__ import annotations
 
 import base64
+import contextlib
 import io
 import json
 import socket
@@ -57,7 +58,10 @@ def _rpc_call(sock_path: Path, payload: bytes) -> dict[str, Any]:
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         client.settimeout(5.0)
         client.connect(str(sock_path))
-        client.sendall(payload)
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            # Server may reject and close before reading payload (e.g., bad SO_PEERCRED
+            # UID or oversized request) while still sending the JSON error response.
+            client.sendall(payload)
         raw = b""
         while not raw.endswith(b"\n"):
             chunk = client.recv(65536)
