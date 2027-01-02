@@ -1,127 +1,120 @@
-$ cd kanban/web && NO_COLOR=1 ./node_modules/.bin/vitest run --silent=passed-only --coverage --coverage.include=src/features/board/BoardColumn.tsx --coverage.include=src/features/views/viewRegistry.tsx src/features/board/BoardColumn.test.tsx src/features/board/BoardView.test.tsx src/features/board/__tests__/BoardGateLifecycle.test.tsx src/features/views/viewRegistry.test.tsx src/features/views/hubsCoverageBooster.test.tsx src/features/views/paginationMergeIntegration.test.tsx src/features/views/__tests__/ViewSwitchNoBlanking.test.tsx src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx src/features/views/wave4BranchBooster.test.tsx src/features/gates/__tests__/useGateRealtimeSync.test.tsx src/app/phase5CoverageBooster.test.tsx src/app/browserQaCoverageBooster.test.tsx src/app/__tests__/MenuConsolidation_KAN365.test.tsx
+$ cd kanban/web && NO_COLOR=1 ./node_modules/.bin/vitest run --silent=passed-only --coverage --coverage.include=src/features/board/BoardColumn.tsx --coverage.include=src/features/board/BoardView.tsx --coverage.include=src/features/views/viewRegistry.tsx src/features/board/BoardColumn.test.tsx src/features/board/BoardView.test.tsx src/features/board/__tests__/BoardGateLifecycle.test.tsx src/features/views/viewRegistry.test.tsx src/features/views/hubsCoverageBooster.test.tsx src/features/views/paginationMergeIntegration.test.tsx src/features/views/__tests__/ViewSwitchNoBlanking.test.tsx src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx src/features/views/wave4BranchBooster.test.tsx src/features/gates/__tests__/useGateRealtimeSync.test.tsx src/app/phase5CoverageBooster.test.tsx src/app/browserQaCoverageBooster.test.tsx src/app/__tests__/MenuConsolidation_KAN365.test.tsx
 
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan949-4fc0c29c/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/board/BoardColumn.test.tsx (16 tests) 811ms
- ✓ src/features/gates/__tests__/useGateRealtimeSync.test.tsx (20 tests) 628ms
+ ✓ src/features/board/BoardColumn.test.tsx (16 tests) 668ms
+ ✓ src/features/gates/__tests__/useGateRealtimeSync.test.tsx (20 tests) 567ms
    ✓ useGateRealtimeSync & handleGateEvent (KB-P5-25) (20)
      ✓ KAN-919 IssuesWorkspaceRoute lock-and-trailing-refresh, immediate move, and project filter (3)
-       ✓ never aborts in-flight fetch on 9-event burst, fires exactly 1 trailing refresh, moves card immediately, and ignores cross-project events 411ms
- ✓ src/features/board/__tests__/BoardGateLifecycle.test.tsx (14 tests) 1089ms
- ✓ src/app/__tests__/MenuConsolidation_KAN365.test.tsx (7 tests) 1296ms
+       ✓ never aborts in-flight fetch on 9-event burst, fires exactly 1 trailing refresh, moves card immediately, and ignores cross-project events 324ms
+ ✓ src/features/board/__tests__/BoardGateLifecycle.test.tsx (14 tests) 928ms
+ ✓ src/app/__tests__/MenuConsolidation_KAN365.test.tsx (7 tests) 1308ms
    ✓ Menu & View Toolbar Consolidation Suite (KAN-365) (7)
      ✓ Test Case 1: Unified View Toolbar Filter & State Popover Consistency Across Layouts (2)
-       ✓ propagates state and facet changes consistently across toolbars and renders active chips 344ms
- ✓ src/features/board/BoardView.test.tsx (29 tests) 3129ms
-   ✓ BoardView Component (29)
-     ✓ Requirement 4: Hard WIP cross-column move by PROJECT_ADMIN opens override modal and enforces >= 10 chars (DoD Case 4) 311ms
- ✓ src/features/views/paginationMergeIntegration.test.tsx (6 tests) 2451ms
+       ✓ propagates state and facet changes consistently across toolbars and renders active chips 319ms
+ ✓ src/features/views/paginationMergeIntegration.test.tsx (6 tests) 2112ms
    ✓ KAN-84 multi-page cursor pagination integration (304-issue post-merge project) (6)
-     ✓ IssuesWorkspaceRoute (layout=board & kb:issue-updated live refresh) loads all 304 issues across 4 pages and never regresses to 50 items 1500ms
-     ✓ IssuesWorkspaceRoute (layout=list) loads all 304 issues and displays open KAN-83, KAN-82, and KAN-75 issues when filtering active states 384ms
-     ✓ Standalone BoardView traverses all 4 apiFetch cursor pages via fetchAllBoardIssues and renders open columns alongside 270 Done issues 506ms
+     ✓ IssuesWorkspaceRoute (layout=board & kb:issue-updated live refresh) loads all 304 issues across 4 pages and never regresses to 50 items 1359ms
+     ✓ IssuesWorkspaceRoute (layout=list) loads all 304 issues and displays open KAN-83, KAN-82, and KAN-75 issues when filtering active states 311ms
+     ✓ Standalone BoardView traverses all 4 apiFetch cursor pages via fetchAllBoardIssues and renders open columns alongside 270 Done issues 383ms
+ ✓ src/features/board/BoardView.test.tsx (29 tests) 3219ms
+   ✓ BoardView Component (29)
+     ✓ KAN-920: suppresses self-echo sweeps across Alt+Arrow, state btn, touch reorder, drag drop, and Hard WIP override 385ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/features/views/wave4BranchBooster.test.tsx (46 tests) 3488ms
+ ✓ src/features/views/wave4BranchBooster.test.tsx (46 tests) 2900ms
    ✓ Wave 4 Branch Booster (46)
-     ✓ IssueSurface normalization & root edge branches (2)
-       ✓ renders IssueSurfaceRoot in split mode 346ms
      ✓ AuthCardEditorDrawer branches (3)
-       ✓ submits valid OIDC card creation payload 541ms
- ✓ src/app/browserQaCoverageBooster.test.tsx (12 tests) 3670ms
+       ✓ submits valid OIDC card creation payload 534ms
+ ✓ src/app/browserQaCoverageBooster.test.tsx (12 tests) 3212ms
    ✓ Browser QA Branch Coverage Booster (12)
      ✓ routes.tsx views & WorkspaceHomeView branches (5)
-       ✓ covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode 961ms
-       ✓ covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory) 1152ms
-       ✓ covers AdminDiagnosticsStudio all panels, probes, WS lifecycle, config filters, and IssueSurface placeholderData cache lookup 786ms
- ✓ src/features/views/__tests__/ViewSwitchNoBlanking.test.tsx (7 tests) 5321ms
+       ✓ covers Sidebar dynamic projects, CreateProjectModal callbacks, Topbar avatar link click, and ProjectIssuesRoute live mode 1114ms
+       ✓ covers dev stories (RailStory, DrawerActionsStory, StickiesStory, IconStory, MediaStory, EditorStory) 834ms
+       ✓ covers AdminDiagnosticsStudio all panels, probes, WS lifecycle, config filters, and IssueSurface placeholderData cache lookup 466ms
+ ✓ src/features/views/__tests__/ViewSwitchNoBlanking.test.tsx (7 tests) 4113ms
    ✓ KAN-632: View-Switch No-Blanking & Stale-While-Revalidate Cache (7)
-     ✓ (a) switching list -> board -> table -> list with >120 issues keeps IssuesWorkspaceRoute mounted with zero blanking and zero Page-1 truncation 4179ms
- ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx (11 tests) 5539ms
+     ✓ (a) switching list -> board -> table -> list with >120 issues keeps IssuesWorkspaceRoute mounted with zero blanking and zero Page-1 truncation 3281ms
+ ✓ src/features/feature-toggles/__tests__/featureToggles_KAN602.test.tsx (11 tests) 4387ms
    ✓ KAN-602 Configurable Workspace & Project Feature Toggles (11)
-     ✓ prunes Sidebar, LayoutSwitcher, Topbar, Breadcrumb, PropertiesRail, FilterDisplayBar, IssueNavigatorBar, and CommandPalette 574ms
-     ✓ redirects disabled project and workspace deep links cleanly with dismissible info notice 622ms
-     ✓ covers LayoutSwitcher path navigation & non-router fallback, CommandPalette create actions, and ?layout= query redirects 1667ms
-     ✓ covers Breadcrumb switcher fallback, Sidebar prop workspace fallback, and Settings error rollback branches 1137ms
-     ✓ supports roving tabIndex arrow-key navigation in ProjectSettingsPage Features radiogroup, General <-> Features sync, and zero 404 background fetches on disabled routes 348ms
-     ✓ covers Breadcrumb switcher remote search/create and viewRegistry split-resizer, board gate status, saved-views URL hydration, query mode, and remote peek branches 708ms
- ✓ src/features/views/hubsCoverageBooster.test.tsx (69 tests) 6632ms
+     ✓ prunes Sidebar, LayoutSwitcher, Topbar, Breadcrumb, PropertiesRail, FilterDisplayBar, IssueNavigatorBar, and CommandPalette 523ms
+     ✓ redirects disabled project and workspace deep links cleanly with dismissible info notice 521ms
+     ✓ covers LayoutSwitcher path navigation & non-router fallback, CommandPalette create actions, and ?layout= query redirects 1318ms
+     ✓ covers Breadcrumb switcher fallback, Sidebar prop workspace fallback, and Settings error rollback branches 746ms
+     ✓ covers Breadcrumb switcher remote search/create and viewRegistry split-resizer, board gate status, saved-views URL hydration, query mode, and remote peek branches 553ms
+ ✓ src/features/views/hubsCoverageBooster.test.tsx (69 tests) 5116ms
    ✓ Hubs Coverage Booster (KANBA-221) (69)
      ✓ YourWorkView edge branches (5)
-       ✓ handles projects fetch failure, notifications failure, and issue fetch failure 352ms
+       ✓ handles projects fetch failure, notifications failure, and issue fetch failure 315ms
      ✓ IssuesWorkspaceRoute SaveViewModal integration (1)
-       ✓ opens and closes SaveViewModal from FilterDisplayBar onSaveView 667ms
+       ✓ opens and closes SaveViewModal from FilterDisplayBar onSaveView 449ms
      ✓ Global Branch Booster Sweep (11)
-       ✓ covers CommandPalette selecting all static navigation commands 740ms
-       ✓ exercises all inline field state and priority changes in TableView 638ms
+       ✓ covers CommandPalette selecting all static navigation commands 511ms
+       ✓ exercises all inline field state and priority changes in TableView 453ms
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
 Not implemented: navigation to another Document
- ✓ src/app/phase5CoverageBooster.test.tsx (27 tests) 13894ms
+ ✓ src/app/phase5CoverageBooster.test.tsx (27 tests) 11730ms
    ✓ Phase 5 Branch Coverage Booster (27)
      ✓ 4. CreateWorkspaceModal (2)
-       ✓ covers modal open/close, validation, error shapes, and successful creation 608ms
+       ✓ covers modal open/close, validation, error shapes, and successful creation 633ms
      ✓ 5. routes.tsx views & helpers (2)
-       ✓ renders static route views and DevStoryRoute branches 687ms
-     ✓ 6. ListView (1)
-       ✓ covers empty state, filter popover, search/state/priority/groupBy, keyboard nav, and load more 357ms
+       ✓ renders static route views and DevStoryRoute branches 542ms
      ✓ 7. AuthStudioPage & 8. AuthCardEditorDrawer (3)
-       ✓ covers AuthStudioPage cards, reorder, handshake, lockout, and Users & Permissions tab 2794ms
-       ✓ covers AuthCardEditorDrawer presets, validation, OIDC/LDAP submission, and LOCAL_ADMIN view 2863ms
-     ✓ 10. Sidebar (1)
-       ✓ covers sanitizeSidebarState, workspace switcher, project creation, and mobile focus trap 314ms
+       ✓ covers AuthStudioPage cards, reorder, handshake, lockout, and Users & Permissions tab 2262ms
+       ✓ covers AuthCardEditorDrawer presets, validation, OIDC/LDAP submission, and LOCAL_ADMIN view 2152ms
      ✓ 12. Deep Branch Coverage: QuickCreateIssueModal, AuthCardEditorDrawer, AuthStudioPage, IssueSurface & authApi (9)
-       ✓ covers AuthCardEditorDrawer card prop sync, validation edge cases, and error catches 1245ms
-       ✓ covers StickiesStory update/promote/delete/unarchive and EditorStory paste handlers 710ms
-       ✓ covers AppErrorModal peek URL recovery, GlobalErrorBoundary unhandledrejection, and Sidebar workspace/project creation 477ms
-       ✓ covers AuthStudioPage error branches and empty users list 533ms
-       ✓ covers StatePriorityRows gate pills, CreateProjectModal branches, Topbar logout, and DrawerActionsStory overflow 1829ms
- ✓ src/features/views/viewRegistry.test.tsx (78 tests) 23691ms
+       ✓ covers AuthCardEditorDrawer card prop sync, validation edge cases, and error catches 1076ms
+       ✓ covers StickiesStory update/promote/delete/unarchive and EditorStory paste handlers 726ms
+       ✓ covers AppErrorModal peek URL recovery, GlobalErrorBoundary unhandledrejection, and Sidebar workspace/project creation 428ms
+       ✓ covers AuthStudioPage error branches and empty users list 500ms
+       ✓ covers StatePriorityRows gate pills, CreateProjectModal branches, Topbar logout, and DrawerActionsStory overflow 1575ms
+ ✓ src/features/views/viewRegistry.test.tsx (78 tests) 19723ms
    ✓ viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2) (78)
-     ✓ renders TableView when layout is table 512ms
-     ✓ IssuesWorkspaceRoute: creates a new issue via QuickCreateIssueModal and updates state/priority via field popover 1398ms
-     ✓ IssuesWorkspaceRoute: handles multi-select, batch archive, and batch delete in BulkActionBar 1551ms
-     ✓ IssuesWorkspaceRoute: triggers onCreateIssue modal and covers BulkActionBar batch updates 382ms
-     ✓ IssuesWorkspaceRoute: filters by Priority, Assignee (unassigned and alice), Cycle, Module, Due Date 3428ms
-     ✓ IssuesWorkspaceRoute: tests state filter Active preset, alice assignee, and select-all 1000ms
-     ✓ IssuesWorkspaceRoute: covers batch update state with Shift (todo) and batch update priority with Shift (medium) 333ms
-     ✓ IssuesWorkspaceRoute: tests field popovers for high/low priority and in-progress/backlog state, and / shortcut 450ms
-     ✓ IssuesWorkspaceRoute: covers handleToggleSelect 100 cap and unassigned I shortcut 4125ms
+     ✓ renders TableView when layout is table 462ms
+     ✓ IssuesWorkspaceRoute: creates a new issue via QuickCreateIssueModal and updates state/priority via field popover 1452ms
+     ✓ IssuesWorkspaceRoute: handles multi-select, batch archive, and batch delete in BulkActionBar 1088ms
+     ✓ IssuesWorkspaceRoute: filters by Priority, Assignee (unassigned and alice), Cycle, Module, Due Date 2335ms
+     ✓ IssuesWorkspaceRoute: tests state filter Active preset, alice assignee, and select-all 755ms
+     ✓ IssuesWorkspaceRoute: covers batch update state with Shift (todo) and batch update priority with Shift (medium) 312ms
+     ✓ IssuesWorkspaceRoute: tests field popovers for high/low priority and in-progress/backlog state, and / shortcut 382ms
+     ✓ IssuesWorkspaceRoute: covers handleToggleSelect 100 cap and unassigned I shortcut 2933ms
      ✓ Live Mode API Wiring & Board State Normalization (KANBA-164) (21)
-       ✓ creates, updates, and bulk-operates on issues in live mode via REST endpoints 1215ms
-       ✓ covers live mode optimistic creation with new key, backlog state selection, and wip_hard/wip_soft aliases 352ms
-       ✓ enforces Hard WIP limits on state transition: blocks standard member with snapback, prompts admin for override 340ms
-       ✓ handles live mode patch failure and state fetch failure gracefully 488ms
-       ✓ covers opening, cancelling, and saving custom view via SaveViewModal in IssuesWorkspaceRoute 678ms
-       ✓ covers BulkActionBar batch delete and archive in table layout 419ms
+       ✓ creates, updates, and bulk-operates on issues in live mode via REST endpoints 968ms
+       ✓ covers live mode optimistic creation with new key, backlog state selection, and wip_hard/wip_soft aliases 338ms
+       ✓ enforces Hard WIP limits on state transition: blocks standard member with snapback, prompts admin for override 314ms
+       ✓ handles live mode patch failure and state fetch failure gracefully 345ms
+       ✓ covers opening, cancelling, and saving custom view via SaveViewModal in IssuesWorkspaceRoute 683ms
+       ✓ covers BulkActionBar batch delete and archive in table layout 427ms
      ✓ KAN-44 Mobile & Touch View Routing Tests (18)
-       ✓ exercises Swimlane with groupBy=priority, live mode transitions, WIP override, and batch update 525ms
+       ✓ exercises Swimlane with groupBy=priority, live mode transitions, WIP override, and batch update 536ms
 
  Test Files  13 passed (13)
       Tests  342 passed (342)
-   Start at  08:48:43
-   Duration  29.19s (tests 51%, transform 25%, environment 12%, import 11%, worker 1%)
+   Start at  08:54:20
+   Duration  22.96s (tests 63%, environment 16%, import 15%, transform 5%, worker 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-----------------------------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s                       
 -------------------|---------|----------|---------|---------|-----------------------------------------
-All files          |   98.33 |    95.22 |   97.05 |   98.99 |                                         
- board             |     100 |      100 |     100 |     100 |                                         
+All files          |    98.5 |    95.27 |   97.38 |   99.11 |                                         
+ board             |   99.37 |    96.56 |   98.79 |   99.67 |                                         
   BoardColumn.tsx  |     100 |      100 |     100 |     100 |                                         
+  BoardView.tsx    |   99.22 |    95.56 |   98.52 |   99.58 | 89                                      
  views             |   98.23 |    94.95 |   96.86 |   98.93 |                                         
   viewRegistry.tsx |   98.23 |    94.95 |   96.86 |   98.93 | 311,602-603,739,751,1704,2204,2232-2242 
 -------------------|---------|----------|---------|---------|-----------------------------------------
 exit=0
 
 ---
-Playwright Multi-Viewport Layout & WIP Verification (fresh capture against dist/ built from 348be2e54)
+Playwright Multi-Viewport Layout & WIP Verification (fresh capture against dist/ built from 348be2e54; In Progress centered on 04/05/06)
 [AUDIT] 01-preload-1440x900-light: {"innerWidth":1440,"scrollWidth":1440,"overflow":false,"wipBadges":[],"warnCols":[],"hasReconnecting":false,"hasOffline":false,"hasLoadingMore":true}
 [AUDIT] 02-postload-1440x900-light: {"innerWidth":1440,"scrollWidth":1440,"overflow":false,"wipBadges":["(WIP 3 / max 5)"],"warnCols":["board-column-state-in-progress"],"hasReconnecting":false,"hasOffline":false,"hasLoadingMore":false}
 [AUDIT] 03-postload-1440x900-dark: {"innerWidth":1440,"scrollWidth":1440,"overflow":false,"wipBadges":["(WIP 3 / max 5)"],"warnCols":["board-column-state-in-progress"],"hasReconnecting":false,"hasOffline":false,"hasLoadingMore":false}

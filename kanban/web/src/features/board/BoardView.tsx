@@ -47,8 +47,8 @@ interface PendingHardWipMove {
 const DEFAULT_STATES: BoardWorkflowState[] = [
   { id: 'state-backlog', name: 'Backlog', group: 'backlog', sort_order: 1 },
   { id: 'state-todo', name: 'To Do', group: 'unstarted', sort_order: 2 },
-  { id: 'state-in-progress', name: 'In Progress', group: 'started', sort_order: 3, wip_soft_limit: 3 },
-  { id: 'state-in-review', name: 'In Review', group: 'started', sort_order: 4, wip_hard_limit: 3 },
+  { id: 'state-in-progress', name: 'In Progress', group: 'started', sort_order: 3 },
+  { id: 'state-in-review', name: 'In Review', group: 'started', sort_order: 4 },
   { id: 'state-done', name: 'Done', group: 'completed', sort_order: 5 },
 ];
 

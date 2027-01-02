@@ -1,7 +1,7 @@
 $ cd kanban/web && ./node_modules/.bin/tsc -b --noEmit
 exit=0
 
-$ cd kanban/web && ./node_modules/.bin/eslint src/features/board/BoardColumn.tsx src/features/views/viewRegistry.tsx src/features/board/BoardColumn.test.tsx src/features/views/viewRegistry.test.tsx --max-warnings 0
+$ cd kanban/web && ./node_modules/.bin/eslint src/features/board/BoardColumn.tsx src/features/board/BoardView.tsx src/features/views/viewRegistry.tsx src/features/board/BoardColumn.test.tsx src/features/views/viewRegistry.test.tsx --max-warnings 0
 exit=0
 
 $ cd kanban/web && ./node_modules/.bin/vite build
@@ -13,14 +13,14 @@ computing gzip size...
 dist/index.html                             1.10 kB │ gzip:     0.57 kB
 dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
 dist/assets/index-seGmh4OC.css            992.07 kB │ gzip:   138.57 kB
-dist/assets/index-mXA2MBO3.js           3,776.75 kB │ gzip: 1,036.24 kB
+dist/assets/index-C0oFgyfm.js           3,776.72 kB │ gzip: 1,036.21 kB
 
 [plugin builtin:vite-reporter] 
 (!) Some chunks are larger than 500 kB after minification. Consider:
 - Using dynamic import() to code-split the application
 - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
 - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
-✓ built in 2.77s
+✓ built in 1.36s
 exit=0
 
 $ python3 -m scripts.check_no_dashes --all

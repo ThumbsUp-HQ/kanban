@@ -25,12 +25,13 @@ Specialist Reviews:
 | :--- | :--- | :--- | :--- |
 | `kanban/web/src/features/views/viewRegistry.tsx` | `2572` | `L779-L797`, `L1246-L1296` | Applies authoritative `fetchProjectStates` results immediately on resolution before remaining pagination pages settle. Removes both fabricated `3` fallbacks (pre-load `projectStates.length === 0` array and populated `projectStates` mapper). Preserves explicit server `null` limits and forwards finite non-negative `issue_count`. |
 | `kanban/web/src/features/board/BoardColumn.tsx` | `343` | `L10-L18`, `L122-L163` | Adds optional `totalCount?: number | undefined` and computes lane `count` via `totalCount ?? (hasStateIssueCount ? Math.max(rawStateIssueCount, issues.length) : issues.length)` so WIP warnings, `aria-label`, and `.board-column-count` reflect full totals across pagination while `useVirtualizer` indexes loaded cards. Preserves dual `(WIP 3 / max 5)` label and warning classes; zero JSX inline `style={{}}`. |
+| `kanban/web/src/features/board/BoardView.tsx` | `724` | `L47-L53` | Removes fabricated `wip_soft_limit: 3` (`state-in-progress`) and `wip_hard_limit: 3` (`state-in-review`) from standalone `DEFAULT_STATES`. Zero fabricated WIP `3` defaults remain anywhere in production `kanban/web/src/`. |
 | `kanban/web/src/features/board/BoardColumn.test.tsx` | `435` | `L377-L435` | Unit tests proving authoritative WIP warnings stay visible across pagination via `totalCount` and `state.issue_count` (including `Math.max` when loaded cards exceed stale `issue_count`), and proving `null` limits render zero `.board-column-wip` badge or warning tint. |
 | `kanban/web/src/features/views/viewRegistry.test.tsx` | `4227` | `L2180-L2227`, `L3715-L3795` | Seeds authoritative `['states', 'KAN']` in the Hard WIP prompt test instead of relying on removed fake fallback; adds KAN-949 tests verifying neutral pre-load columns and server `null`-limit responses. |
-| `docs/qa/KAN-949/primary-source-excerpts.md` | `316` | `L1-L316` | Programmatically extracted verbatim code/test excerpts verified against disk (`EXCERPT_MISMATCHES=0`), including out-of-scope `BoardView.tsx:47-53` `DEFAULT_STATES`. |
-| `docs/qa/KAN-949/build-check.txt` | `33` | `L1-L33` | Verbatim `tsc -b --noEmit`, `eslint --max-warnings 0` on all 4 touched files, `vite build`, `python3 -m scripts.check_no_dashes --all`, and `python3 -m scripts.check_docs_taxonomy` (`exit=0` each). |
-| `docs/qa/KAN-949/unit-test-results.txt` | `139` | `L105-L139` | Verbatim Vitest (`13/13` files, `342/342` tests, `exit=0`) plus Playwright multi-viewport audit and verbatim console error log (`PLAYWRIGHT_EXIT=0`). |
-| `docs/qa/KAN-949/git-diff.patch` | `816` | `L1-L816` | Scoped diff of the 4 KAN-949 code/test files against merge-base `de0b630ffa17`. |
+| `docs/qa/KAN-949/primary-source-excerpts.md` | `316` | `L1-L316` | Programmatically extracted verbatim code/test excerpts verified against disk (`EXCERPT_MISMATCHES=0`), including cleaned `BoardView.tsx:47-53` `DEFAULT_STATES` with zero `wip_soft_limit`/`wip_hard_limit`. |
+| `docs/qa/KAN-949/build-check.txt` | `33` | `L1-L33` | Verbatim `tsc -b --noEmit`, `eslint --max-warnings 0` on all 5 touched files (incl. `BoardView.tsx`), `vite build`, `python3 -m scripts.check_no_dashes --all`, and `python3 -m scripts.check_docs_taxonomy` (`exit=0` each). |
+| `docs/qa/KAN-949/unit-test-results.txt` | `132` | `L98-L132` | Verbatim Vitest (`13/13` files, `342/342` tests, `exit=0`) plus Playwright multi-viewport audit and verbatim console error log (`PLAYWRIGHT_EXIT=0`). |
+| `docs/qa/KAN-949/git-diff.patch` | `928` | `L1-L928` | Scoped diff of all 5 KAN-949 code/test files (incl. `BoardView.tsx`) against merge-base `de0b630ffa17`. |
 
 ## AST / Case-Level Test Mapping
 
@@ -46,18 +47,19 @@ Specialist Reviews:
 ## Coverage & Console Audit
 
 - **Vitest (`exit=0`, `13/13` files, `342/342` passed):**
-  - `All files`: `98.33%` Stmts / `95.22%` Branch / `97.05%` Funcs / `98.99%` Lines
+  - `All files`: `98.5%` Stmts / `95.27%` Branch / `97.38%` Funcs / `99.11%` Lines
   - `BoardColumn.tsx`: `100%` Stmts / `100%` Branch / `100%` Funcs / `100%` Lines
+  - `BoardView.tsx`: `99.22%` Stmts / `95.56%` Branch / `98.52%` Funcs / `99.58%` Lines
   - `viewRegistry.tsx`: `98.23%` Stmts / `94.95%` Branch / `96.86%` Funcs / `98.93%` Lines (`100%` of modified lines covered)
 - **Playwright (`PLAYWRIGHT_EXIT=0`):**
-  - `6` console errors logged verbatim in `docs/qa/KAN-949/unit-test-results.txt` (`L129-L135`): strictly `data:image/png` and `data:image/webp` invalid `img-src` source warnings originating from the test-helper CSP header in `kanban/web/e2e/support/csp.ts:6` (NOT `kanban/web/index.html`).
+  - `6` console errors logged verbatim in `docs/qa/KAN-949/unit-test-results.txt`: strictly `data:image/png` and `data:image/webp` invalid `img-src` source warnings originating from the test-helper CSP header in `kanban/web/e2e/support/csp.ts:6` (NOT `kanban/web/index.html`).
   - Zero `Reconnecting`, zero `Offline`, zero horizontal overflow across all 7 captures.
 
 ## Manifest Reconciliation
 
-`docs/qa/KAN-949/changed-files-manifest.txt` tracks **18** files (`14` files in `docs/qa/KAN-949/` including all `7` screenshots + `4` code/test files), verified with `sha256sum -c` (`0 FAILED`).
+`docs/qa/KAN-949/changed-files-manifest.txt` tracks **19** files (`14` files in `docs/qa/KAN-949/` including all `7` screenshots + `5` code/test files), verified with `sha256sum -c` (`0 FAILED`).
 
-## Out-of-Scope Notes
+## Notes
 
-- `kanban/web/src/features/board/BoardView.tsx` (`L47-L53`, included verbatim in `primary-source-excerpts.md`) still retains `wip_soft_limit: 3` on `state-in-progress` and `wip_hard_limit: 3` on `state-in-review` inside standalone `DEFAULT_STATES` when rendered without a `states` prop; it is outside the 4-file KAN-949 scope.
-- `viewRegistry.tsx` reports `94.95%` branch individually while the combined targeted suite clears all four `95%` global thresholds (`95.22%` Branch).
+- Zero fabricated `wip_soft_limit: 3` or `wip_hard_limit: 3` defaults remain anywhere in production `kanban/web/src/` (`grep -rn` across non-test/non-story sources returns 0 matches).
+- `viewRegistry.tsx` reports `94.95%` branch individually while the combined targeted suite clears all four `95%` global thresholds (`95.27%` Branch).
