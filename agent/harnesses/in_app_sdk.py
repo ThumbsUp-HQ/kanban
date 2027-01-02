@@ -1683,6 +1683,8 @@ class InAppSdkHarness:
                 deadline_reserve_hit = True
                 break
             turn_ttft_ms = max(1, min(_MAX_TTFT_DEADLINE_MS, int(tool_loop_cutoff_ms - elapsed_ms)))
+            # Mid-loop keeps max_digest_bytes=512 for token efficiency; expanded
+            # _STRUCTURAL_RE and tail preservation retain repo_tree/summaries/EXIT= automatically.
             compressed_msgs, comp_stats = compress_older_tool_messages(
                 messages,
                 keep_recent_turns=1,
@@ -2230,16 +2232,21 @@ class InAppSdkHarness:
                 turn_index=final_turn_idx,
                 metadata={"synthetic": "final_verdict_turn"},
             )
-        verdict_watermark = (
-            min(effective_watermark_tokens, max(8_192, effective_watermark_tokens // 2))
-            if effective_watermark_tokens is not None
-            else None
-        )
+        # Final verdict turn has tools=(), so full effective_watermark_tokens is safe
+        # (already bounded by ctx - max_output and effective_tool_byte_budget // 3).
+        verdict_watermark = effective_watermark_tokens
+        _high_wm, _mid_wm = 16_384, 8_192
+        if verdict_watermark is not None and verdict_watermark >= _high_wm:
+            verdict_max_digest_bytes = 2_048
+        elif verdict_watermark is not None and verdict_watermark >= _mid_wm:
+            verdict_max_digest_bytes = 1_024
+        else:
+            verdict_max_digest_bytes = 512
         compressed_final, final_comp_stats = compress_older_tool_messages(
             messages,
-            keep_recent_turns=1,
+            keep_recent_turns=3,
             active_tool_byte_budget=effective_turn_byte_budget,
-            max_digest_bytes=512,
+            max_digest_bytes=verdict_max_digest_bytes,
             delimiter=ctx.delimiter,
             watermark_tokens=verdict_watermark,
             measured_prompt_tokens=last_measured_prompt_tokens,

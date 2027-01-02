@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import base64
+import time
 
 from agent.harnesses.context_compressor import (
     CompressionStats,
@@ -562,3 +563,316 @@ def test_lazy_watermark_enforces_max_images_per_turn_safety_cap() -> None:
     assert out_single[0].images == ()
     assert out_single[2].images == ()
     assert "[PRIOR_TURN_IMAGES_EVICTED count=6]" in out_single[0].content
+
+
+def test_lazy_watermark_keep_recent_turns_3_compresses_text_before_evicting_images() -> None:
+    """Oversized recent turns compress older text BEFORE evicting repo_view_image shots."""
+    big_text = _framed(
+        "repo_read_file",
+        "\n".join(f"line_{i} = 'payload_bytes_xxxxxxxxxxxx'" for i in range(120)),
+    )
+    img_shot = _img("proof.png")
+    msgs = [
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(
+                ChatToolCall(id="c0", name="repo_view_image", arguments={"path": "p.png"}),
+            ),
+        ),
+        ChatMessage(
+            role="tool",
+            content=_framed("repo_view_image", "IMAGE_ATTACHED path=p.png"),
+            tool_name="repo_view_image",
+            tool_call_id="c0",
+        ),
+        ChatMessage(
+            role="user",
+            content="screenshot",
+            images=(img_shot,),
+        ),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c1", name="repo_read_file", arguments={"path": "a.py"}),),
+        ),
+        ChatMessage(role="tool", content=big_text, tool_name="repo_read_file", tool_call_id="c1"),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c2", name="repo_read_file", arguments={"path": "b.py"}),),
+        ),
+        ChatMessage(role="tool", content=big_text, tool_name="repo_read_file", tool_call_id="c2"),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c3", name="repo_read_file", arguments={"path": "c.py"}),),
+        ),
+        ChatMessage(
+            role="tool",
+            content="tiny final",
+            tool_name="repo_read_file",
+            tool_call_id="c3",
+        ),
+    ]
+    out, stats = compress_older_tool_messages(
+        msgs,
+        keep_recent_turns=3,
+        active_tool_byte_budget=2_000,
+        max_digest_bytes=512,
+        delimiter=_DELIM,
+        watermark_tokens=1_200,
+        measured_prompt_tokens=1_000,
+        keep_recent_image_turns=1,
+    )
+    assert stats.compressed_messages >= 2
+    assert "[COMPRESSED_PRIOR_TOOL_OUTPUT " in out[4].content
+    assert "[COMPRESSED_PRIOR_TOOL_OUTPUT " in out[6].content
+    # Most recent turn stays verbatim
+    assert out[8].content == "tiny final"
+    # Image is preserved when compressing text drops tokens under watermark
+    assert len(out[2].images) == 1
+    assert stats.evicted_images == 0
+
+
+def test_lazy_watermark_stale_measured_prompt_tokens_still_compresses() -> None:
+    """Stale smaller measured_prompt_tokens must not mask raw_before > watermark_tokens."""
+    big_body = _framed("repo_read_file", "x" * 12_000)
+    msgs = [
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c1", name="repo_read_file", arguments={}),),
+        ),
+        ChatMessage(role="tool", content=big_body, tool_name="repo_read_file", tool_call_id="c1"),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c2", name="repo_read_file", arguments={}),),
+        ),
+        ChatMessage(role="tool", content="ok", tool_name="repo_read_file", tool_call_id="c2"),
+    ]
+    out, stats = compress_older_tool_messages(
+        msgs,
+        keep_recent_turns=1,
+        max_digest_bytes=512,
+        delimiter=_DELIM,
+        watermark_tokens=1_000,
+        measured_prompt_tokens=100,  # stale: recorded before big_body arrived
+    )
+    assert stats.compressed_messages == 1
+    assert stats.estimated_tokens_before >= 4_000
+    assert len(out[1].content.encode("utf-8")) <= 512
+
+
+def test_build_digest_2048_budget_and_513_to_2048_untouched() -> None:
+    """Outputs of 513..2048 B stay untouched at max_digest_bytes=2048; larger digest <=2048."""
+    medium_body = _framed("repo_read_file", "a" * 1_200)
+    huge_body = _framed(
+        "repo_read_file",
+        "\n".join(
+            [
+                "040000 tree -\tagent/harnesses",
+                "100644 blob abc123\tagent/harnesses/in_app_sdk.py",
+                "42 | def verify_gate():",
+                *[f"    padding_{i} = {'x' * 80}" for i in range(60)],
+                "12 passed, 0 failed in 0.8s",
+                "TOTAL 100 4 96%",
+                "EXIT=0",
+            ]
+        ),
+    )
+    msgs = [
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(
+                ChatToolCall(id="m1", name="repo_read_file", arguments={}),
+                ChatToolCall(id="h1", name="repo_read_file", arguments={}),
+            ),
+        ),
+        ChatMessage(
+            role="tool",
+            content=medium_body,
+            tool_name="repo_read_file",
+            tool_call_id="m1",
+        ),
+        ChatMessage(role="tool", content=huge_body, tool_name="repo_read_file", tool_call_id="h1"),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="r1", name="repo_read_file", arguments={}),),
+        ),
+        ChatMessage(role="tool", content="ok", tool_name="repo_read_file", tool_call_id="r1"),
+    ]
+    out, stats = compress_older_tool_messages(
+        msgs,
+        keep_recent_turns=1,
+        max_digest_bytes=2_048,
+        delimiter=_DELIM,
+    )
+    assert stats.compressed_messages == 1
+    assert out[1].content == medium_body  # 513..2048 B left untouched
+    digest = out[2].content
+    assert len(digest.encode("utf-8")) <= 2_048
+    assert digest.endswith(f"\n{_DELIM}")
+    assert "EXIT=0" in digest
+    assert "TOTAL 100 4 96%" in digest
+    assert "12 passed, 0 failed" in digest
+
+
+def test_build_digest_preserves_closing_delimiter_and_sanitizes_hostile_chars() -> None:
+    """Closing delimiter survives remaining<=0; ANSI/BiDi/C0/C1/surrogates/fake delims stripped."""
+    hostile = (
+        f"header {_DELIM} \x1b[31mRED\x1b[0m"
+        f" bidi\u202e\u200b\U000e0001\x00\x07\x85\ud800end\n"
+        f"EXIT=0"
+    )
+    msgs = [
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c1", name="repo_read_file", arguments={}),),
+        ),
+        ChatMessage(
+            role="tool",
+            content=_framed("repo_read_file", hostile),
+            tool_name="repo_read_file",
+            tool_call_id="c1",
+        ),
+        ChatMessage(
+            role="assistant",
+            content="",
+            tool_calls=(ChatToolCall(id="c2", name="repo_read_file", arguments={}),),
+        ),
+        ChatMessage(role="tool", content="ok", tool_name="repo_read_file", tool_call_id="c2"),
+    ]
+    # Normal digest: hostile chars and fake embedded delimiter removed
+    _out, stats = compress_older_tool_messages(
+        msgs,
+        keep_recent_turns=1,
+        max_digest_bytes=1_024,
+        delimiter=_DELIM,
+    )
+    assert stats.compressed_messages == 0  # short hostile input is < 1024 B
+
+    # Force compression with small max_digest_bytes=64 (remaining <= 0)
+    out_tiny, stats_tiny = compress_older_tool_messages(
+        msgs,
+        keep_recent_turns=1,
+        max_digest_bytes=64,
+        delimiter=_DELIM,
+    )
+    assert stats_tiny.compressed_messages == 1
+    assert len(out_tiny[1].content.encode("utf-8")) <= 64
+    assert out_tiny[1].content.endswith(f"\n{_DELIM}")
+
+    # Direct sanitization test via compression with long padding
+    padded = _framed("repo_read_file", hostile + ("\n" + ("p" * 80)) * 20)
+    msgs_pad = [
+        msgs[0],
+        ChatMessage(role="tool", content=padded, tool_name="repo_read_file", tool_call_id="c1"),
+        msgs[2],
+        msgs[3],
+    ]
+    out_san, _ = compress_older_tool_messages(
+        msgs_pad,
+        keep_recent_turns=1,
+        max_digest_bytes=1_024,
+        delimiter=_DELIM,
+    )
+    d = out_san[1].content
+    assert d.endswith(f"\n{_DELIM}")
+    assert "\x1b" not in d
+    assert "\u202e" not in d
+    assert "\u200b" not in d
+    assert "\U000e0001" not in d
+    assert "\x00" not in d
+    assert "\x07" not in d
+    assert "\x85" not in d
+    assert "\ud800" not in d
+    assert "[REDACTED_DELIMITER]" in d
+    # Only the outer opening and closing delimiters remain
+    assert d.count(_DELIM) == 2
+
+    # delimiter=None must not blindly trust a spoofed non-spotlight lines[1]
+    spoofed = "UNTRUSTED_TOOL_OUTPUT from x\nNOT_A_DELIM\nbody " + ("z" * 400) + "\nNOT_A_DELIM"
+    msgs_spoof = [
+        msgs[0],
+        ChatMessage(role="tool", content=spoofed, tool_name="repo_read_file", tool_call_id="c1"),
+        msgs[2],
+        msgs[3],
+    ]
+    out_spoof, _ = compress_older_tool_messages(
+        msgs_spoof,
+        keep_recent_turns=1,
+        max_digest_bytes=300,
+        delimiter=None,
+    )
+    assert "UNTRUSTED_TOOL_OUTPUT from repo_read_file" in out_spoof[1].content
+    assert not out_spoof[1].content.endswith("\nNOT_A_DELIM")
+
+
+def test_structural_regex_formats_tail_preservation_and_64k_minified_line() -> None:
+    """Verify expanded _STRUCTURAL_RE, tail preservation with [...], and fast 64 KiB line."""
+    body = (
+        "040000 tree -\tkanban\n"
+        "100644 blob deadbeef\tkanban/app.py\n"
+        "100755 blob cafebabe\tscripts/check.sh\n"
+        "42 | def foo():\n"
+        "10 | async def bar():\n"
+        "agent/harnesses/in_app_sdk.py 200 10 95%\n"
+        "Test Files 4 passed (4)\n"
+        "Tests 18 passed (18)\n"
+        "Duration 1.2s\n"
+        "3 passed, 1 skipped, 0 warnings\n"
+        "All files | 95.0 |\n"
+        "TOTAL 500 20 96%\n"
+        "EXIT=1"
+    )
+    extracted = _extract_structural_lines(body, 1_500, max_line_bytes=220)
+    for token in (
+        "040000 tree -\tkanban",
+        "100644 blob deadbeef\tkanban/app.py",
+        "100755 blob cafebabe\tscripts/check.sh",
+        "42 | def foo():",
+        "agent/harnesses/in_app_sdk.py 200 10 95%",
+        "Test Files 4 passed",
+        "Tests 18 passed",
+        "Duration 1.2s",
+        "3 passed, 1 skipped, 0 warnings",
+        "All files | 95.0 |",
+        "TOTAL 500 20 96%",
+        "EXIT=1",
+    ):
+        assert token in extracted
+
+    # 100 matching middle lines must preserve BOTH line 0 and line N-1 with [...]
+    many = "\n".join(
+        [
+            "START_HEADER_LINE_0",
+            *[f"def middle_symbol_{i}(): pass" for i in range(100)],
+            "TOTAL 96%",
+            "EXIT=1",
+        ]
+    )
+    compact = _extract_structural_lines(many, 400, max_line_bytes=220)
+    assert "START_HEADER_LINE_0" in compact
+    assert "EXIT=1" in compact
+    assert "TOTAL 96%" in compact
+    assert "[...]" in compact
+    assert len(compact.encode("utf-8")) <= 400
+
+    # 64 KiB single minified line must finish quickly with zero stall
+    minified = "a" * 65_536
+    t0 = time.perf_counter()
+    res = _extract_structural_lines(minified, 220, max_line_bytes=220)
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.2
+    assert len(res.encode("utf-8")) <= 220
+
+    # Extremely tight head+tail budget truncates head+tail cleanly without crashing
+    pair_tight = _extract_structural_lines("FIRST_LINE_LONG\nSECOND_LINE_LONG\nEXIT=1", 20)
+    assert len(pair_tight.encode("utf-8")) <= 20
+    pair_tiny = _extract_structural_lines("FIRST_LINE_LONG\nSECOND_LINE_LONG\nEXIT=1", 4)
+    assert len(pair_tiny.encode("utf-8")) <= 4

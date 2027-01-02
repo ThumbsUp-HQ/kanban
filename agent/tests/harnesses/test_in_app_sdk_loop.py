@@ -760,3 +760,103 @@ async def test_preloop_helpers_and_proof_edge_branches(
         await validate_ci_run_url_live(
             "https://github.com/ThumbsUp-HQ/kanban/actions/runs/1", head_sha
         )
+
+
+@pytest.mark.asyncio
+async def test_final_verdict_turn_uses_full_watermark_and_scaled_digest_bytes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify final verdict turn stops halving watermark and scales max_digest_bytes."""
+    captured_calls: list[dict[str, Any]] = []
+    real_compress = in_app_sdk.compress_older_tool_messages
+
+    def _spy_compress(*args: Any, **kwargs: Any) -> Any:
+        captured_calls.append(dict(kwargs))
+        return real_compress(*args, **kwargs)
+
+    monkeypatch.setattr(in_app_sdk, "compress_older_tool_messages", _spy_compress)
+
+    bare_path, head_sha = _create_bare_repo(tmp_path, {"README.md": "hello\n"})
+    ctx = build_transition_context(
+        {"to_state": "Done"},
+        {"key": "KAN-999", "summary": "Watermark test"},
+        {"slug": "rc"},
+        repo_context=RepoContext(head_commit=head_sha, mirror_path=bare_path),
+    )
+
+    class _ImmediateVerdictProvider:
+        def __init__(self) -> None:
+            self.final_request: ChatTurnRequest | None = None
+
+        async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+            if not req.tools:
+                self.final_request = req
+                payload = json.dumps(
+                    {
+                        "schema": "kb-transition-verdict/v1",
+                        "decision": "reject",
+                        "grade": "F",
+                        "reason_markdown": "Missing primary proof.",
+                        "cited_files": ["README.md"],
+                        "dod_checks": [],
+                        "adversarial_checks": [],
+                    }
+                )
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content=payload),
+                    raw_content=payload,
+                    prompt_tokens=100,
+                    completion_tokens=40,
+                    done_reason="stop",
+                    ttft_ms=1,
+                    total_latency_ms=1,
+                )
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content="done"),
+                raw_content="done",
+                prompt_tokens=100,
+                completion_tokens=10,
+                done_reason="stop",
+                ttft_ms=1,
+                total_latency_ms=1,
+            )
+
+    harness = InAppSdkHarness(max_turns=1)
+
+    for num_ctx, wm_arg, expected_digest_bytes in (
+        (None, 20_000, 2_048),
+        (16_384, 20_000, 1_024),
+        (8_192, 20_000, 512),
+    ):
+        captured_calls.clear()
+        provider = _ImmediateVerdictProvider()
+        await harness._run_tool_loop(
+            provider=provider,
+            model_name="stub-model",
+            system_prompt="sys",
+            user_message="user",
+            ctx=ctx,
+            tools=REPO_TOOL_DEFINITIONS,
+            repo_toolkit=None,
+            mcp_toolkit=None,
+            cutoff_ms=30_000,
+            max_output_tokens=2_048,
+            num_ctx=num_ctx,
+            watermark_tokens=wm_arg,
+            agent_slug="reality-checker",
+            is_rc_agent=True,
+        )
+        assert len(captured_calls) >= 2
+        final_call = captured_calls[-1]
+        mid_call = captured_calls[0]
+        # Final verdict turn must NOT halve effective_watermark_tokens.
+        assert final_call["watermark_tokens"] == mid_call["watermark_tokens"]
+        assert final_call["keep_recent_turns"] == 3
+        assert final_call["max_digest_bytes"] == expected_digest_bytes
+        if num_ctx is not None:
+            budget = in_app_sdk.compute_context_budgets(num_ctx)
+            # Final prompt + typical repair prompt (~70 tok) stay within prompt_budget_tokens.
+            assert final_call["watermark_tokens"] + 250 < budget.prompt_budget_tokens
+        assert provider.final_request is not None
+        assert provider.final_request.tools == ()
