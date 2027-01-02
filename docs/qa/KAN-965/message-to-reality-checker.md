@@ -1,11 +1,20 @@
 # KAN-965 Verification Proof Packet
 
 **Ticket:** KAN-965 (`[SEC-OPSIO-001] Bound Jinja2 Report Subprocesses, Scrub Stderr, and Enforce Report API Project Scope`)
-**Branch:** `fix/KAN-965-r2` (proof-packet remediation on top of `main` `76b3fefcd`)
-**Environment Scope:** Executed exclusively against local isolated PostgreSQL test database (`KB_TEST_DB_PREFIX=kan965_test`, non-superuser `kanban_app` with `FORCE ROW LEVEL SECURITY`). Zero requests or destructive probes were issued against `k.hackedyour.info` or `192.168.1.101`.
+**Branch:** `fix/kan965-r2` (proof-packet refresh on top of `main` `458811a16b1b07657126d91d6a87a3e24840cdae`)
+**Environment Scope:** Executed exclusively against a fresh isolated `pgvector/pgvector:pg16` Docker container (`COMPOSE_PROJECT_NAME=kan965r2`, `KB_TEST_DB_PREFIX=kan965_test`, torn down immediately after run, non-superuser `kanban_app` with `FORCE ROW LEVEL SECURITY`). Zero requests or destructive probes were issued against `k.hackedyour.info` or `192.168.1.101`.
 
-> **Auditor Bounded-Read Note:** Read `docs/qa/KAN-965/primary-source-excerpts.md` (`L1-L78`) first for verbatim line-numbered excerpts of bounded subprocess timeout/memory, stderr scrubbing, and API project scope checks in `reports.py` and `sandbox.py` without loading full source files.
-> Pair with the compact verbatim logs `docs/qa/KAN-965/unit-test-results.txt` (`L1-L59`, exit 0, `-W error`, `--cov-branch`) and `docs/qa/KAN-965/build-check.txt` (`L1-L28`, `make check` exit 0); zero `git-diff.patch` read is needed in Turn 1.
+## Mandatory Test Files (Direct `repo_read_file` Targets)
+
+Both mandatory test files are present at HEAD and included in `docs/qa/KAN-965/changed-files-manifest.txt`. Call `repo_read_file` directly on these exact paths instead of content-grepping:
+
+- `kanban/tests/api/test_reports_security.py` (**611 lines**) - 4 integration tests covering `credential_boundary` across all 8 report routes, session-user `list_report_templates` IDOR denial + foreign template `404`, cross-project template/issue denial, `503 REPORT_RENDER_BUSY`, oversized UTF-8/parameters, and deep AST rejection.
+- `kanban/tests/api/test_sec_domain_003.py` (**746 lines**) - 4 tests covering positive authorized reports, negative SEC-DOMAIN-003 exploit vectors, mode compatibility parity, and boundary/worker edge cases (updated stale pre-KAN-965 fail-open rlimit and raw-stderr assertions).
+- `kanban/tests/reports/test_sandbox_hardening.py` (**373 lines**) - 10 sandbox hardening unit tests covering multi-loop semaphores, saturation, cancellation process-group kill, fail-closed rlimits, stderr scrubbing, UTF-8 byte cap, AST bounds, off-loop parsing, and JSON payload bounds.
+- `kanban/tests/test_jinja_reports.py` (**930 lines**) - 28 existing Jinja report suite tests passing under `-W error`.
+
+> **Auditor Bounded-Read Note:** Read `docs/qa/KAN-965/primary-source-excerpts.md` (`L1-L78`) first for verbatim line-numbered excerpts of bounded subprocess timeout/memory, stderr scrubbing, and API project scope checks in `kanban/reports/sandbox.py` (996 lines) and `kanban/api/v1/reports.py` (1186 lines) without loading full source files.
+> Pair with the raw verbatim logs `docs/qa/KAN-965/unit-test-results.txt` (`L1-L206`, pytest summary at `L142-L206`, `EXIT=0`, `-W error`, `--cov-branch`) and `docs/qa/KAN-965/build-check.txt` (`L1-L37`, all 5 static checks `STEP_EXIT=0`, `EXIT=0`); zero `git-diff.patch` read is needed in Turn 1.
 
 ## Summary of Changes
 
@@ -30,11 +39,9 @@
 
 ## Turn-1 Primary Source Files
 
-Summed Turn-1 lines: **215** (strictly `<= 220`; zero `git-diff.patch` in Turn 1).
-
 - `docs/qa/KAN-965/primary-source-excerpts.md` (`L1-L78`, 78 lines) - verbatim line-numbered excerpts of `_get_render_semaphore`, `_apply_posix_rlimit`, `_raise_worker_failure`, `_execute_worker_subprocess`, `render_sandboxed_template_async`, `_enforce_credential_boundary`, and `_verify_issue_ids_scope`
-- `docs/qa/KAN-965/unit-test-results.txt` (`L1-L59`, 59 lines) - verbatim pytest `-W error -v --cov-branch` output with all 46 explicit test names, branch coverage table (`sandbox.py` 99%, `reports.py` 96%, `TOTAL` 97%), and `exit 0`
-- `docs/qa/KAN-965/build-check.txt` (`L1-L28`, 28 lines) - verbatim `make check` `exit 0` (`ruff check`, `ruff format --check`, `mypy` 1940 files, `lint-imports` 2 kept / 0 broken, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only`)
+- `docs/qa/KAN-965/unit-test-results.txt` (`L1-L206`, 206 lines; pytest output `L142-L206`) - raw verbatim pytest `-W error -v --cov-branch` output with all 46 explicit test names, branch coverage table (`sandbox.py` 99%, `reports.py` 96%, `TOTAL` 97%), and literal `EXIT=0`
+- `docs/qa/KAN-965/build-check.txt` (`L1-L37`, 37 lines) - raw verbatim output for `ruff check .`, `ruff format --check .` (5100 files), `mypy` (1963 source files), `lint-imports` (2 kept / 0 broken), and `check_no_dashes --all`, each with `STEP_EXIT=0` and overall literal `EXIT=0`
 - `docs/qa/KAN-965/ui-specialist-review.md` (`L1-L1`, 1 line) - `N/A - Non-UI Ticket`
 - `kanban/reports/sandbox.py` (`L301-L310`, 10 lines) - `_get_render_semaphore` per-event-loop bounded semaphore
 - `kanban/reports/sandbox.py` (`L525-L539`, 15 lines) - `_apply_posix_rlimit` fail-closed POSIX resource limit enforcement
@@ -43,14 +50,14 @@ Summed Turn-1 lines: **215** (strictly `<= 220`; zero `git-diff.patch` in Turn 1
 ## Additional Proof Artifacts
 
 - `docs/qa/KAN-965/git-diff.patch`: commit-scoped `git diff main..HEAD -- . ':!docs/qa'`
-- `kanban/api/v1/reports.py` (`L964-L1105`): `generate_workspace_report` & `generate_project_report` governance and template ownership checks
-- `kanban/tests/reports/test_sandbox_hardening.py`: 10 sandbox hardening unit tests
-- `kanban/tests/api/test_reports_security.py`: 4 report API security integration tests
-- `kanban/tests/api/test_sec_domain_003.py`: updated stale fail-open rlimit and raw-stderr assertions
-- `kanban/tests/test_jinja_reports.py`: existing report suite (28 tests passing)
+- `kanban/api/v1/reports.py` (`L964-L1105`, 1186 lines total): `generate_workspace_report` & `generate_project_report` governance and template ownership checks
+- `kanban/tests/reports/test_sandbox_hardening.py` (373 lines): 10 sandbox hardening unit tests
+- `kanban/tests/api/test_reports_security.py` (611 lines): 4 report API security integration tests
+- `kanban/tests/api/test_sec_domain_003.py` (746 lines): updated stale fail-open rlimit and raw-stderr assertions
+- `kanban/tests/test_jinja_reports.py` (930 lines): existing report suite (28 tests passing)
 
 ## Verification Results
 
-- Tests: `46 passed in 61.69s (0:01:01)` under `-W error` (`0` warnings, `0` failures, zero `-W ignore`/`-k` deselections).
+- Tests: `46 passed in 58.80s` under `-W error` (`0` warnings, `0` failures, zero `-W ignore`/`-k` deselections, literal `EXIT=0`).
 - Branch coverage: `kanban/reports/sandbox.py` `99%`, `kanban/api/v1/reports.py` `96%`, `TOTAL` `97%`.
-- Static checks: `make check` (`ruff check .`, `ruff format --check .`, `mypy` 1940 source files, `lint-imports` 2 kept / 0 broken, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only`) exited `0`.
+- Static checks: `ruff check .`, `ruff format --check .` (5100 files), `mypy` (1963 source files), `lint-imports` (2 kept / 0 broken), and `check_no_dashes --all` all exited `0` (literal `EXIT=0`).
