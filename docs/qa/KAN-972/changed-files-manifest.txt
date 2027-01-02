@@ -2,7 +2,7 @@ d04fe2abd5a8e75b0a531d21f8f83046d24ac0cb07a0e3c240bb83d2e96af0fe  .forgejo/workf
 9d933aad3b2882df897f7c7e1c198322ab5fc0d5a3043413167191b1a4158354  .forgejo/workflows/release.yml
 81762a55c852bd8f21a75e71d594717cc97fdde9e19bce8e9969bca8b89e8dcd  .github/actionlint.yaml
 6a5a907f78f3bf5d56b59c0b13b2bf42a4e4d7c4ce6b50d4ed32d2ee4d053303  docs/CI.md
-cc0df1e9168518572b1fe8933f517b52cdd13dc41a51a3a711b3e3753258c557  docs/qa/KAN-972/api-specialist-review.md
+735f0e7a4db7eb44efeebdff31e12de20862f6ea512e35e409e0e16e18ff8fe9  docs/qa/KAN-972/api-specialist-review.md
 eb018812354f1dc531a78e495625cb21948559c65106a5d32c86f726fab65370  docs/qa/KAN-972/build-check.txt
 047b03589d128ac9a08dc13250ed2d834fe7cbb0da7b300c7b01cb9425eecb0c  docs/qa/KAN-972/git-diff.patch
 6eb02f9e68b76ec5860149358f43a40b32ed0ed665ac34352d25859222b051bc  docs/qa/KAN-972/message-to-reality-checker.md

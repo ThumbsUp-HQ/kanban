@@ -1,5 +1,5 @@
-03a6d9136590bca53342b01951f3661d3a7c5adc7d526d667257556375426553  .forgejo/workflows/release.yml
-65d9f396853a53eb5373a2478582e9a4052f4d9094ae0e82fcc69684661ca411  docs/qa/KAN-973/api-specialist-review.md
+9d933aad3b2882df897f7c7e1c198322ab5fc0d5a3043413167191b1a4158354  .forgejo/workflows/release.yml
+b409d566c03b84364f29a2228f1aeda7004ba24811bf18d146cad05723af60d4  docs/qa/KAN-973/api-specialist-review.md
 84cd499f9d82c27b831292f86c04989e409a4baf4dc0cc8173fe6acb60ce8d33  docs/qa/KAN-973/build-check.txt
 ae001cc6c9dc1b3448f3c1f232a5e2ec693ef7f7dec5752dd4f8321c06693230  docs/qa/KAN-973/git-diff.patch
 51c117bc295d1e7a205c8cff8d445eb1f07494e920835d32670c537139518541  docs/qa/KAN-973/message-to-reality-checker.md

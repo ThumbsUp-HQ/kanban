@@ -8,6 +8,8 @@ Call `repo_read_file` directly on these artifacts:
 4. `docs/qa/KAN-984/screenshots/06-clear-veto-modal-mobile-dark.png` (`390x844` Dark mode mobile capture alongside `01`, `02`, `03`, `03a`, `03b`, `04`, `05`)
 
 ## Critical Security Alignment Fix (r5)
+
+- **CI-1684 ESLint-only note:** `kanban/web/e2e/kan984-veto-breaker.spec.ts` received a lint-only update at merge `7a913ef76` (block-body arrow wrappers for `no-confusing-void-expression` and `String(...)` wrappers for `restrict-template-expressions`; zero behavioral change). Manifest and `manifest-verify.txt` refreshed to match.
 - **Backend RBAC reality (`issue_workflow.py:489-491`, `permissions.py:227`, `primitives.py:55-68`):**
   Python `IntFlag` `|` constructs a **required bitmask** (`required = Capability.ADMIN | Capability.EDIT | Capability.TRANSITION = 76`), enforced via `if (caps & required) != required: raise ProblemException("INSUFFICIENT_CAPABILITY", 403)`. Every single bit (`ADMIN && EDIT && TRANSITION`) is required - NOT any single bit.
 - **Shared fail-closed frontend helpers (`kanban/web/src/features/gates/types.ts:236-269`):**

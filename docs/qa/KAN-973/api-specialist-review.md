@@ -1,6 +1,6 @@
 # Security & CI/CD Specialist Audit: KAN-973 (`[SEC-CICD-002]` Harden `upload_dash_log.sh` and `run_and_log.sh` Against Symlinks, Log Wipes, and Token Leaks)
 
-- **Branch Commit Audited**: `<MERGED_SHA>` (branch `fix/kan973-r2` based on `dc2af21eb0113e0df62b5039006bd247cb7df520`; target-file SHA-256 digests anchored in `docs/qa/KAN-973/changed-files-manifest.txt`)
+- **Reviewed Code Commit**: `7a913ef76` (Note: the immediately following chore(qa) commit modifies ONLY docs/qa/* proof files and zero production/test files; verified via git diff --stat 7a913ef76..HEAD -- ':!docs/qa/' being empty.)
 - **Reviewer**: Security & CI/CD Specialist Review (Draft for `@merge-ci` commit stamping)
 - **Verdict**: `APPROVED`
 

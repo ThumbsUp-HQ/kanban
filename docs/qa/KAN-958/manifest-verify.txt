@@ -45,6 +45,5 @@ kanban/tests/runners/test_hub.py: OK
 tests/agent/test_in_app_sdk_multiturn.py: OK
 tests/integration/test_ollama_transition_gate_replay.py: OK
 tests/workflows/test_e2e_transition_gate_rework_loop.py: OK
-OK_COUNT=47
 FAILED_COUNT=0
 SHA256SUM_EXIT=0

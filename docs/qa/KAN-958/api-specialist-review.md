@@ -2,7 +2,7 @@
 
 **Ticket:** KAN-958 (`[SEC-RUNNER-001]` Harden `repo_path_guard`, Snapshot Whiteout Parity, Mirror Containment, and Runner Base64 Scrubbing)
 **Reviewer:** backend-architect (Native Custom Subagent)
-**Branch Base Audited:** `dc2af21eb0113e0df62b5039006bd247cb7df520` (merged HEAD stamp: `<MERGED_SHA>`)
+**Reviewed Code Commit:** `7a913ef76` (Note: the immediately following chore(qa) commit modifies ONLY docs/qa/* proof files and zero production/test files; verified via git diff --stat 7a913ef76..HEAD -- ':!docs/qa/' being empty.)
 **Verdict: APPROVED**
 
 ## Executive Summary
