@@ -3,7 +3,7 @@
  RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan932-r3-cfdb3753/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/drawer-rail/StatePriorityRows.test.tsx (7 tests) 289ms
+ ✓ src/features/drawer-rail/StatePriorityRows.test.tsx (7 tests) 309ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -106,21 +106,21 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer-rail/PropertiesRail.test.tsx (36 tests) 1841ms
+ ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2332ms
+   ✓ AssigneesRow (18)
+     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 463ms
+     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 379ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
 
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx (37 tests) 2058ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2281ms
-   ✓ AssigneesRow (18)
-     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 466ms
-     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 363ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
@@ -509,18 +509,18 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer 
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer/IssueSurface.test.tsx (77 tests) 5319ms
+ ✓ src/features/drawer/IssueSurface.test.tsx (77 tests) 5721ms
    ✓ IssueSurface (77)
      ✓ Live Persistence & Backend Normalization (KANBA-165) (20)
-       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 410ms
-       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 335ms
+       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 434ms
+       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 392ms
      ✓ getIssueAttachments helper and split-section-attachments (12)
-       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 577ms
+       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 614ms
 
  Test Files  4 passed (4)
-      Tests  138 passed (138)
-   Start at  04:26:50
-   Duration  7.02s (tests 68%, environment 20%, import 9%, transform 3%, worker 1%)
+      Tests  139 passed (139)
+   Start at  07:50:23
+   Duration  7.49s (tests 70%, environment 20%, import 8%, transform 2%, worker 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
@@ -531,4 +531,26 @@ All files          |   99.42 |    97.16 |    98.9 |   99.37 |
  ...ertiesRail.tsx |   99.07 |    96.26 |   98.27 |   98.97 | 462,731           
  ...iorityRows.tsx |     100 |      100 |     100 |     100 |                   
 -------------------|---------|----------|---------|---------|-------------------
-EXIT=0
+VITEST_EXIT=0
+
+=== E2E_PORT=4192 pnpm --dir kanban/web exec playwright test e2e/kan932-rail-layout.spec.ts --project=desktop ===
+[WebServer] [plugin builtin:vite-reporter] 
+[WebServer] (!) Some chunks are larger than 500 kB after minification. Consider:
+[WebServer] - Using dynamic import() to code-split the application
+[WebServer] - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+[WebServer] - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+
+Running 1 test using 1 worker
+
+(node:2174738) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+01-drawer-kan1-desktop-1440x900-light.png {"docScrollWidth":1440,"innerWidth":1440,"railOverflowCount":0,"overflowingControls":[],"targetEnvVisible":true,"targetEnvText":"Target Environment","targetEnvRight":1226.6,"inProgressText":"⚙️ In Progress","inProgressRight":770,"inProgressClipped":false,"vendorRight":1381,"reconnectingChip":null}
+02-drawer-kan1-desktop-1440x900-dark.png {"docScrollWidth":1440,"innerWidth":1440,"railOverflowCount":0,"overflowingControls":[],"targetEnvVisible":true,"targetEnvText":"Target Environment","targetEnvRight":1226.6,"inProgressText":"⚙️ In Progress","inProgressRight":770,"inProgressClipped":false,"vendorRight":1381,"reconnectingChip":null}
+03-drawer-kan1-tablet-1024x768-light.png {"docScrollWidth":1024,"innerWidth":1024,"railOverflowCount":0,"overflowingControls":[],"targetEnvVisible":true,"targetEnvText":"Target Environment","targetEnvRight":465.7,"inProgressText":"⚙️ In Progress","inProgressRight":617.7,"inProgressClipped":false,"vendorRight":1005.7,"reconnectingChip":null}
+04-drawer-kan1-mobile-390x844-light.png {"docScrollWidth":390,"innerWidth":390,"railOverflowCount":0,"overflowingControls":[],"targetEnvVisible":true,"targetEnvText":"Target Environment","targetEnvRight":132.4,"inProgressText":"⚙️ In Progress","inProgressRight":309,"inProgressClipped":false,"vendorRight":252,"reconnectingChip":null}
+05-drawer-kan1-mobile-390x844-dark.png {"docScrollWidth":390,"innerWidth":390,"railOverflowCount":0,"overflowingControls":[],"targetEnvVisible":true,"targetEnvText":"Target Environment","targetEnvRight":132.4,"inProgressText":"⚙️ In Progress","inProgressRight":309,"inProgressClipped":false,"vendorRight":252,"reconnectingChip":null}
+page_errors=0 console_errors=0 csp_notices=10
+  ✓  1 [desktop] › e2e/kan932-rail-layout.spec.ts:426:3 › KAN-932 Properties Rail responsive layout › renders unclipped rail controls across Desktop, Tablet, and Mobile viewports (8.2s)
+
+  1 passed (54.3s)
+PLAYWRIGHT_EXIT=0
