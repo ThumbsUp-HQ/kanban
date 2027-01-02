@@ -48,4 +48,10 @@ $ uv run python -m database.migrations.cli check-migrations --static-only
 OK: All 139 migrations valid. Single head: p6_72_customizable_rework_breaker_bounds
 STEP_EXIT=0
 
+$ bash -n scripts/ci/forgejo_pre_receive_secret_gate.sh
+BASH_N_EXIT=0
+
+$ docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:v0.9.0 /mnt/scripts/ci/forgejo_pre_receive_secret_gate.sh
+SHELLCHECK_EXIT=0
+
 EXIT=0

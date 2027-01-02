@@ -11,10 +11,10 @@ Specialist Review Note: `docs/qa/KAN-974/api-specialist-review.md` is preserved 
 Read these exact files first (exact disk line counts verified at `2f4733a04178ca20e13b07054f8cfeb84b44a3ef`):
 
 - `docs/qa/KAN-974/primary-source-excerpts.md` (`213` lines; `189` numbered lines checked, `EXCERPT_MISMATCHES=0`)
-- `docs/qa/KAN-974/unit-test-results.txt` (`59 passed in 7.63s`, `96%` branch coverage on `scripts/ci/secret_scan_gate.py`, `-q -W error` so parametrize IDs containing synthetic test tokens do not trip `secret_scan_gate.py --staged`, literal `EXIT=0`; `secret_scan_gate.py --full-history` literal `EXIT=0`)
-- `docs/qa/KAN-974/build-check.txt` (`51` lines; `make check` `7/7`, every step `STEP_EXIT=0`, overall `EXIT=0`)
+- `docs/qa/KAN-974/unit-test-results.txt` (`16` lines; `59 passed in 7.63s`, `96%` branch coverage on `scripts/ci/secret_scan_gate.py`, `-q -W error` so parametrize IDs containing synthetic test tokens do not trip `secret_scan_gate.py --staged`, literal `EXIT=0`; `secret_scan_gate.py --full-history` literal `EXIT=0`)
+- `docs/qa/KAN-974/build-check.txt` (`57` lines; `make check` `7/7`, every step `STEP_EXIT=0`, plus `bash -n` `BASH_N_EXIT=0` and `koalaman/shellcheck:v0.9.0` `SHELLCHECK_EXIT=0`, overall `EXIT=0`)
 - `docs/qa/KAN-974/changed-files-manifest.txt` (`13` entries; `sha256sum -c` verified OK, `0 FAILED`)
-- `.forgejo/workflows/ci.yml` (`843` lines total; `secret-history-gate` at `L461-L501`)
+- `.forgejo/workflows/ci.yml` (`843` lines total; `secret-history-gate` job header at `L450`, scan step `L462-L491`, Dash upload `L493-L498`, `docker-build:` at `L500`, `needs: [secret-history-gate]` at `L501`)
 - `scripts/ci/forgejo_pre_receive_secret_gate.sh` (`32` lines total)
 - `scripts/ci/secret_scan_gate.py` (`1086` lines total)
 - `.secret-scan-baseline.json` (`3906` lines total; `201` scoped v1 entries)
@@ -24,12 +24,12 @@ Read these exact files first (exact disk line counts verified at `2f4733a04178ca
 ## Summary of Implementation Verified Intact
 
 1. **Unconditional Trusted Base Ref Baseline Loading (`.forgejo/workflows/ci.yml`, `scripts/ci/forgejo_pre_receive_secret_gate.sh`, `scripts/ci/secret_scan_gate.py`):**
-   - `secret-history-gate` in `.forgejo/workflows/ci.yml` (`L461-L501`) validates 40-hex `PR_BASE_SHA`, extracts `run_and_log.sh`, `secret_scan_gate.py`, and `.secret-scan-baseline.json` into `${TRUSTED_DIR}`, and invokes `python3 -I -B "${TRUSTED_DIR}/scripts/ci/secret_scan_gate.py" --full-history --repo "${PWD}" --baseline "${TRUSTED_DIR}/.secret-scan-baseline.json"`. Non-PR runs invoke `python3 -I -B` with `--baseline "${PWD}/.secret-scan-baseline.json"`. `docker-build.needs: [secret-history-gate]` is preserved (`L500`).
+   - `secret-history-gate` in `.forgejo/workflows/ci.yml` (job header `L450`, scan step `L462-L491`, Dash upload `L493-L498`) validates 40-hex `PR_BASE_SHA`, extracts `run_and_log.sh`, `secret_scan_gate.py`, and `.secret-scan-baseline.json` into `${TRUSTED_DIR}`, and invokes `python3 -I -B "${TRUSTED_DIR}/scripts/ci/secret_scan_gate.py" --full-history --repo "${PWD}" --baseline "${TRUSTED_DIR}/.secret-scan-baseline.json"`. Non-PR runs invoke `python3 -I -B` with `--baseline "${PWD}/.secret-scan-baseline.json"`. `docker-build:` (`L500`) preserves `needs: [secret-history-gate]` (`L501`).
    - `scripts/ci/forgejo_pre_receive_secret_gate.sh` (`L1-L32`) rejects missing or symlinked (`-L`) scanner/baseline files and runs `exec python3 -I -B`.
    - `scripts/ci/secret_scan_gate.py` (`L283-L334`) enforces `_validate_no_symlink_components` (`os.lstat` parent-walk rejecting symlinks and `..` traversal) and `_read_regular_file_nofollow` (`os.O_NOFOLLOW` + `stat.S_ISREG`) on `--baseline`, failing closed if an explicit baseline is missing or invalid.
 2. **Full-Block PEM Hashing & Scoped Baseline v1 (`.secret-scan-baseline.json`, `scripts/ci/secret_scan_gate.py`):**
    - `PRIVATE_KEY_BLOCK` hashes the full PEM block body from `BEGIN` through `END` (or bounded up to `MAX_PEM_BODY_BYTES = 65536` when unclosed). All `4` legacy global header-only PEM wildcards (lengths `27, 30, 31, 35`) remain absent (`0` found).
-   - `load_baseline` (`L472-L507`) enforces `schema_version == 1` (`type(v) is int`), strict 64-hex `sha256`, redacted `...<len=` `preview`, non-empty `reason`/`reviewer`, ISO-8601 `expires_at` (expired entries fail closed), non-empty repo-relative `paths` (rejecting leading `/`, `..`, `*`, `?`), and non-empty 40/64-hex `commits`.
+   - Entry parser tail (`L472-L500`) and `load_baseline` (`L503+`) enforce `schema_version == 1` (`type(v) is int`), strict 64-hex `sha256`, redacted `...<len=` `preview`, non-empty `reason`/`reviewer`, ISO-8601 `expires_at` (expired entries fail closed), non-empty repo-relative `paths` (rejecting leading `/`, `..`, `*`, `?`), and non-empty 40/64-hex `commits`.
    - `_collect_commit_occurrences` (`L633-L671`) uses `git log --root --cc --raw --no-abbrev --no-renames` cross-checked against `git rev-list --all --objects` so copying an allowlisted fixture blob to another path or introducing an evil merge fails closed while clean merges carrying untouched parent files pass.
    - `write_baseline` uses `O_NOFOLLOW` and refuses to overwrite existing reviewed or corrupt baseline files.
 3. **Stdlib-Only Scanner Blind-Spot Closures (`scripts/ci/secret_scan_gate.py`):**
@@ -72,9 +72,9 @@ Read these exact files first (exact disk line counts verified at `2f4733a04178ca
 ## Verification Proof Artifacts
 
 - `docs/qa/KAN-974/unit-test-results.txt` - unedited unfiltered `pytest` (`-p no:database.testing.pg_harness -q -W error`, `COVERAGE_CORE=ctrace`; `-q` avoids printing synthetic parametrize token IDs that trip `secret_scan_gate.py --staged`) across `kanban/tests/ci/test_secret_scan_gate.py` and `scripts/tests/test_ci_workflow.py` (`59 passed in 7.63s`, `96%` branch coverage on `scripts/ci/secret_scan_gate.py`, literal `EXIT=0`) plus `python3 scripts/ci/secret_scan_gate.py --full-history` (literal `EXIT=0`, `0 un-allowlisted secrets detected`).
-- `docs/qa/KAN-974/build-check.txt` - unedited `make check` (`7/7`: `ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only`; every step `STEP_EXIT=0`, overall `EXIT=0`).
+- `docs/qa/KAN-974/build-check.txt` - unedited `make check` (`7/7`: `ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only`; every step `STEP_EXIT=0`), plus `bash -n scripts/ci/forgejo_pre_receive_secret_gate.sh` (`BASH_N_EXIT=0`) and `koalaman/shellcheck:v0.9.0` (`SHELLCHECK_EXIT=0`), overall `EXIT=0`.
 - `docs/qa/KAN-974/primary-source-excerpts.md` - programmatically extracted 1-indexed excerpts (`213` lines, `189` lines checked, `EXCERPT_MISMATCHES=0`).
 - `docs/qa/KAN-974/ui-specialist-review.md` - `N/A - Non-UI Ticket`.
 - `docs/qa/KAN-974/api-specialist-review.md` - preserved intact for fresh replacement against merged HEAD.
-- `docs/qa/KAN-974/git-diff.patch` - refreshed unified diff excluding `docs/qa/` (synthetic test/regex literals masked to satisfy automated secret scanners; zero raw secret material).
+- `docs/qa/KAN-974/git-diff.patch` - preserved original KAN-974 merge diff excluding `docs/qa/` (synthetic test/regex literals masked to satisfy automated secret scanners; zero raw secret material).
 - `docs/qa/KAN-974/changed-files-manifest.txt` - `13` entries recomputed last (`sha256sum -c` OK, `0 FAILED`).
