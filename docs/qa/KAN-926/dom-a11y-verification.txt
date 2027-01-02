@@ -1,25 +1,36 @@
-KAN-926 Round-2 Playwright DOM & Accessibility Verification
-viewport: 1440x900 | target: local hermetic kanban/web/dist (127.0.0.1)
+KAN-926 Playwright DOM & Accessibility Verification
+--- Desktop 1440x900 (local hermetic kanban/web/dist) ---
 double_at_occurrences: 0
 double_at_testid_count: 0
 double_at_aria_count: 0
 reconnecting_toast_count: 0
 rail_horizontal_overflow_px: 0
 assignees_row_overflow_px: 0
---- Board Card KAN-1 (raw input: @alex_rivera, @@double_at, plain_user, @@qasentinelbot) ---
+Board Card KAN-1 (raw input: @alex_rivera, @@double_at, plain_user, @@qasentinelbot):
   chip text="Urgent" title="Priority: Urgent"
   chip text="AR@alex_rivera"
   chip text="DA@double_at"
   chip text="PU@plain_user"
-  chip text="🤖QA Sentinel Bot" title="QA Sentinel Bot (@qasentinelbot)"
---- Board Card KAN-2 (raw input: @alex_rivera, @qasentinelbot) ---
+  chip text="QA Sentinel Bot" title="QA Sentinel Bot (@qasentinelbot)"
+Board Card KAN-2 (raw input: @alex_rivera, @qasentinelbot):
   chip text="High" title="Priority: High"
   chip text="AR@alex_rivera"
-  chip text="🤖QA Sentinel Bot" title="QA Sentinel Bot (@qasentinelbot)"
---- Drawer KAN-1 AssigneesRow ---
+  chip text="QA Sentinel Bot" title="QA Sentinel Bot (@qasentinelbot)"
+Drawer KAN-1 AssigneesRow:
   data-testid="assignee-principal-alex_rivera" text="@alex_rivera" aria-label="Remove @alex_rivera" title="@alex_rivera"
   data-testid="assignee-principal-double_at" text="@double_at" aria-label="Remove @double_at" title="@double_at"
   data-testid="assignee-principal-plain_user" text="@plain_user" aria-label="Remove @plain_user" title="@plain_user"
   data-testid="assignee-principal-qasentinelbot" text="QA Sentinel Bot" aria-label="Remove @qasentinelbot" title="QA Sentinel Bot (@qasentinelbot)"
---- Drawer KAN-1 CreatedByRow ---
+Drawer KAN-1 CreatedByRow:
   data-testid="creator-handle" text="@alex_rivera"
+
+--- Cross-Device Tablet 768x1024 & Mobile 390x844 (rebased HEAD 17739c133, hermetic dist) ---
+03-drawer-kan1-tablet-768x1024-light.png: double_at=0 testid_double_at=0 aria_double_at=0 reconnecting=0 rail_horizontal_overflow_px=0 assignees_row_overflow_px=0 doc_overflow_px=0 console_errors=0 page_errors=0 creator="@alex_rivera"
+03-drawer-kan1-tablet-768x1024-dark.png:  double_at=0 testid_double_at=0 aria_double_at=0 reconnecting=0 rail_horizontal_overflow_px=0 assignees_row_overflow_px=0 doc_overflow_px=0 console_errors=0 page_errors=0 creator="@alex_rivera"
+04-drawer-kan1-mobile-390x844-light.png:  double_at=0 testid_double_at=0 aria_double_at=0 reconnecting=0 rail_horizontal_overflow_px=0 assignees_row_overflow_px=0 doc_overflow_px=0 console_errors=0 page_errors=0 creator="@alex_rivera"
+04-drawer-kan1-mobile-390x844-dark.png:   double_at=0 testid_double_at=0 aria_double_at=0 reconnecting=0 rail_horizontal_overflow_px=0 assignees_row_overflow_px=0 doc_overflow_px=0 console_errors=0 page_errors=0 creator="@alex_rivera"
+Normalized pills on all 4 cross-device captures (raw input: @alex_rivera, @@double_at, plain_user, @@qasentinelbot; created_by: @@alex_rivera):
+  assignee-principal-alex_rivera: "@alex_rivera"
+  assignee-principal-double_at: "@double_at"
+  assignee-principal-plain_user: "@plain_user"
+  assignee-principal-qasentinelbot: "QA Sentinel Bot"
