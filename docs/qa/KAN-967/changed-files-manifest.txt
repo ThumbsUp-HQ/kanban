@@ -1,8 +1,8 @@
-98c649bc436862ad15697aa5c90c7d9637d375d52fc06a41a90c1dd366377cda  docs/qa/KAN-967/api-specialist-review.md
+ecc5c3a4dae216504d58c761d3d14be1b37a18892a1094ff0bc8d2b179966c2d  docs/qa/KAN-967/api-specialist-review.md
 798d0adcc438b56ae55e79e401bf5f20141cf04164423b12984ec5715a1da482  docs/qa/KAN-967/build-check.txt
 0772e3efa0d135a363165f4a86be400775cf1575ab82a0ebaec9f42b3a7faf2d  docs/qa/KAN-967/git-diff.patch
-3436a942668650fe3e0d04d6ba59654f17cd7db975a565bf0c80290fc3a36009  docs/qa/KAN-967/message-to-reality-checker.md
-d97a23004e15cbcf408e0309b7ae9fa0d77bf13994504cb5bc13526bc146fe3c  docs/qa/KAN-967/primary-source-excerpts.md
+00ace0835b2e317e5e2ec01fce243af81186e1bd289f0fb604b5df1ce6bd1eb8  docs/qa/KAN-967/message-to-reality-checker.md
+cac2a6e9435b3e05d2d9c65128d373058116032c240521d47b02ec41d4bb8cdb  docs/qa/KAN-967/primary-source-excerpts.md
 df2107aa69cec6ec3eddcf0a590c09132798aa95394eb3b77f741c9ff4b2eeb8  docs/qa/KAN-967/screenshots/01-consent-unselected-desktop-light.png
 90d469a4cd1a9684afdbebb3b49a86b4912f589d6fd840b75142f9644fae113c  docs/qa/KAN-967/screenshots/02-scope-only-disabled-desktop-dark.png
 d1f09cc5dad127ff1978697cd5538d01c279518175977272409d6cd857577974  docs/qa/KAN-967/screenshots/03-admin-destructive-desktop-light.png

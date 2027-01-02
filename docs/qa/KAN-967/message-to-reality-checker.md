@@ -8,12 +8,12 @@ Specialist Reviews: `docs/qa/KAN-967/api-specialist-review.md` and `docs/qa/KAN-
 ## First-Step Direct Read List (Exact Disk Line Counts)
 
 1. **Verbatim Primary Source Excerpts (`EXCERPT_MISMATCHES=0`):**
-   - `docs/qa/KAN-967/primary-source-excerpts.md` (`1042` lines; `983` lines programmatically re-verified against disk, `0` mismatches):
-     - `kanban/oauth/server.py` `L220-L367` (`v2|` canonical JSON consent CSRF HMAC)
-     - `kanban/oauth/device.py` `L870-L912` (fresh AAL2 gate), `L926-L968` (empty `allowed_scopes` rejection + strict intersection), `L971-L995` (workspace project ownership), `L998-L1047` (admin/destructive role dominance), `L1050-L1260` (empty `allowed_projects` rejection + tier opt-in), `L1315-L1515` (atomic advisory lock + `FOR UPDATE` + conditional `UPDATE`)
-     - `kanban/api/v1/oauth.py` `L1310-L1460` (`oauth_authorize_decision` parity), `L3220-L3330` (`activate_device` handler)
+   - `docs/qa/KAN-967/primary-source-excerpts.md` (`278` lines; `224` lines programmatically re-verified against disk, `0` mismatches, plus source index table for surrounding context):
+     - `kanban/oauth/server.py` `L220-L249` (`_build_consent_csrf_message`), `L316-L367` (`verify_consent_csrf_token`)
+     - `kanban/oauth/device.py` `L868-L908` (`_enforce_fresh_aal2`), `L927-L966` (`_validate_and_narrow_device_scopes`), `L1072-L1089` (empty `allowed_projects` & conflicting tier guard), `L1316-L1342` (advisory lock & cross-workspace guard), `L1376-L1391` (pending row `FOR UPDATE` lock)
+     - Source index pointers to `kanban/oauth/device.py:968-1515`, `kanban/api/v1/oauth.py:1310-1460`, and `kanban/api/v1/oauth.py:3184-3342`
 2. **100% Unedited Test Logs & Summary (ZERO lines stripped):**
-   - `docs/qa/KAN-967/unit-test-summary.md` (`24` lines - compact table with exact line anchors)
+   - `docs/qa/KAN-967/unit-test-summary.md` (`23` lines - compact table with exact line anchors)
    - `docs/qa/KAN-967/unit-test-results.txt` (`299` lines - 100% unedited raw stdout/stderr: Python `108 passed in 110.16s (0:01:50)` at `L262`, `-v -W error`, `PYTEST_EXIT=0`, branch coverage at `L264-L274` (`oauth.py 96%`, `device.py 95%`, `server.py 97%`, `TOTAL 96%`, `COVERAGE_EXIT=0`), Vitest `50 passed (50)` v8 coverage `99.6% Stmts / 96.13% Branch` `VITEST_EXIT=0` at `L275-L299`)
 3. **Tablet, Mobile & Desktop Screenshots (All 10 PNGs Visually Inspected via `read_file`):**
    - Read Tablet (`06-consent-unselected-tablet.png`, `768 x 1361`) and Mobile (`04-projects-error-mobile-light.png`, `390 x 1649`) FIRST, then all Desktop Light/Dark captures below.
@@ -25,6 +25,7 @@ Specialist Reviews: `docs/qa/KAN-967/api-specialist-review.md` and `docs/qa/KAN-
 ## Screenshots - All 6 Required States & Viewport Metadata (All 10 PNGs)
 
 Every screenshot below has **zero offline/reconnecting banners**, **zero horizontal overflow**, **`>=44px` touch targets** on action buttons, and WCAG AA contrast across Light and Dark themes.
+Note: `07-completion-approved-desktop-light.png` (`"Device Approved!"`) is the app's legitimate `data-testid="completion-approved"` UI screen, NOT a QA approval banner.
 
 | Priority / Required State | File | Dimensions (px) | Viewport / Theme | Banners / Overflow |
 | :--- | :--- | :--- | :--- | :--- |
