@@ -741,5 +741,121 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
       });
       expect(await screen.findByTestId('project-rework-success')).toBeDefined();
     });
+
+    it('KAN-986: hides Unlock All Locked Tickets button for agent and non-admin callers', async () => {
+      vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
+      vi.spyOn(client, 'apiFetch').mockImplementation((method: string, path: string) => {
+        if (method === 'GET' && path === '/api/v1/projects/{project_ref}/issues') {
+          return Promise.resolve({
+            items: [
+              {
+                id: 'iss-1',
+                key: 'KAN-1',
+                summary: 'Locked ticket',
+                state_id: 'st-1',
+                board_rank: '0001',
+                rework_tripped_at: '2026-12-31T18:00:00Z',
+              },
+            ],
+            next_cursor: null,
+          });
+        }
+        return Promise.resolve({ is_project_admin: true });
+      });
+
+      // Agent caller with admin prop must not see the Unlock All button
+      const agentClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      });
+      agentClient.setQueryData(['me'], { principal_type: 'agent', is_agent: true });
+      const { unmount } = render(
+        <QueryClientProvider client={agentClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/settings/workflows']}>
+            <WorkflowStudioPage projectKeyOverride="KAN" isAdmin={true} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('workflow-studio-page')).toBeDefined();
+      });
+      expect(screen.queryByTestId('workflow-unlock-all-vetos-btn')).toBeNull();
+      unmount();
+
+      // Non-admin caller must not see the Unlock All button
+      renderPage({ isAdmin: false });
+      await waitFor(() => {
+        expect(screen.getByText('Not found or no access')).toBeDefined();
+      });
+      expect(screen.queryByTestId('workflow-unlock-all-vetos-btn')).toBeNull();
+    });
+
+    it('KAN-986: displays skipped pending count and modal error alert on bulk reset failure', async () => {
+      vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
+      vi.spyOn(client, 'apiFetch').mockImplementation((method: string, path: string) => {
+        if (method === 'GET' && path === '/api/v1/projects/{project_ref}/issues') {
+          return Promise.resolve({
+            items: [
+              {
+                id: 'iss-1',
+                key: 'KAN-1',
+                summary: 'Locked ticket 1',
+                state_id: 'st-1',
+                board_rank: '0001',
+                rework_tripped_at: '2026-12-31T18:00:00Z',
+              },
+              {
+                id: 'iss-2',
+                key: 'KAN-2',
+                summary: 'Locked ticket 2',
+                state_id: 'st-1',
+                board_rank: '0002',
+                rework_tripped_at: '2026-12-31T18:05:00Z',
+              },
+            ],
+            next_cursor: null,
+          });
+        }
+        if (method === 'POST' && path === '/api/v1/projects/{project_ref}/reset-rework-breakers') {
+          return Promise.reject(new Error('Server refused bulk unlock'));
+        }
+        return Promise.resolve({ is_project_admin: true });
+      });
+
+      renderPage({ isAdmin: true });
+
+      const unlockBtn = await screen.findByTestId('workflow-unlock-all-vetos-btn');
+      expect(unlockBtn.textContent).toContain('Unlock All Locked Tickets (2)');
+      fireEvent.click(unlockBtn);
+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
+
+      await waitFor(() => {
+        const modal = screen.getByTestId('clear-veto-lock-modal');
+        const alertEl = modal.querySelector('[role="alert"]');
+        expect(alertEl).not.toBeNull();
+        expect(alertEl?.textContent).toContain('Server refused bulk unlock');
+      });
+
+      // Now simulate partial success with skipped_pending_keys
+      vi.spyOn(client, 'apiFetch').mockImplementation((method: string, path: string) => {
+        if (method === 'POST' && path === '/api/v1/projects/{project_ref}/reset-rework-breakers') {
+          return Promise.resolve({
+            status: 'reset',
+            project_key: 'KAN',
+            unlocked_count: 1,
+            unlocked_keys: ['KAN-1'],
+            skipped_pending_keys: ['KAN-2'],
+          });
+        }
+        return Promise.resolve({ is_project_admin: true });
+      });
+
+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('project-rework-success').textContent).toContain(
+          'Unlocked 1 tickets (1 skipped with pending gates).',
+        );
+      });
+    });
   });
 });

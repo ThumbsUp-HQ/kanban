@@ -283,3 +283,53 @@ async def test_bulk_reset_rework_breakers_rejects_member_caller(
     assert exc_info.value.status == 403
     assert exc_info.value.code == "INSUFFICIENT_CAPABILITY"
     session.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_bulk_reset_rework_breakers_scrubs_secret_in_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Synthetic secret tokens in the audit note are redacted by scrub_text."""
+    ws_id = uuid.uuid4()
+    project_id = uuid.uuid4()
+    project = SimpleNamespace(id=project_id, identifier="SEC", workspace_id=ws_id)
+    iss_1 = _make_issue(project_id, 1, streak=3)
+    recorded_activities: list[dict[str, Any]] = []
+
+    class _FakeSession:
+        async def execute(self, _stmt: object) -> _FakeScalarsResult:
+            return _FakeScalarsResult([iss_1])
+
+        flush = AsyncMock()
+        commit = AsyncMock()
+
+    monkeypatch.setattr(issue_workflow, "get_project_or_404", AsyncMock(return_value=project))
+    monkeypatch.setattr(issue_workflow, "require_capability", AsyncMock())
+
+    async def _fake_record_activity(**kwargs: object) -> None:
+        recorded_activities.append(kwargs)
+
+    monkeypatch.setattr(issue_workflow, "record_activity", _fake_record_activity)
+
+    # Assemble synthetic token at runtime so static scanners do not flag fixtures.
+    synthetic_secret = "ghp_" + ("Ab12" * 9)
+    caller = PrincipalContext(
+        principal_id=uuid.uuid4(),
+        workspace_id=ws_id,
+        principal_type="user",
+        token_scopes=("session",),
+    )
+
+    resp = await api_bulk_reset_rework_breakers(
+        project_ref="SEC",
+        caller=caller,
+        session=_FakeSession(),  # type: ignore[arg-type]
+        body=ResetReworkBreakerRequest(note=f"Reset after rotating {synthetic_secret}"),
+    )
+
+    assert resp.status_code == 200
+    assert len(recorded_activities) == 1
+    persisted_note = recorded_activities[0]["payload"]["note"]
+    assert synthetic_secret not in persisted_note
+    upper_note = persisted_note.upper()
+    assert "REDACTED" in upper_note or "***" in upper_note

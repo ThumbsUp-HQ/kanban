@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import * as clientModule from '../../api/client.ts';
+import * as realtimeStatusModule from '../../api/RealtimeStatus.tsx';
 import { BoardView } from './BoardView.tsx';
 import * as boardApiModule from './boardApi.ts';
 import * as gatesModule from '../gates/index.ts';
@@ -1491,7 +1492,10 @@ describe('BoardView Component', () => {
       expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
     });
 
-    it('opens bulk modal, calls bulk reset endpoint with audit note, and clears locked pills', async () => {
+    it('opens bulk modal, calls bulk reset endpoint with audit note, announces, and clears locked pills', async () => {
+      const announceSpy = vi.spyOn(realtimeStatusModule, 'announce').mockImplementation(() => {
+        /* no-op */
+      });
       const apiFetchSpy = vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
         status: 'reset',
         project_key: 'KAN',
@@ -1508,6 +1512,10 @@ describe('BoardView Component', () => {
           currentUserCapabilities={['PROJECT_ADMIN']}
         />,
       );
+
+      // Locked GateStatusPill indicators must exist before unlock.
+      expect(screen.getByTestId('gate-tripped-KAN-10')).toBeDefined();
+      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
 
       const unlockBtn = screen.getByTestId('board-unlock-all-vetos-btn');
       expect(unlockBtn.textContent).toContain('Unlock All (2)');
@@ -1536,7 +1544,75 @@ describe('BoardView Component', () => {
       await waitFor(() => {
         expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
         expect(screen.queryByTestId('board-unlock-all-vetos-btn')).toBeNull();
+        expect(screen.queryByTestId('gate-tripped-KAN-10')).toBeNull();
+        expect(screen.queryByTestId('gate-tripped-KAN-11')).toBeNull();
       });
+
+      expect(announceSpy).toHaveBeenCalledWith('Unlocked 2 tickets');
+    });
+
+    it('shows skipped_pending_keys toast and keeps skipped ticket locked', async () => {
+      const announceSpy = vi.spyOn(realtimeStatusModule, 'announce').mockImplementation(() => {
+        /* no-op */
+      });
+      vi.spyOn(clientModule, 'apiFetch').mockResolvedValue({
+        status: 'reset',
+        project_key: 'KAN',
+        unlocked_count: 1,
+        unlocked_keys: ['KAN-10'],
+        skipped_pending_keys: ['KAN-11'],
+      });
+
+      renderWithClient(
+        <BoardView
+          projectKey="KAN"
+          states={mockStates}
+          issues={lockedIssues}
+          currentUserCapabilities={['PROJECT_ADMIN']}
+        />,
+      );
+
+      expect(screen.getByTestId('gate-tripped-KAN-10')).toBeDefined();
+      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
+
+      fireEvent.click(screen.getByTestId('board-unlock-all-vetos-btn'));
+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
+
+      await waitFor(() => {
+        const toast = screen.getByTestId('board-alert-toast');
+        expect(toast.getAttribute('role')).toBe('alert');
+        expect(toast.textContent).toContain('Unlocked 1 tickets (1 skipped with pending gates)');
+      });
+
+      expect(screen.queryByTestId('gate-tripped-KAN-10')).toBeNull();
+      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
+      expect(announceSpy).toHaveBeenCalledWith('Unlocked 1 tickets');
+    });
+
+    it('renders role=alert error inside bulk modal when API fails and keeps locks intact', async () => {
+      vi.spyOn(clientModule, 'apiFetch').mockRejectedValue(new Error('Bulk reset failed: 500'));
+
+      renderWithClient(
+        <BoardView
+          projectKey="KAN"
+          states={mockStates}
+          issues={lockedIssues}
+          currentUserCapabilities={['PROJECT_ADMIN']}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('board-unlock-all-vetos-btn'));
+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
+
+      await waitFor(() => {
+        const modal = screen.getByTestId('clear-veto-lock-modal');
+        const alertEl = modal.querySelector('[role="alert"]');
+        expect(alertEl).not.toBeNull();
+        expect(alertEl?.textContent).toContain('Bulk reset failed: 500');
+      });
+
+      expect(screen.getByTestId('gate-tripped-KAN-10')).toBeDefined();
+      expect(screen.getByTestId('gate-tripped-KAN-11')).toBeDefined();
     });
   });
 });
