@@ -1,4 +1,4 @@
-9548f125e75e3c1e51efca2d6ce79848fa9c515c2fddfdae37d83d73d2c8365b  docs/qa/KAN-986/api-specialist-review.md
+db680ec6408efab4d22fa0d8a378faac23a63eebc2196b226be215eedbd4bf3f  docs/qa/KAN-986/api-specialist-review.md
 bc921255cba2d924c0569a284162b582ccf5c15fd5893e9c9775df8bdec9bdec  docs/qa/KAN-986/build-check.txt
 cc1b44995281f4344304a5889809c077911f0981d9906202c5370b73fe996986  docs/qa/KAN-986/frontend-test-results.txt
 6d0b10a0f4935e9a21151b18a6d4b54d902292d8f9c65d778ad3d5047039e7cc  docs/qa/KAN-986/git-diff.patch
@@ -10,7 +10,7 @@ f886df1d5406295c531485dfbe25392be70eee85ec3f031c2022a1303875d49e  docs/qa/KAN-98
 962d0f5f84f75508df23ba702187ff4a60cc3665784ba7832acb4bd16441d9e4  docs/qa/KAN-986/screenshots/03-board-cleared-desktop-light.png
 cbfd22b5270c65deca9ea146fbf9bda6db787491a5e6f0a49035d6d55c67f438  docs/qa/KAN-986/screenshots/04-workflow-studio-unlock-desktop-light.png
 13c9c191867c1dd21b056d6bacd4ecc8636ef1be77dae57fec7d4b555f2ec570  docs/qa/KAN-986/screenshots/05-bulk-unlock-modal-mobile-light.png
-99a86a6fa5c1a5779878b455381d6d135eadcbd3bd4d41a229ac1db6ac09aaba  docs/qa/KAN-986/ui-specialist-review.md
+2b3c17379e7a998444690186214c827f44578ffa4398121ec0bc2d480c50c3a5  docs/qa/KAN-986/ui-specialist-review.md
 e0f36f4e078b1b5afc702452a7756dc59dd56f8ef71d29ef37522f3bf6f4c843  docs/qa/KAN-986/unit-test-results.txt
 ae3a6b8da50183ce3b739eeb26575678a7688b50579c1ce893d1899e12ec95b4  kanban/api/v1/issue_workflow.py
 442577a39e595270dc7cdb80d4104c77715820632c49e09e4e7a35d9ce53ed6c  kanban/tests/workflows/test_bulk_reset_rework_breakers.py

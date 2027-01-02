@@ -1,20 +1,11 @@
-# API and Security Specialist Review: KAN-968 (Round 2, merged HEAD `f941ffedc`)
+# API and Security Specialist Review: KAN-968 (Round 3, merged HEAD `d98919d72`)
 
-## Audit Scope and Primary-Source Verification
-Reviewed Round-2 remediation packet for `KAN-968` at merged HEAD `f941ffedc` (`f941ffedcdd56657b79cbba47175daa2df3be94f`).
+## Audit Scope and Evidence
+Reviewed Round-3 remediation packet for `KAN-968` at merged HEAD `d98919d72` (`d98919d724f65e1feb76cc06043b4f51f0bbc9cc`).
 
-- Historical migrations `p6_38`, `p6_40`, `p6_45`, `p6_57`, `p6_69`, `p6_70` (`versions/` and `sql/`): untouched (`0` modifications).
-- `public.app_try_parse_uuid` (`database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.up.sql:26-51`): verified `IMMUTABLE PARALLEL SAFE`.
-- `database/migrations/sql/p6_71_harden_rls_gucs_switch_and_era.down.sql` (`L1-55`, `L1610-1630`): verified clean rollback path.
-- `kanban/security/lemmas/rls_prover.py` (`L1815-1831`, `L2426-2468`): verified hardened RLS prover checks.
-- `database/session.py:187-196`: verified `_FORBIDDEN_INHERITED_ROLES` guard.
-
-## Test, Catalog, and Static Evidence
-- `docs/qa/KAN-968/unit-test-results.txt`:
-  - `14 passed in 14.67s` (`-W error`, `PYTEST_EXIT=0`).
-  - Isolated PG16 catalog at head `p6_72_customizable_rework_breaker_bounds`: `109` total tables in `public`/`kb_auth`, `107` `FORCE RLS`, only `alembic_version` and `link_type_matrix` non-RLS; `app_try_parse_uuid` `provolatile='i' proparallel='s'`.
-  - `lemmas verify`: `39/39 PROVEN`, `50/50` canaries killed, `2048` DRT samples, `EXIT=0`.
-- `docs/qa/KAN-968/build-check.txt`: all 6 static checks passed with literal `EXIT=0` (single head `p6_72_customizable_rework_breaker_bounds`).
-- `docs/qa/KAN-968/changed-files-manifest.txt`: `15` entries.
+- ERA trigger hardening and stale `allow_mask` purge excerpts verified at the top of `docs/qa/KAN-968/primary-source-excerpts.md` (`L1-L110`).
+- `docs/qa/KAN-968/force-rls-catalog.txt`: `109` total tables in `public`/`kb_auth`, `107/109 FORCE RLS`, only `alembic_version` and `link_type_matrix` non-RLS, and all `16` `SECURITY DEFINER` ERA trigger/helper `pg_proc` rows show runtime exec `f`.
+- `docs/qa/KAN-968/unit-test-results.txt`: `14 passed` (`-W error`), `39/39 PROVEN` (`lemmas verify`), and `11/11` `test_storage_and_url_contracts.py` passed (`CONTRACTS_EXIT=0`).
+- `docs/qa/KAN-968/changed-files-manifest.txt`: `19` entries.
 
 Verdict: APPROVED
