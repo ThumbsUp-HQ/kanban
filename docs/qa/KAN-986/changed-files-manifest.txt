@@ -1,4 +1,4 @@
-db680ec6408efab4d22fa0d8a378faac23a63eebc2196b226be215eedbd4bf3f  docs/qa/KAN-986/api-specialist-review.md
+9e0a222c219dbd2b7afcd977d4bfcb6ba174b1b4a9dd11f1d608e8d71e5d5df5  docs/qa/KAN-986/api-specialist-review.md
 6052e06999ee04d7b58db940c6fa9c1e4e7a4197b792178590c6e89de6fe7029  docs/qa/KAN-986/build-check.txt
 cc1b44995281f4344304a5889809c077911f0981d9906202c5370b73fe996986  docs/qa/KAN-986/frontend-test-results.txt
 d99c1bbcfa1a28d18f1e9b02ddb04bf3a33002723c2979ca09ae816ad79122c0  docs/qa/KAN-986/git-diff.patch
@@ -10,12 +10,12 @@ f886df1d5406295c531485dfbe25392be70eee85ec3f031c2022a1303875d49e  docs/qa/KAN-98
 962d0f5f84f75508df23ba702187ff4a60cc3665784ba7832acb4bd16441d9e4  docs/qa/KAN-986/screenshots/03-board-cleared-desktop-light.png
 cbfd22b5270c65deca9ea146fbf9bda6db787491a5e6f0a49035d6d55c67f438  docs/qa/KAN-986/screenshots/04-workflow-studio-unlock-desktop-light.png
 13c9c191867c1dd21b056d6bacd4ecc8636ef1be77dae57fec7d4b555f2ec570  docs/qa/KAN-986/screenshots/05-bulk-unlock-modal-mobile-light.png
-2b3c17379e7a998444690186214c827f44578ffa4398121ec0bc2d480c50c3a5  docs/qa/KAN-986/ui-specialist-review.md
+d43139b542cc0da0f6e48594ffd53703895f569f7a756153241ebe1f3a3f2592  docs/qa/KAN-986/ui-specialist-review.md
 5b85c60c580aeaede8325792de8984b9045d1044a819a599005b582aec9ce611  docs/qa/KAN-986/unit-test-results.txt
 ae3a6b8da50183ce3b739eeb26575678a7688b50579c1ce893d1899e12ec95b4  kanban/api/v1/issue_workflow.py
 b16f3e4ab361ac08979f06f9ec216f29421aedbfe9b891f19dae5b78e6aaa902  kanban/tests/workflows/test_bulk_reset_rework_breakers.py
 62ed3498da467e036f34a99f779ae817f1850c0c7b815474af7450915afcde2f  kanban/web/src/features/board/BoardView.test.tsx
-dd0556231edcb7e2e9155b11a12ba3bec3c6765138c4e9787f164ce282d232a6  kanban/web/src/features/board/BoardView.tsx
+fe911676548d747ff087320fca223c18f6c276cef90f0b471ab20d58776e472c  kanban/web/src/features/board/BoardView.tsx
 040f758032b0273c447dc31627cb49a196ac3ded5ae201ed43f013d3fc991576  kanban/web/src/features/board/board.css
 d04af5ae0585c37bc662550b0a53ce4d9f4b0435d2a02f17e43072b33039cc27  kanban/web/src/features/gates/ClearVetoLockModal.tsx
 a477b7c07c8548fd1d53aaeaa1659d897050e23d9362dafdcc94faa789c0079f  kanban/web/src/features/gates/gates.css

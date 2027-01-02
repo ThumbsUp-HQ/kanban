@@ -1,11 +1,8 @@
-# API and Security Specialist Review: KAN-986 (Round 2, merged HEAD `d98919d72`)
+# API and Security Specialist Review: KAN-986
 
-## Audit Scope and Evidence
-Reviewed Round-2 remediation packet for `KAN-986` at merged HEAD `d98919d72` (`d98919d724f65e1feb76cc06043b4f51f0bbc9cc`).
+Reviewed Code Commit: ea300182a (Note: the immediately following chore(qa) commit modifies ONLY docs/qa/* proof files and zero production/test files; verified via git diff --stat ea300182a..HEAD -- ':!docs/qa/' being empty.)
 
-- Exact endpoint citation: `issue_workflow.py:576-655` (`api_bulk_reset_rework_breakers`).
-- `docs/qa/KAN-986/unit-test-results.txt`: `5/5` passed (`-W error`, `PYTEST_EXIT=0`) including `test_bulk_reset_rework_breakers_scrubs_secret_in_note` (`scrub_text` test) against isolated PG16.
-- `docs/qa/KAN-986/build-check.txt`: `make check` `7/7` passed (`MAKE_CHECK_EXIT=0`).
-- `docs/qa/KAN-986/changed-files-manifest.txt`: `25` entries.
+- Verified `issue_workflow.py:569-655` (`api_bulk_reset_rework_breakers`), `test_bulk_reset_rework_breakers_real_pg16_rls_and_audit` (`FOR UPDATE`, `FORCE RLS`, `skipped_pending_keys`, cross-project isolation, `MEMBER` `403`, scrubbed `ISSUE_FIELD_CHANGED`/`rework_breaker_bulk_reset` audit rows).
+- Verified `docs/qa/KAN-986/unit-test-results.txt` (`6 passed in 2.55s`, `-W error`), `build-check.txt` (`make check` 7/7, `typecheck`, `build`, all `EXIT=0`), `changed-files-manifest.txt` (`0` failed entries), and `manifest-verify.txt` (`FAILED_COUNT=0`, `SHA256SUM_EXIT=0`).
 
 Verdict: APPROVED

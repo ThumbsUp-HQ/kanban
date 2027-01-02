@@ -1,4 +1,4 @@
-06be703ab5e7eccfc0d847f485703a6b057b686ef6739fa52488df1bc00dab4e  docs/qa/KAN-920/api-specialist-review.md
+d8f0de611459748c6e9ba7603818d76cf8f91a83c05cfa749b6b712ee679f886  docs/qa/KAN-920/api-specialist-review.md
 a50520fe8ac9b8f09899fac66eacd0d4ef53f9b129413416da7957cfa66b3fd9  docs/qa/KAN-920/build-check.txt
 d5479909c11beb9691da5b13f54737f413f27c40bf8b4fbec5a769bcf51b89b7  docs/qa/KAN-920/git-diff.patch
 f9c347cdc3785b559de7dbeb42c52645ca7932469892f8c23017917fce5aeb18  docs/qa/KAN-920/message-to-reality-checker.md
@@ -8,7 +8,7 @@ b3163fa0ecb88432ac9bd3c3d7ed93977dcefb003f7762295dec2da9c4da66f7  docs/qa/KAN-92
 b46917f98f9bedd954ac908b6f5a8878faa42da2da2f58bb7aea2d840bbe845f  docs/qa/KAN-920/screenshots/04-board-live-sweep-dark-tablet.png
 1ed5eff2f3bfe13ba2c8b5e7bc05fc98ac6e2c96de5a59c2acb6488b91524f19  docs/qa/KAN-920/screenshots/05-board-live-sweep-light-mobile.png
 1727947fe7074a6c164bd6cadc50e2070787c057a8b7b8d5b332787bf7931bce  docs/qa/KAN-920/screenshots/06-board-live-sweep-dark-mobile.png
-dce53aec2844dad092e5335b5981c9390daee7915f98e6400f70d47e86e7530d  docs/qa/KAN-920/ui-specialist-review.md
+63ef336901d22e4ffad739320aa23169a11de49e18c02be2db095ed4c559290a  docs/qa/KAN-920/ui-specialist-review.md
 a63fc75261a8a1f47d9e6b35f9fe50e2a47aa5419d568f748332bdf969d016a3  docs/qa/KAN-920/unit-test-results.txt
 cf4b3f1387a4f203889dcdd8071a91a673a0b3e596901dee55a762c5b83c9774  kanban/web/src/features/board/BoardCard.test.tsx
 c2771f5ad7bd36ccb9b7d37677361959665054038f60733f117f3ecc620da088  kanban/web/src/features/board/BoardCard.tsx

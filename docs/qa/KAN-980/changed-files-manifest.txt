@@ -1,12 +1,12 @@
 e96dd9bfcdd47f43375151ca4be67ebf1bac0e8f39402e0cd100da5adc586f25  .agents/skills/kanban-admin/SKILL.md
 797c51fe045dcc1757ece2b4b194033c93574176a9467034ec636002030f1645  .agents/skills/kanban-agent-manager/SKILL.md
 af83be44d4b53aaf9ea6c9c3e0b6ef2e2cc5248b3dfc86b4939d4f068c99f13e  agent/tests/test_onboarding_casting_behavior.py
-518bb0ddbe5e500ccfe09b3b9089089f0bbe21b4479df6cd516320cfe4050c59  docs/qa/KAN-980/api-specialist-review.md
+d61dceb809bc11e6a050bcf1c91881fc89bbb9caa4c13b3410ca0106fdfa3ee4  docs/qa/KAN-980/api-specialist-review.md
 5baabf1a20aa5709452c796769580d7d8502ae6dde9a7eee98d1bb58e00a54bc  docs/qa/KAN-980/build-check.txt
 1a765a0dc3cf02ac5ad5e336136966b63bcc082d556cdc9491a08dcd5a8190ff  docs/qa/KAN-980/git-diff.patch
 3061065b4c1f9e3271c0c0b59c22f9734871a5919b4a88be6cd58fdff8ec41a3  docs/qa/KAN-980/message-to-reality-checker.md
 c3317c54c97d20359d3961ad7797f44192991e249accfaddceb5f1cc058e9664  docs/qa/KAN-980/primary-source-excerpts.md
-cdb6bd141bb7103bc7b7da58a5208627cd3550b837129c479c524f32b844c84f  docs/qa/KAN-980/ui-specialist-review.md
+7ae2b7719fd468c2d6ebdaffe68afc572f894dc35a97ab01f59bffa6001c8d80  docs/qa/KAN-980/ui-specialist-review.md
 8dd2b7087fe3cf37a3d0ded3483d8f04475011ec1c44ca66c0c8294016d9f013  docs/qa/KAN-980/unit-test-results.txt
 782792bc50097fb63a2ca3033370058d81b399c8488dc85c5d54e6ec4f0a80f6  kanban/ops/llms_txt.py
 5cdc070f3fa6b3999ba00d2665c704f3bb8e978f79b8b36d87e0369243998a99  kanban/tests/api/test_llms_txt.py

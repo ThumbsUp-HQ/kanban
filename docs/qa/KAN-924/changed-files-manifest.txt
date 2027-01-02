@@ -1,4 +1,4 @@
-673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-924/api-specialist-review.md
+ffeb46f1c3e6720fc9233524f30df8b1df1da0d3810bca3efd7b947ac6149a4d  docs/qa/KAN-924/api-specialist-review.md
 6a641e2eef57939fa869042b6d1f4d5c37bfa7258cf023651582781403a34ddd  docs/qa/KAN-924/build-check.txt
 3ef54e3edebbbe1f0bbd5c5b99586a8a6aefcdcd19b0dcf0580ebd7a2b7cd876  docs/qa/KAN-924/git-diff.patch
 b1680afdc33d1944cc54a96189734ad5c25e5af5900b0ce6f016357edbc94502  docs/qa/KAN-924/message-to-reality-checker.md
@@ -10,7 +10,7 @@ dc1950c46f78a5b13bd69a5fe5e9c29dafc17b494d6f86d01eadc35ac9231443  docs/qa/KAN-92
 a8e502e3bacbf9181b5904c37d5d2a6fd2bf38357f10d268a46412066884bbda  docs/qa/KAN-924/screenshots/viewer-readonly-mobile-light.png
 40042da4c04fabb1de447e8ff54550f609de4b554a243c4b26160d3031527989  docs/qa/KAN-924/screenshots/viewer-readonly-tablet-light.png
 86fa7b0fb1757dd516bd61cd4aa0253fb3ff9541091fe2f55499d1fe7335c0d9  docs/qa/KAN-924/screenshots/viewer-view-only-no-composer-desktop-light.png
-bc11ae54e73843656231be3efd0a2e3e9501641dd95c642936e026996bb23d25  docs/qa/KAN-924/ui-specialist-review.md
+54cc675dcfaab89ff47827a1920db6b7deb0434df0c1550c3bf399e40fbaf4eb  docs/qa/KAN-924/ui-specialist-review.md
 da5a8b913279460d5a498a38e6f13c5bbf30565a3ca7ecb69676b0a70dfbc096  docs/qa/KAN-924/unit-test-results.txt
 ac92df81b001eed40c9296808f53ead1be63e04db20a4175ca6ba541a45cd7f3  kanban/web/src/features/drawer/IssueHeader.test.tsx
 09a997e737161f651cc07f1a82854e9357161ac05f25516f5c51cf8c26b5bcfa  kanban/web/src/features/drawer/IssueHeader.tsx

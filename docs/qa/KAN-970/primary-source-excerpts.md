@@ -1,4 +1,4 @@
-# Primary Source Excerpts: KAN-970 (Round 4)
+# Primary Source Excerpts: KAN-970 (Round 5)
 
 Programmatically extracted verbatim from disk (`read_text().splitlines()`, 1-indexed). `EXCERPT_MISMATCHES=0`.
 

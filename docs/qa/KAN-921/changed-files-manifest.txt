@@ -1,4 +1,4 @@
-f7d5253244c905243ad373bb421258cf1feb59a2dac740779166cd8a588324f4  docs/qa/KAN-921/api-specialist-review.md
+63aa5298c4c2158056f01f0917fdc16549986f7646347896c19635dd00edd552  docs/qa/KAN-921/api-specialist-review.md
 cc673c0b90efb2a48eadb68ecacc67b1e4f3f2e0d4c2847bfd2b3cea384f27db  docs/qa/KAN-921/build-check.txt
 77ed20d88b32ec4e56537fde5222ef2e992a47a527a0cd75b7e944fcc618b937  docs/qa/KAN-921/git-diff.patch
 23f88499ae4a2b0aa98f711535336f253a9edadcc6aaaba2f357c3611db0bf93  docs/qa/KAN-921/message-to-reality-checker.md
@@ -9,6 +9,6 @@ cc673c0b90efb2a48eadb68ecacc67b1e4f3f2e0d4c2847bfd2b3cea384f27db  docs/qa/KAN-92
 f613f97eb31a0d5534b820261ce8b2be7c1a70057b3208b361999f5314429930  docs/qa/KAN-921/screenshots/02-history-dark-desktop.png
 aefe4d940ac04fafa54ff91a75af77f0011983717c4eb24282539a30e23690dc  docs/qa/KAN-921/screenshots/02-history-dark-mobile.png
 9113d733481e330a3bb98ff20ce9dd5da4528e4071a93064d7c9a35fd8bde6ac  docs/qa/KAN-921/screenshots/02-history-dark-tablet.png
-cc7cc56735438333ef680263b8d52ef075564da603267f05c80e9702b0680e3c  docs/qa/KAN-921/ui-specialist-review.md
+85684ec6ef6c7c62288f461c5572aa6754a3b2c28df2cb08c71f6476dd021a02  docs/qa/KAN-921/ui-specialist-review.md
 56302460468a72c4a4482ef8a145d3f198f2183be3f2096b4dd7b2dae49c6207  docs/qa/KAN-921/unit-test-results.txt
 bc7725410d341c99818fbc6f284870c6429f005900fbffa017fd707efaaad78a  kanban/api/v1/activity.py

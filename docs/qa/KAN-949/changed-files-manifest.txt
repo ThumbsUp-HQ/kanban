@@ -1,4 +1,4 @@
-673a5d9b6ae5dc2cf4c23d3a213deef09f429f3595e2106d88b8ed9204edce1e  docs/qa/KAN-949/api-specialist-review.md
+8c3fa50c03c6f7845945af38e459d349b43da7eaf0d0652a69f3f379b2fbab16  docs/qa/KAN-949/api-specialist-review.md
 be736682163538a9dc1b4ca1cc11a4b5647b55b1ea3e0a41ce6420b1e5159a4c  docs/qa/KAN-949/build-check.txt
 396bf5693bc306dfff9a710dc522531532f1e9e14fcace82841888eeead2c806  docs/qa/KAN-949/git-diff.patch
 fb133cf808b5061709215aa486b7ea74945cbaaeb6604f78d519e34ea8157c0d  docs/qa/KAN-949/message-to-reality-checker.md
@@ -10,7 +10,7 @@ b7f41d574002bce0243ceca887b83ba8a2889da8a29feef69d76dd35dd3f5d52  docs/qa/KAN-94
 e723fc7045e51a7d092be760b39238bbddbb29f41688a35d0c13a72201e2d4cf  docs/qa/KAN-949/screenshots/05-board-postload-wip-390x844-mobile-light.png
 e26a761c47e03e196b1c649b00b08f66b3be6a29f2cbeb931d91c697db6887ea  docs/qa/KAN-949/screenshots/06-board-postload-wip-390x844-mobile-dark.png
 c545f4c5eb8edf4a39f4761162944da4147f91b2fc7b344d8fbfa79390ec26fa  docs/qa/KAN-949/screenshots/07-board-postload-in-review-null-limits-1440x900-light.png
-3284af0d707afb5d6fb45e6e6df26c80cd058ec9a64ce66e746dd6c800720973  docs/qa/KAN-949/ui-specialist-review.md
+0e72ed0e01c5c0404ca88ec0375f1cb7e7fb2858d4dc013f6059ea52e6d533d6  docs/qa/KAN-949/ui-specialist-review.md
 011f9755e33a77503eeb76c93eb0cbfc016b96c21523903ec68fa72ff63e771e  docs/qa/KAN-949/unit-test-results.txt
 a6cd0596403edb1263f4689ea194c5e9ee89448a09f816ed29dd6b73fa3ce9fa  kanban/web/src/features/board/BoardColumn.test.tsx
 de76c86d42a6acb6e478f2a5551494ee340912368dc978dd60744bb63258b189  kanban/web/src/features/board/BoardColumn.tsx
