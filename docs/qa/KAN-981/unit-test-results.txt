@@ -1,18 +1,99 @@
-=== pytest + branch coverage ===
-........................................................................ [ 96%]
-...                                                                      [100%]
-================================ tests coverage ================================
-_______________ coverage: platform linux, python 3.12.7-final-0 ________________
+=== pytest -v -W error (COVERAGE_CORE=ctrace, coverage --branch, --noconftest: pure unit tests, zero PG/DB dependency) ===
+============================= test session starts ==============================
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan981-ee46bb46/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan981-ee46bb46
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
+collecting ... collected 75 items
 
+scripts/tests/test_publish_to_board.py::test_validate_server_url_and_workspace_slug PASSED [  1%]
+scripts/tests/test_publish_to_board.py::test_load_api_key_strict_sources PASSED [  2%]
+scripts/tests/test_publish_to_board.py::test_load_mcp_defaults_ignores_repo_local_settings_and_api_key PASSED [  4%]
+scripts/tests/test_publish_to_board.py::test_nofollow_helpers_and_symlink_rejection PASSED [  5%]
+scripts/tests/test_publish_to_board.py::test_markdown_to_html_passes_sandbox PASSED [  6%]
+scripts/tests/test_publish_to_board.py::test_retry_after_strict_ascii_and_cap PASSED [  8%]
+scripts/tests/test_publish_to_board.py::test_no_redirect_and_project_resolution_guards PASSED [  9%]
+scripts/tests/test_publish_to_board.py::test_plane_client_bounds_retries_and_secret_redaction PASSED [ 10%]
+scripts/tests/test_publish_to_board.py::test_load_tickets_render_and_update_index PASSED [ 12%]
+scripts/tests/test_publish_to_board.py::test_main_rejects_api_key_flag_and_runs_hardened_publish PASSED [ 13%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_script_imports_strictly_python_stdlib PASSED [ 14%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_rc_report_validation_parity_with_kanban_proof PASSED [ 16%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_nested_rc_ignored_and_ci_url_hardening PASSED [ 17%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_validate_base_url_tokens_c1_controls_and_regex_anchors PASSED [ 18%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_validate_cli_scalars_and_poll_bounds PASSED [ 20%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_state_file_and_qa_root_reject_traversal_symlinks_and_surrogates PASSED [ 21%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_state_file_project_mismatch_entry_schemas_and_nofollow PASSED [ 22%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_strip_leading_prefix_and_sequence_edge_cases PASSED [ 24%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_discover_qa_artifacts_and_rc_validation PASSED [ 25%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_parse_inline_safe_yaml_subset_and_markdown_block_scalars PASSED [ 26%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_dry_run_pagination_and_seen_cursors_loop_guard PASSED [ 28%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_live_concurrency_one_string_gate_pending_and_needs_work_rejection PASSED [ 29%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_wait_for_no_pending_gates_fails_closed_on_invalid_schemas PASSED [ 30%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_live_noncanonical_rc_omits_smuggled_report_and_redacts_error PASSED [ 32%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_http_transport_initialize_404_reinit_yaml_sse_and_429_503 PASSED [ 33%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_http_transport_fail_closed_on_unparsed_raw_text PASSED [ 34%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_http_transport_401_timeout_incompleteread_oserror_and_redaction PASSED [ 36%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_hermetic_loopback_http_server_cli_dry_run PASSED [ 37%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_main_cli_missing_or_crlf_token_invalid_config_and_error_redaction PASSED [ 38%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_initialize_error_and_yaml_error_paths PASSED [ 40%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_remaining_branches_for_high_coverage PASSED [ 41%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_live_immediate_done_needs_work_bounce_and_block_yaml PASSED [ 42%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_atomic_state_cleanup_and_sse_yaml_edge_branches PASSED [ 44%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_real_yaml_wire_empty_search_and_query_dsl_normalization PASSED [ 45%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_real_pending_gate_summary_and_latest_gate_verdict_wire_contracts PASSED [ 46%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_transition_gate_handling_and_limit_after_skip PASSED [ 48%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_immediate_transition_reject_and_dry_run_limit PASSED [ 49%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_fchmod_failure_closes_fd_and_cleans_tmp PASSED [ 50%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_real_sync_complete_work_verdict_wire_contracts PASSED [ 52%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_real_sync_transition_verdict_wire_contracts PASSED [ 53%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_has_rejected_gate_verdict_edge_cases PASSED [ 54%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_per_ticket_mcp_tool_error_isolation PASSED [ 56%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_update_ticket_structured_response_check PASSED [ 57%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_default_base_url_loopback_and_session_id_validation PASSED [ 58%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_real_inmemory_session_store_token_and_empty_session_header PASSED [ 60%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_real_dump_yaml_flow_wrapped_search_and_full_ticket_round_trip PASSED [ 61%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_r5_verdict_allowlist_and_post_transition_read_isolation PASSED [ 62%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_r5_m3_m4_parity_and_artifact_priority PASSED [ 64%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_r5_m4_global_pending_fallback_and_max_pages PASSED [ 65%]
+scripts/tests/test_drain_cancelled_gate_queue.py::test_r5_m4_async_transition_success PASSED [ 66%]
+scripts/tests/test_sync_wiki_bundle.py::test_slugify_and_sanitize_dashes PASSED [ 68%]
+scripts/tests/test_sync_wiki_bundle.py::test_parse_sidebar_hierarchy_and_orphans PASSED [ 69%]
+scripts/tests/test_sync_wiki_bundle.py::test_extract_sections_and_summary_branches PASSED [ 70%]
+scripts/tests/test_sync_wiki_bundle.py::test_build_config_chapter_structure PASSED [ 72%]
+scripts/tests/test_sync_wiki_bundle.py::test_kan_903_stage4_chapters_and_aliases PASSED [ 73%]
+scripts/tests/test_sync_wiki_bundle.py::test_sync_wiki_images_and_load_chapters PASSED [ 74%]
+scripts/tests/test_sync_wiki_bundle.py::test_sidebar_ordering_and_config_slot PASSED [ 76%]
+scripts/tests/test_sync_wiki_bundle.py::test_taxonomy_alias_resolution_and_bounded_cycles PASSED [ 77%]
+scripts/tests/test_sync_wiki_bundle.py::test_path_safety_and_missing_images_branches PASSED [ 78%]
+scripts/tests/test_sync_wiki_bundle.py::test_symlink_nofollow_and_svg_safety PASSED [ 80%]
+scripts/tests/test_sync_wiki_bundle.py::test_svg_and_nofollow_edge_cases PASSED [ 81%]
+scripts/tests/test_sync_wiki_bundle.py::test_nofollow_and_gitdir_edge_cases PASSED [ 82%]
+scripts/tests/test_sync_wiki_bundle.py::test_generate_manifest_ts_category_merging PASSED [ 84%]
+scripts/tests/test_sync_wiki_bundle.py::test_sync_wiki_end_to_end_and_cli_main PASSED [ 85%]
+scripts/tests/test_sync_wiki_bundle.py::test_parse_png_dimensions_and_collect_image_dimensions PASSED [ 86%]
+scripts/tests/test_sync_wiki_bundle.py::test_live_public_docs_images_have_positive_dimensions PASSED [ 88%]
+scripts/tests/test_sync_wiki_bundle.py::test_worktree_git_common_repo_root_detection PASSED [ 89%]
+kanban/tests/test_wiki_bundle_sync.py::test_wiki_and_public_images_sha256_parity PASSED [ 90%]
+kanban/tests/test_wiki_bundle_sync.py::test_zero_duplicate_numeric_prefix_collisions PASSED [ 92%]
+kanban/tests/test_wiki_bundle_sync.py::test_every_markdown_image_reference_resolves PASSED [ 93%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_external_image_links_in_wiki PASSED [ 94%]
+kanban/tests/test_wiki_bundle_sync.py::test_reject_unreferenced_orphan_images PASSED [ 96%]
+kanban/tests/test_wiki_bundle_sync.py::test_sync_wiki_bundle_execution PASSED [ 97%]
+kanban/tests/test_wiki_bundle_sync.py::test_feature_comparison_day2_clean_and_synced PASSED [ 98%]
+kanban/tests/test_wiki_bundle_sync.py::test_kan_563_config_env_vars_and_manifest_sync PASSED [100%]
+
+============================= 75 passed in 10.23s ==============================
 Name                                    Stmts   Miss Branch BrPart  Cover   Missing
 -----------------------------------------------------------------------------------
-docs/tickets/publish_to_board.py          385     11    132      9    96%   132-133, 147-151, 235->230, 290->288, 404, 411->410, 481->486, 522-526, 553->555, 602
+docs/tickets/publish_to_board.py          385     11    132      9    96%   132-133, 147-151, 235->230, 290->288, 406, 413->412, 483->488, 524-528, 555->557, 604
 scripts/drain_cancelled_gate_queue.py    1513     17    618     20    98%   472, 492->498, 673, 675, 689, 715, 746->752, 807-808, 813-814, 888-889, 1043, 1048->1051, 1054->1056, 1172, 1179->1184, 1307->1314, 1538->1526, 1928, 1933, 1996, 2017
 scripts/sync_wiki_bundle.py               497     13    190     10    97%   96, 129-130, 146, 220-221, 234, 237, 243, 633->635, 1242-1243, 1327, 1690
 -----------------------------------------------------------------------------------
 TOTAL                                    2395     41    940     39    98%
-75 passed in 3.53s
 pytest_exit=0
+coverage_exit=0
 
 === node --check & negative subprocess tests (scripts/capture_qa_screenshots.mjs) ===
 node_check_exit=0
@@ -21,13 +102,11 @@ unset_cookie_rc=1 (expected non-zero)
 Configuration error: Refusing to inject session cookie over plaintext HTTP host 'example.com'. Use HTTPS or a loopback host (127.0.0.1, localhost, [::1]).
 non_loopback_http_rc=1 (expected non-zero)
 Screenshot capture failed: Error: ALLOW_CHROME_NO_SANDBOX=1 is restricted to loopback BASE_URL targets.
-    at run (file:///home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan981-8b97ffc8/scripts/capture_qa_screenshots.mjs:132:13)
-    at file:///home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan981-8b97ffc8/scripts/capture_qa_screenshots.mjs:222:1
+    at run (file:///home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan981-ee46bb46/scripts/capture_qa_screenshots.mjs:132:13)
+    at file:///home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan981-ee46bb46/scripts/capture_qa_screenshots.mjs:222:1
     at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
     at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:665:26)
     at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)
 non_loopback_nosandbox_rc=1 (expected non-zero)
 
-=== secret_scan_gate.py --staged ===
-SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
-secret_scan_exit=0
+EXIT=0
