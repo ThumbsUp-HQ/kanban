@@ -1,30 +1,37 @@
-# Verification Packet: KAN-967 (SEC-OAUTH-002) - Revision 2
+# Verification Packet: KAN-967 (SEC-OAUTH-002) - Revision 3
 
 Block OAuth device empty-project scope escalation, enforce explicit authorized tier opt-in and fresh AAL2 checks, upgrade consent CSRF HMAC to canonical `v2|` JSON encoding binding `resource`, `code_challenge_method`, and `requested_scopes`, and harden `DeviceActivatePage` accessibility and WCAG AA contrast.
 
-Branch: `fix/kan967-r2` (based on `main` `d20c888318a3493b02ca4ad8314f427ec03caa23`). Existing `KAN-962` proxy-aware `resolve_client_ip` and atomic `RateLimiter.hit` behavior are preserved unchanged.
-Specialist Reviews: `docs/qa/KAN-967/api-specialist-review.md` and `docs/qa/KAN-967/ui-specialist-review.md` (retained and ready for fresh replacement against merged HEAD by `Wave Security Engineer` and `Wave UI Designer`).
+Branch: `fix/kan967-r2` (rebased onto `2f4733a04178ca20e13b07054f8cfeb84b44a3ef`). Existing `KAN-962` proxy-aware `resolve_client_ip` and atomic `RateLimiter.hit` behavior are preserved unchanged.
+Drift Check: `git diff --stat d4c1e860e..2f4733a04 -- <14 KAN-967 source/test files>` returned empty output (`DRIFT_CHECK_EXIT=0`, zero drift since `d4c1e860e`).
+Specialist Reviews: `docs/qa/KAN-967/api-specialist-review.md` and `docs/qa/KAN-967/ui-specialist-review.md` (retained intact for fresh replacement against merged HEAD by `Wave Security Engineer` and `Wave UI Designer`).
 
-## Quick-Start Forensic Index (Open First)
+## First-Step Direct Read List (Open First)
 
-1. **Verbatim Parity Proof (`oauth_authorize_decision` vs `activate_device_code`):**
-   - [`docs/qa/KAN-967/primary-source-excerpts.md`](./primary-source-excerpts.md) - verbatim line-numbered excerpts extracted directly from `kanban/api/v1/oauth.py` (`oauth_authorize_decision`, L1194-L1456) alongside `kanban/oauth/device.py` (`_validate_and_narrow_device_scopes` L926-L968, `_validate_projects_belong_to_workspace` L971-L995, `_enforce_admin_project_roles` L998-L1047, `_validate_device_projects_and_tier` L1050-L1256, `activate_device_code` L1410-L1450) proving identical `requested_scopes` intersection, `allowed_project_id` / `allowed_projects` workspace ownership checks, and tier-dominance rules.
-2. **Full Storage & URL Contract Test Suite (`11/11 PASSED`, `EXIT=0`):**
-   - Appended verbatim to [`docs/qa/KAN-967/unit-test-results.txt`](./unit-test-results.txt). Host `which pg_dump` was not installed; ran against an isolated `pgvector/pgvector:pg16` container (`COMPOSE_PROJECT_NAME=kan967r2`, `KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock-kan967r2`) with `KB_PG_DUMP_BIN`/`KB_PG_RESTORE_BIN` pointing to `docker exec kan967r2-pg-test-1` wrappers, torn down via trap on exit.
-3. **Manifest & Raw `sha256sum -c` Proof (`0 FAILED`):**
-   - [`docs/qa/KAN-967/changed-files-manifest.txt`](./changed-files-manifest.txt) (covers all modified source, test, and QA files in `docs/qa/KAN-967/`).
-   - [`docs/qa/KAN-967/manifest-verify.txt`](./manifest-verify.txt) (raw `sha256sum -c docs/qa/KAN-967/changed-files-manifest.txt` output, `0 FAILED`).
-4. **Screenshots - 6 Required States & Viewport Metadata (All 10 PNGs Visually Inspected):**
-   - Every screenshot below has **zero offline/reconnecting banners** and **zero horizontal overflow**.
+1. **Tablet & Mobile Responsive Screenshots FIRST (`repo_view_image`):**
+   - `docs/qa/KAN-967/screenshots/06-consent-unselected-tablet.png` (`768 x 1361`, Tablet Light - zero overflow, zero offline/reconnecting banners, `>=44px` touch targets on `Deny`/`Approve`).
+   - `docs/qa/KAN-967/screenshots/04-projects-error-mobile-light.png` (`390 x 1649`, Mobile Light - inline HTTP 503 error banner + `Retry` button, stacked `>=44px` touch targets on `Deny`/`Approve`, zero overflow, zero offline/reconnecting banners).
+   - Then Desktop Light/Dark screenshots (`01`, `02`, `03`, `03b`, `05`, `06b`, `07`, `08`) listed in the table below.
+2. **Compact Test & Branch Coverage Results (Top 140 Lines):**
+   - `docs/qa/KAN-967/unit-test-results.txt` (168 lines total; lines `1-43` hold literal `108 passed in 123.11s (0:02:03)`, `-W error`, `PYTEST_EXIT=0`, branch coverage `oauth.py 96%` / `device.py 95%` / `server.py 97%` / `TOTAL 96%`, `COVERAGE_EXIT=0`, and zero-drift check; includes full 11/11 `test_storage_and_url_contracts.py` on isolated PG16).
+3. **Raw SHA-256 Verification Output (`0 FAILED`):**
+   - `docs/qa/KAN-967/manifest-verify.txt` (raw `sha256sum -c docs/qa/KAN-967/changed-files-manifest.txt` output, `31/31 OK`, `0 FAILED`). Note: `changed-files-manifest.txt` and `manifest-verify.txt` are excluded from the manifest hash list itself to avoid circular self-hashing.
+4. **Primary Test File & Parity Excerpts:**
+   - `kanban/tests/oauth/test_device_activation_scoping.py` (`1525` lines)
+   - `docs/qa/KAN-967/primary-source-excerpts.md` - verbatim line-numbered excerpts extracted directly from `kanban/api/v1/oauth.py` (`oauth_authorize_decision`, L1194-L1456) alongside `kanban/oauth/device.py` (`_validate_and_narrow_device_scopes` L926-L968, `_validate_projects_belong_to_workspace` L971-L995, `_enforce_admin_project_roles` L998-L1047, `_validate_device_projects_and_tier` L1050-L1256, `activate_device_code` L1410-L1450).
 
-| State # | Required State | File | Dimensions (px) | Viewport / Theme | Banners / Overflow |
+## Screenshots - 6 Required States & Viewport Metadata (All 10 PNGs Visually Inspected)
+
+Every screenshot below has **zero offline/reconnecting banners**, **zero horizontal overflow**, and **`>=44px` touch targets** on action buttons.
+
+| Priority / State # | Required State | File | Dimensions (px) | Viewport / Theme | Banners / Overflow |
 | :--- | :--- | :--- | :--- | :--- | :--- |
+| FIRST / 1 (resp.) | Unselected consent default (tablet) | `docs/qa/KAN-967/screenshots/06-consent-unselected-tablet.png` | `768 x 1361` | Tablet (`768px` wide) / Light | Zero offline/reconnecting banners; zero overflow; `>=44px` buttons |
+| FIRST / 4 | Projects fetch error + Retry (mobile) | `docs/qa/KAN-967/screenshots/04-projects-error-mobile-light.png` | `390 x 1649` | Mobile (`390px` wide) / Light | Zero offline/reconnecting banners; zero overflow; stacked `>=44px` buttons |
 | 1 | Unselected consent default | `docs/qa/KAN-967/screenshots/01-consent-unselected-desktop-light.png` | `1440 x 1443` | Desktop (`1440px` wide) / Light | Zero offline/reconnecting banners; zero overflow |
-| 1 (resp.) | Unselected consent default (tablet) | `docs/qa/KAN-967/screenshots/06-consent-unselected-tablet.png` | `768 x 1361` | Tablet (`768px` wide) / Light | Zero offline/reconnecting banners; zero overflow |
 | 2 | Scope-only Approve disabled | `docs/qa/KAN-967/screenshots/02-scope-only-disabled-desktop-dark.png` | `1440 x 1443` | Desktop (`1440px` wide) / Dark | Zero offline/reconnecting banners; zero overflow |
 | 3 | Admin destructive scope warning | `docs/qa/KAN-967/screenshots/03-admin-destructive-desktop-light.png` | `1440 x 1678` | Desktop (`1440px` wide) / Light | Zero offline/reconnecting banners; zero overflow |
 | 3b | Admin workspace tier opt-in checked | `docs/qa/KAN-967/screenshots/03b-admin-tier-optin-checked-desktop-light.png` | `1440 x 1547` | Desktop (`1440px` wide) / Light | Zero offline/reconnecting banners; zero overflow |
-| 4 | Projects fetch error + Retry (mobile) | `docs/qa/KAN-967/screenshots/04-projects-error-mobile-light.png` | `390 x 1649` | Mobile (`390px` wide) / Light | Zero offline/reconnecting banners; zero overflow |
 | 5 | Ready-to-approve (project selected) | `docs/qa/KAN-967/screenshots/05-ready-to-approve-desktop-dark.png` | `1440 x 1364` | Desktop (`1440px` wide) / Dark | Zero offline/reconnecting banners; zero overflow |
 | 5b | AAL2 step-up required error | `docs/qa/KAN-967/screenshots/06b-aal2-required-error-desktop-light.png` | `1440 x 1651` | Desktop (`1440px` wide) / Light | Zero offline/reconnecting banners; zero overflow |
 | 6 | Completion: Device Approved | `docs/qa/KAN-967/screenshots/07-completion-approved-desktop-light.png` | `1440 x 900` | Desktop (`1440px` wide) / Light | Zero offline/reconnecting banners; zero overflow |
@@ -41,11 +48,11 @@ Specialist Reviews: `docs/qa/KAN-967/api-specialist-review.md` and `docs/qa/KAN-
 
 ## Turn-2 Supporting Evidence Files
 
-- `docs/qa/KAN-967/unit-test-results.txt` (verbatim backend pytest + coverage + frontend Vitest + coverage + full 11/11 `test_storage_and_url_contracts.py` on isolated PG16)
+- `docs/qa/KAN-967/unit-test-results.txt` (168 lines: `108 passed in 123.11s`, `-W error`, `PYTEST_EXIT=0`, `COVERAGE_EXIT=0`, `TOTAL 96%` branch coverage + `47 passed` Vitest `99.6% Stmts / 96.13% Branch`)
 - `docs/qa/KAN-967/build-check.txt` (verbatim `ruff`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `typecheck`, `eslint . --max-warnings 0`, `vite build`)
 - `docs/qa/KAN-967/git-diff.patch` (full diff against `047e3fcd9`)
-- `docs/qa/KAN-967/changed-files-manifest.txt` (SHA-256 manifest of all source, test, and QA files)
-- `docs/qa/KAN-967/manifest-verify.txt` (raw `sha256sum -c` output, `0 FAILED`)
+- `docs/qa/KAN-967/changed-files-manifest.txt` (SHA-256 manifest of 31 source, test, and QA files; excludes itself and `manifest-verify.txt` to avoid circular hash)
+- `docs/qa/KAN-967/manifest-verify.txt` (raw `sha256sum -c` output, `31/31 OK`, `0 FAILED`)
 
 ## Summary of Changes
 
