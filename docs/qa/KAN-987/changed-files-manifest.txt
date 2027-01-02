@@ -1,4 +1,4 @@
-6cf92d12a9dfaa6082a5c0380438aadaf99b07317035110e14e995ce9aded1a1  .agents/skills/kanban-agent-manager/SKILL.md
+797c51fe045dcc1757ece2b4b194033c93574176a9467034ec636002030f1645  .agents/skills/kanban-agent-manager/SKILL.md
 bc772dafd969246a72aeca4948a1d5314ed1b5ad972758efb7a62449061f2e63  .agents/skills/kanban-agent-manager/examples/single-ticket-and-canary-swarm.md
 7c95cf79630981f7ed9af70cade7723226dffb702716655a58e08dea8ee3225b  .agents/skills/kanban-agent-manager/examples/fullstack-monorepo-wave.md
 28aab42a0324914d7760ae095b865de0e47eaa3ef5af9642286858dec2c55b99  .agents/skills/kanban-ticket/SKILL.md

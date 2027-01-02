@@ -66,7 +66,7 @@ flowchart LR
 
 ### Step 2: Build, Optional Validation, & Merge
 1. `@worker_<ticket>` implements the ticket, runs tests/lints (redirecting verbose logs to `docs/qa/<KEY>/` when required by the ticket spec), captures required UI screenshots, commits on its worktree branch, and `@mentions` `@validator_<ticket>` (if assigned) or `@merge-ci`.
-2. If an optional validator or native specialist (`backend-architect`, `ux-architect`, `ui-designer`, `security-engineer`, `reality-checker`) is needed, invoke it **natively by `TypeName`** on `Model="Gemini Helium (Low)"` (never spawn a generic agent to `read_file` a persona `.md`, and never modify the verbatim `Reality Checker` prompt).
+2. If an optional validator or native specialist (`backend-architect`, `ux-architect`, `ui-designer`, `security-engineer`, `reality-checker`) is needed, invoke it **natively by `TypeName`** on `Model="Gemini Helium (Low)"` (or external sandboxed `codex exec -s read-only -` for OpenAI Codex clean-room validation; never spawn a generic agent to `read_file` a persona `.md`, and never modify the verbatim `Reality Checker` prompt).
 3. `@merge-ci` merges the worker branch into `main`, verifies the build/manifest and remote sync (if dual-remote, verify primary and mirror `main` SHAs match so the gate reads the pushed commit), ensures CI passes, and notifies `@coordinator`. Meanwhile `@worker_<ticket>` stays in `waiting` (`0` tokens).
 
 ### Step 3: Serialized `ticket-closer` & Bounce-Back to Responsible Worker
