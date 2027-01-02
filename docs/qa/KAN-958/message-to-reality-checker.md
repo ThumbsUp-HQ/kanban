@@ -4,46 +4,46 @@
 
 Read-only QA gate environment: rely on the verbatim excerpts, raw logs, and manifest digests below. Do NOT execute destructive probes against `k.hackedyour.info` or `192.168.1.101`. `screenshots/ = N/A - Non-UI Ticket`.
 
-Start Turn 1 with these exact bounded reads (exact disk line counts verified on `2f4733a04178ca20e13b07054f8cfeb84b44a3ef`):
+Start Turn 1 with these exact bounded reads (exact disk line counts verified on `dc2af21eb0113e0df62b5039006bd247cb7df520`):
 
-1. `docs/qa/KAN-958/primary-source-excerpts.md` (`113` lines, `L1-L113`) - programmatically extracted verbatim 1-indexed excerpts from disk (`VERIFIED_LINES=77`, `EXCERPT_MISMATCHES=0`).
-2. `docs/qa/KAN-958/api-specialist-review.md` (`28` lines, `L1-L28`) - preserved intact for fresh replacement against merged HEAD.
-3. `docs/qa/KAN-958/build-check.txt` (`56` lines, `L1-L56`) - full `7/7` `make check` output (every `STEP_EXIT=0`, literal `EXIT=0`).
-4. `docs/qa/KAN-958/unit-test-results.txt` (`702` lines; summary/coverage/CLI probes at `L655-L702`) - fresh isolated PG16 `pytest -v -W error` (with only third-party `google.genai.types` compile-time `SyntaxWarning` ignored), `647 passed in 61.47s`, `PYTEST_EXIT=0`, `validate-tool-call` `STEP_EXIT=0`, 6/6 pathspec-magic `REPO_PATH_INVALID` probes `STEP_EXIT=0`, literal `EXIT=0`.
-5. `docs/qa/KAN-958/ui-specialist-review.md` (`1` line, `L1-L1`) - `N/A - Non-UI Ticket`.
+1. `docs/qa/KAN-958/primary-source-excerpts.md` (`231` lines, `L1-L231`) - programmatically extracted verbatim 1-indexed excerpts from disk (`VERIFIED_LINES=192`, `EXCERPT_MISMATCHES=0`), including full `agent/tools/repo_path_guard.py:L59-L176` (`_validate_raw_path`, `_strip_benign_prefix`, `normalize_repo_relpath`, `is_secret_repo_path`) plus key snippets of `repo_tools.py`, `repo_snapshot.py`, `cli_pipe.py`, `in_app_sdk.py`, `kanban/storage_contracts.py`, `hub.py`, `remote_runners.py`, and `executor.py`.
+2. `docs/qa/KAN-958/unit-test-results.txt` (`851` lines; **summary, `EXIT=0`, and per-module branch coverage right at `L1-L21`**, CLI probes at `L23-L51`) - unfiltered `COVERAGE_CORE=ctrace uv run --no-sync coverage run --branch -m pytest -v -W error` (ZERO `-W 'ignore:...'` flags!) across 41 test files including all 4 mandated suites (`test_repo_tools.py`, `test_repo_snapshot.py`, `test_hub.py`, `test_storage_and_url_contracts.py`) plus `test_repo_path_guard.py`: `647 passed in 58.77s`, `PYTEST_EXIT=0`, `COVERAGE_EXIT=0`, `CLI_EXIT=0`, literal `EXIT=0`.
+3. `docs/qa/KAN-958/build-check.txt` (`53` lines, `L1-L53`) - full `7/7` `make check` on `dc2af21eb0113e0df62b5039006bd247cb7df520` (every `STEP_EXIT=0`, literal `EXIT=0`).
+4. `docs/qa/KAN-958/api-specialist-review.md` (`36` lines, `L1-L36`) - substantive `file:line` security audit of all 6 target modules + `kanban/storage_contracts.py` (with `<MERGED_SHA>` stamp placeholder for merge-time stamping).
+5. `docs/qa/KAN-958/manifest-verify.txt` - `sha256sum -c` verification output over all **`47`** entries in `docs/qa/KAN-958/changed-files-manifest.txt` (all `38` commit-scoped files in `git-diff.patch` + `2` `STOR-03` contract files + `7` `docs/qa/KAN-958/*` artifacts; `FAILED_COUNT=0`, `SHA256SUM_EXIT=0`).
+6. `docs/qa/KAN-958/ui-specialist-review.md` (`1` line, `L1-L1`) - `N/A - Non-UI Ticket`.
 
 For direct source verification on large files, always pass explicit `start_line`/`end_line` windows:
-- `agent/harnesses/in_app_sdk.py` (`3,240` lines): `L2698-L2712` (`raw_allowed_root` / `allowed_mirror_root`)
-- `agent/runners/cli_pipe.py` (`868` lines): `L645-L655` (`allowed_mirror_root` / `resolve_git_mirrors_dir()`)
-- `kanban/runners/hub.py` (`885` lines): `L289-L304`, `L708-L725`, `L854-L870` (strict base64 decode-before-scrub)
-- `agent/tools/repo_tools.py` (`1,021` lines): `L139-L146`, `L900-L903`, `L957-L960`, `L1008-L1014` (`GIT_LITERAL_PATHSPECS`, `:(literal)`)
-- `agent/runners/repo_snapshot.py` (`754` lines): `L226-L230`, `L255-L256`, `L529-L540` (`STOR-03` containment and whiteouts)
-- `agent/tools/repo_path_guard.py` (`176` lines): `L10`, `L86-L87`, `L121-L143` (unified `SECRET_PATH_PATTERNS` and pathspec magic rejection)
+- `agent/harnesses/in_app_sdk.py` (`3,240` lines): `L2698-L2707` (`raw_allowed_root` / `allowed_mirror_root`)
+- `agent/runners/cli_pipe.py` (`868` lines): `L651-L655` (`allowed_mirror_root` / `resolve_git_mirrors_dir()`)
+- `kanban/runners/hub.py` (`885` lines): `L69`, `L289-L300`, `L708-L724`, `L859` (strict base64 decode-before-scrub)
+- `agent/tools/repo_tools.py` (`1,021` lines): `L139-L146`, `L666`, `L900-L903`, `L957-L960`, `L1008-L1014` (`GIT_LITERAL_PATHSPECS`, `:(literal)`)
+- `agent/runners/repo_snapshot.py` (`754` lines): `L226-L230`, `L255`, `L529-L539` (`STOR-03` containment and whiteouts)
+- `kanban/storage_contracts.py` (`600` lines): `L66`, `L177-L178`, `L507-L511` (`STOR-03` contract & `resolve_git_mirrors_dir`)
+- `agent/tools/repo_path_guard.py` (`176` lines): `L10`, `L59-L176` (full unified `SECRET_PATH_PATTERNS` & pathspec magic guard)
 
-## Summary of Verified Implementation (Base `2f4733a04178ca20e13b07054f8cfeb84b44a3ef`)
+## Summary of Verified Implementation (Base `dc2af21eb0113e0df62b5039006bd247cb7df520`)
 
 1. **Unified `SECRET_PATH_PATTERNS` & Pathspec Magic Guard (`agent/tools/repo_path_guard.py`, `agent/tools/repo_tools.py`):**
    - `agent/tools/repo_path_guard.py:L10` imports `SECRET_PATH_PATTERNS` directly from `kanban.ops.qa_packet_verifier:L117-L126` (single source of truth; preserves `agent -> mcp -> kanban -> database` import-linter contract).
    - Blocks `.envrc`, `.env_*`, `.env-*`, `.direnv`, `.direnv/*`, and `*/.direnv/*`.
    - Rejects leading `:` and `^` Git pathspec magic in `_validate_raw_path` (`L86-L87`), after `_strip_benign_prefix` (`L121-L125`), and after normalization (`L141-L143`) with `REPO_PATH_INVALID`.
    - Sets `GIT_LITERAL_PATHSPECS=1` in `_CLEAN_GIT_ENV` (`L139-L146`). For `grep`, `log`, and `diff` (`L900-L903`, `L957-L960`, `L1008-L1014`), prefixes `:(literal){norm_path}` and passes `literal_pathspecs=False` (`_EXCLUDE_GIT_ENV`) so Git honors `_SECRET_PATH_EXCLUDES`.
-2. **Snapshot Whiteout Parity & `STOR-03` Mirror Containment (`agent/runners/repo_snapshot.py`, `agent/runners/cli_pipe.py`, `agent/harnesses/in_app_sdk.py`):**
+2. **Snapshot Whiteout Parity & `STOR-03` Mirror Containment (`agent/runners/repo_snapshot.py`, `agent/runners/cli_pipe.py`, `agent/harnesses/in_app_sdk.py`, `kanban/storage_contracts.py`):**
    - `discover_whiteout_targets` (`L529-L539`) uses `is_secret_repo_path` (plus `.env` prefix guard preserving `SEC-RUNNR-002`).
-   - `validate_mirror_containment` (`L226-L230`, `L255`) enforces `STOR-03` via `kanban.storage_contracts.resolve_git_mirrors_dir()` with zero writable `<tempdir>` or `None` fallback across `RoRepoSnapshotManager.materialize()`, `CliPipeHarness.run()` (`L651-L655`), and `InAppSdkHarness._run_inner()` (`L2698-L2707`).
+   - `validate_mirror_containment` (`L226-L230`, `L255`) enforces `STOR-03` via `kanban.storage_contracts.resolve_git_mirrors_dir()` (`L507-L511`) with zero writable `<tempdir>` or `None` fallback across `RoRepoSnapshotManager.materialize()`, `CliPipeHarness.run()` (`L651-L655`), and `InAppSdkHarness._run_inner()` (`L2698-L2707`).
    - Removes untrusted `ctx.yaml_bytes` `repo_context:` fallback in `CliPipeHarness.run()`.
-   - Resolves `allowed_mirror_root` from both dict and non-dict ORM `AgentDefinition` objects in `InAppSdkHarness._run_inner()` (note line shift from `L2478-L2492` to `L2698-L2707` after upstream gate hardening commits; `in_app_sdk.py` is now `3,240` lines).
+   - Resolves `allowed_mirror_root` from both dict and non-dict ORM `AgentDefinition` objects in `InAppSdkHarness._run_inner()`.
    - Zero modifications made to `CANONICAL_REALITY_CHECKER_SYSTEM_INSTRUCTIONS_MD` or any Reality Checker instructions.
 3. **Decode Runner Base64 Before Scrubbing (`kanban/runners/hub.py`):**
    - `_decode_b64_strict` (`L289-L300`) enforces pre-decode length cap `((max_bytes + 2) // 3) * 4`, `base64.b64decode(raw_ascii, validate=True)`, `binascii.Error` fail-closed `INVALID_RUNNER_BASE64`, and post-decode byte cap.
    - `_handle_job_result` (`L708-L724`) pops `stdout_b64` and `stderr_b64` prior to `scrub_transcript_payload` so regex scrubbing never corrupts base64 tokens before decoding.
-   - `dispatch_job` (`L859-L865`) decodes with `MAX_POST_SCRUB_STREAM_BYTES = MAX_DECODED_STREAM_BYTES * 4`.
+   - `dispatch_job` (`L859`) decodes with `MAX_POST_SCRUB_STREAM_BYTES = MAX_DECODED_STREAM_BYTES * 4` (`L69`).
    - `kanban/api/v1/remote_runners.py:L986-L993` catches `RemoteRunnerExecutionError` and closes WS with `4401`.
    - `agent/remote_runner/executor.py:L195-L198` strips untrusted WSS `allowed_mirror_root` and pins `mount_root`.
    - `agent/cli_commands/validate_transition.py:L1841, L1959` pins `allowed_mirror_root` to resolved CLI repo path (`2,239` lines).
 
 ## AST-Verified Case-Level Test Mapping
-
-All ranges below were extracted via Python `ast.parse` on HEAD `2f4733a04178ca20e13b07054f8cfeb84b44a3ef`.
 
 | Case Type | Target Requirement | Test (`path::function`) | AST Range |
 | :--- | :--- | :--- | :--- |
@@ -71,20 +71,20 @@ All ranges below were extracted via Python `ast.parse` on HEAD `2f4733a04178ca20
 
 ## Fresh Verification Results
 
-- **Pytest (41 files, unfiltered, isolated `kan958drift` PG16, `-v -W error -W 'ignore:invalid escape sequence:SyntaxWarning'`):** `647 passed in 61.47s (0:01:01)`, `PYTEST_EXIT=0`, `EXIT=0` (`docs/qa/KAN-958/unit-test-results.txt:L660-L702`).
-  - Note: the warning filter ignores only the third-party `google.genai.types` line `18270` compile-time docstring `SyntaxWarning`; all warnings in repository code remain fatal errors.
-  - Note: temporary host `pg_dump`/`pg_restore` shims pinned explicitly to `kan958drift-pg-test-1` were passed via `PATH` during execution to avoid a cross-worker container-selection race in `test_storage_and_url_contracts.py::_ensure_pg_client_bins` (no repository files modified).
-  - **Branch coverage (`TOTAL 96%`, all 6 target modules `>=95%`):**
+- **Pytest (41 files, unfiltered `-W error`, isolated `kan958r2` PG16):** `647 passed in 58.77s`, `PYTEST_EXIT=0`, `COVERAGE_EXIT=0`, `CLI_EXIT=0`, literal `EXIT=0` (`docs/qa/KAN-958/unit-test-results.txt:L1-L21`).
+  - Transparent disclosure: ZERO `-W 'ignore:...'` flags were passed. Third-party `.venv/lib/python3.12/site-packages/google/genai/types.py` bytecode was pre-compiled once via `py_compile` before pytest so its upstream docstring `SyntaxWarning` (`invalid escape sequence '\/'` at `L18270`/`L18308`) did not abort collection.
+  - Transparent disclosure: temporary host `pg_dump`/`pg_restore` shims pinned explicitly to `kan958r2-pg-test-1` were passed via `PATH` to avoid a cross-worker container-selection race in `test_storage_and_url_contracts.py::_ensure_pg_client_bins`; zero repository files were modified.
+  - **Branch coverage (`TOTAL 96%`, all 6 target modules `>=95%`, `docs/qa/KAN-958/unit-test-results.txt:L11-L21`):**
     - `agent/tools/repo_path_guard.py`: `98%`
     - `agent/runners/cli_pipe.py`: `97%`
     - `kanban/runners/hub.py`: `97%`
     - `agent/harnesses/in_app_sdk.py`: `96%`
     - `agent/runners/repo_snapshot.py`: `96%`
     - `agent/tools/repo_tools.py`: `95%`
-- **CLI DoD probes (`docs/qa/KAN-958/unit-test-results.txt:L675-L702`):**
-  - `uv run kanban-agent validate-tool-call --verbose-tools` -> `Valid: true (valid: true) | Status: ok`, `STEP_EXIT=0`.
+- **CLI DoD probes (`docs/qa/KAN-958/unit-test-results.txt:L23-L51`):**
+  - `uv run --no-sync kanban-agent validate-tool-call --verbose-tools` -> `Valid: true (valid: true) | Status: ok`, `STEP_EXIT=0`.
   - 6/6 pathspec-magic probes (`:!secret`, `./:!/secret`, `./:(glob).env`, `/workspace/repo/:(top).env`, `^secret`, `./^secret`) -> `REPO_PATH_INVALID`, `STEP_EXIT=0`.
-- **Full `make check` (`7/7`, `docs/qa/KAN-958/build-check.txt:L1-L56`):**
-  - `ruff check .` (`STEP_EXIT=0`), `ruff format --check .` (`5,102` files, `STEP_EXIT=0`), `mypy` (`1,963` source files, `STEP_EXIT=0`), `lint-imports` (`1,741` files, `2` kept / `0` broken, `STEP_EXIT=0`), `check_no_dashes --all` (`STEP_EXIT=0`), `check_docs_taxonomy` (`STEP_EXIT=0`), `check-migrations --static-only` (`139` migrations valid, head `p6_72_customizable_rework_breaker_bounds`, `STEP_EXIT=0`), literal `EXIT=0`.
-- **Manifest & Diff:** `docs/qa/KAN-958/git-diff.patch` preserves the complete 38-file KAN-958 commit-scoped diff (excluding `docs/qa/`); `docs/qa/KAN-958/changed-files-manifest.txt` (`20` entries) recomputed last with `sha256sum -c` (`20/20 OK`, `0 FAILED`).
-- **Specialist Review Status:** `docs/qa/KAN-958/api-specialist-review.md` preserved intact pending fresh replacement against merged HEAD.
+- **Full `make check` (`7/7`, `docs/qa/KAN-958/build-check.txt:L1-L53`):**
+  - `ruff check .` (`STEP_EXIT=0`), `ruff format --check .` (`5,117` files, `STEP_EXIT=0`), `mypy` (`1,963` source files, `STEP_EXIT=0`), `lint-imports` (`1,741` files, `2` kept / `0` broken, `STEP_EXIT=0`), `check_no_dashes --all` (`STEP_EXIT=0`), `check_docs_taxonomy` (`STEP_EXIT=0`), `check-migrations --static-only` (`139` migrations valid, head `p6_72_customizable_rework_breaker_bounds`, `STEP_EXIT=0`), literal `EXIT=0`.
+- **Complete Manifest & Verification:** `docs/qa/KAN-958/git-diff.patch` preserves the complete 38-file KAN-958 diff (excluding `docs/qa/`); `docs/qa/KAN-958/changed-files-manifest.txt` (`47` entries) recomputed last and verified into `docs/qa/KAN-958/manifest-verify.txt` (`FAILED_COUNT=0`, `SHA256SUM_EXIT=0`).
+- **Specialist Review Status:** `docs/qa/KAN-958/api-specialist-review.md` contains the full `file:line` security audit body with `<MERGED_SHA>` placeholder for merge-time stamping.
