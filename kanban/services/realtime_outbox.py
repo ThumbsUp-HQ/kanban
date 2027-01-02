@@ -635,12 +635,24 @@ async def handle_activity_event(
             "id": str(envelope.object_id) if envelope.object_id else "",
             "activity_event_type": ev_type,
             "actor_label": actor_label,
-            **raw_payload,
+            **{
+                k: v
+                for k, v in raw_payload.items()
+                if k
+                not in (
+                    "id",
+                    "key",
+                    "issue_key",
+                    "project_key",
+                    "activity_event_type",
+                    "actor_label",
+                )
+            },
         }
         if sticky_project_id is not None:
-            sticky_payload.setdefault("project_id", str(sticky_project_id))
+            sticky_payload["project_id"] = str(sticky_project_id)
         if sticky_project_key:
-            sticky_payload.setdefault("project_key", sticky_project_key)
+            sticky_payload["project_key"] = sticky_project_key
         await enqueue_outbox_event(
             session,
             workspace_id=workspace_id,
