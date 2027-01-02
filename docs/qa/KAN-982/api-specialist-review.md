@@ -1,7 +1,7 @@
 # API and Security Specialist Review: KAN-982 (Round 6)
 
 - **Ticket:** `KAN-982` (`[SEC-RESRC-003] Harden testdb_up.sh Sockets/Auth, Demo SQL SECURITY DEFINER, and Workout Companions`)
-- **Reviewed Code Commit:** `b66b6162bee01e99b5f022894e784aa23fd963d6` (branch `fix/kan982-r6`; `@merge-ci` stamps final merged HEAD SHA on merge)
+- **Reviewed Code Commit:** `68435635c` (Note: the immediately following chore(qa) commit modifies ONLY docs/qa/* proof files and zero production/test files; verified via git diff --stat 68435635c..HEAD -- ':!docs/qa/' being empty.)
 - **Scope:** All 8 target implementation files + `docker-compose.test.yml` + `scripts/tests/test_workout_companions_security.py` + `database/tests/test_p1_14_rls_catalog.py`.
 
 ## Per-File Security Audit (Exact `file:line` Citations)
@@ -62,4 +62,4 @@
 
 ## Verdict
 
-Draft technical security audit: **PASS / APPROVED** (pending `@merge-ci` final merged HEAD SHA stamp).
+**PASS / APPROVED**

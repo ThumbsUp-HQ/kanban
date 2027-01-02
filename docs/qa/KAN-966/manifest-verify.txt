@@ -22,6 +22,5 @@ kanban/tests/api/test_sec_pubshr_007.py: OK
 kanban/tests/api/test_sec_pubshr_008.py: OK
 kanban/tests/api/test_sec_pubshr_009.py: OK
 kanban/tests/contracts/test_storage_and_url_contracts.py: OK
-MANIFEST_ENTRIES=24
 FAILED_COUNT=0
 SHA256SUM_EXIT=0

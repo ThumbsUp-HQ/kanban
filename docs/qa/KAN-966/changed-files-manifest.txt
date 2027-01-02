@@ -1,4 +1,4 @@
-814cee3854af7e3975a59115c6b3fe7a80e3b1fe471013638a3faec5666f0afc  docs/qa/KAN-966/api-specialist-review.md
+a1b399d44b2e96914ef75d5ca7c057e86fcf2a5cb54f4c2fce54f50062ad072c  docs/qa/KAN-966/api-specialist-review.md
 c018a46f2ae81b76594cf751329a83b8f463b1b10b05015768e21ec838530229  docs/qa/KAN-966/build-check.txt
 019a1098fce42f2f9bce51991baea9719f011de98573e19c6b8ecb25b4b30631  docs/qa/KAN-966/git-diff.patch
 76719336f1afe8ea8bc925aabb1e47b9376bd91b06b3455ba830e442ef6249d6  docs/qa/KAN-966/message-to-reality-checker.md

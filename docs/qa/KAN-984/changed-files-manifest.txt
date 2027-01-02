@@ -20,7 +20,7 @@ a5c98e43ca5bd217b8959dd8fa49922e365eb926541a499e102db3edcd71e96e  docs/qa/KAN-98
 a649eacf875faed00ab1650bc8e37dd56e6d411ddf49cdf73011729eea287347  docs/qa/KAN-984/git-diff.patch
 5ec8c3d5441f61051310c42bf381a501d13d749fa496a9ebec8be5a90c420ae7  docs/qa/KAN-984/message-to-reality-checker.md
 77f5d12fbb376ae49b066f009ddf7f36271b35fbc3e0c13ff0b60a5cfb0c291a  docs/qa/KAN-984/primary-source-excerpts.md
-d8fe1ea1e3e381908d905b83258e5d81213b0739721164a4feb41f26bc915a52  docs/qa/KAN-984/ui-specialist-review.md
+52076a2b07eecf2a20fe19c7d04f21565658d9b93c12f31a74ee4fbb340614cf  docs/qa/KAN-984/ui-specialist-review.md
 c5ae642bc61fb29f7e7d8a67e2146ff5795f907e05d4b59defed78ab3ff6e9e9  docs/qa/KAN-984/unit-test-results.txt
 8a3c6fca278aa4b99ad38c801fd7b7ba94f56814250505a2d51ddbc4403db67f  docs/qa/KAN-984/screenshots/01-board-tripped-pill-desktop-light.png
 2fcc3a7b527ed9d2562d08cefc946d356529be30726109704adf96360fe59a5f  docs/qa/KAN-984/screenshots/02-clear-veto-modal-desktop-dark.png

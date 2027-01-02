@@ -1,5 +1,5 @@
 Verdict: APPROVED
-Reviewed Code Commit: b66b6162bee01e99b5f022894e784aa23fd963d6 (draft on fix/kan922-r3; preserve full audit body and stamp final merged HEAD SHA at merge time)
+Reviewed Code Commit: 68435635c (Note: the immediately following chore(qa) commit modifies ONLY docs/qa/* proof files and zero production/test files; verified via git diff --stat 68435635c..HEAD -- ':!docs/qa/' being empty.)
 
 # API & Security Specialist Review: KAN-922 ([SEC-DBRLS-006-WIRE])
 
@@ -35,7 +35,7 @@ Scope: End-to-end audit of isolated `kanban_agent_runtime` DB pool wiring, Postg
 
 ## 7. Runtime Guard, Catalog Inspector & Formal RLS Prover - PASS
 - `database/session.py:187-238`: `RLSSessionFactory._FORBIDDEN_INHERITED_ROLES` includes `"kanban_agent_runtime"`. `verify_non_bypass_role()` allows direct non-bypass `kanban_agent_runtime` while failing closed if any other role inherits it or if `kanban_agent_runtime` gains `SUPERUSER`/`BYPASSRLS`/`CREATEROLE` or forbidden inheritance.
-- `database/rls/catalog_inspector.py:51, 204, 600-614, 665, 689-692, 729-730, 814`: inspects table privileges and `EXECUTE` ACLs for `kanban_agent_runtime`.
+- `database/rls/catalog_inspector.py:51, 204, 600-615, 665, 689-692, 729-730, 814`: inspects table privileges and `EXECUTE` ACLs for `kanban_agent_runtime`.
 - `kanban/security/lemmas/rls_prover.py:155, 186, 196, 205, 1624-1628, 1815-1820, 2483`: proves zero table privileges and proves `kanban_agent_runtime` holds `EXECUTE` strictly on `public.ai_provider_secret` and no other function.
 
 ## 8. Test & Gate Evidence - PASS

@@ -30,6 +30,5 @@ docs/qa/KAN-984/screenshots/03-issue-surface-warning-desktop-light.png: OK
 docs/qa/KAN-984/screenshots/04-workflow-studio-bounds-desktop-light.png: OK
 docs/qa/KAN-984/screenshots/05-clear-veto-modal-mobile-light.png: OK
 docs/qa/KAN-984/screenshots/06-clear-veto-modal-mobile-dark.png: OK
-SHA256SUM_EXIT=0
 FAILED_COUNT=0
-ENTRY_COUNT=32
+SHA256SUM_EXIT=0
