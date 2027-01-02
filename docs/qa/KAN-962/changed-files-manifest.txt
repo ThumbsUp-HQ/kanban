@@ -1,10 +1,10 @@
 cd88e35046ae3ed630b83905fe5dba9c03803cc52a774d30bec22e13f51fe539  docs/qa/KAN-962/api-specialist-review.md
 55c883548e508ec7ded35edcbd380b1996a40a36b56b9e56d365d27df6d32222  docs/qa/KAN-962/build-check.txt
 03392b8a12bf6f6cdca92dd541db9f1e533e4fabb7a2a38d633b787640ffc2c3  docs/qa/KAN-962/git-diff.patch
-e2fcea4ec8519db5312fb06d67dddfade09218a63acd3e5f31524a66145a5d11  docs/qa/KAN-962/message-to-reality-checker.md
+31f5600096b865e9f39bb9031f15f15e3fa0e5f9f937be983754bd1fb3d75da2  docs/qa/KAN-962/message-to-reality-checker.md
 7ff9481bcd92540b08e7aafc5f6f841e84fcaa9989123f3cfdc269a2e542cdca  docs/qa/KAN-962/primary-source-excerpts.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-962/ui-specialist-review.md
-632bad36b4f9838e8ddd905901ee46a44972bc5c26d795eec1a72e1e0cc41f5d  docs/qa/KAN-962/unit-test-results.txt
+7a45e6c5a77e2b92bb0da1f2dc6930ca20649b04c2aec59ca590f23a2f7bdd5d  docs/qa/KAN-962/unit-test-results.txt
 85377caa3f07f0141a7487b235422ce93341e7ed703072c62321ac34e4cbefc9  kanban/api/v1/oauth.py
 c901fa8ad6596e98f54dcb576d6805a4d9d01ed3bca4324ad2c8883e8f1db544  kanban/auth/ldap/router.py
 d6278c1624dfa50f06a0d81fadd96f5f70cfeb27b2442a70167d241162c2a9fb  kanban/oauth/device.py
