@@ -38,7 +38,7 @@
      - `docs/qa/KAN-428/changed-files-manifest.txt` (2 lines)
      - `docs/qa/KAN-429/changed-files-manifest.txt` (1 line)
    - `docs/qa/KAN-21/changed-files-manifest.txt` is a plain path list (no SHA-256 column), so it was left untouched.
-   - Note: `docs/qa/KAN-408/changed-files-manifest.txt` reports `./workout-transcript.txt: FAILED` due to a pre-existing mismatch from Round 1 (our Round-2 changes did not modify `docs/qa/KAN-408/workout-transcript.txt`, and both files we modified in `KAN-408` — `workout-report.md` and `git-diff.patch` — pass `OK`).
+   - Note: `docs/qa/KAN-408/changed-files-manifest.txt` reports `./workout-transcript.txt: FAILED` due to a pre-existing mismatch from Round 1 (our Round-2 changes did not modify `docs/qa/KAN-408/workout-transcript.txt`, and both files we modified in `KAN-408` (`workout-report.md` and `git-diff.patch`) pass `OK`).
 
 5. **Full Verification Proof (Unedited Stdout/Stderr):**
    - `docs/qa/KAN-978/unit-test-results.txt`: full unedited output of `uv run python -m scripts.ci.secret_scan_gate --staged` (`EXIT_CODE=0`), `python3 -m json.tool` across `docs/workouts/slice-*/workout-results.json` (`JSON_TOOL_EXIT=0`), post-scrub Python secret/host sweep (`TARGET_CRED_HITS=0`, `GLOBAL_TOTP_SEED_HITS=0`, `TARGET_HOST_HITS=0`), and `sha256sum -c` on all updated sibling QA manifests (`MANIFEST_LINE_EXIT=0` / `MANIFEST_EXIT=0`).
