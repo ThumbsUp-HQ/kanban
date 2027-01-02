@@ -18,3 +18,9 @@ OVERFLOW_CHECK [mobile-light-drawer-dismissed]: scrollWidth=390 innerWidth=390
 CAPTURED: mobile-light-02-drawer-dismissed.png (390x844 light)
 SUMMARY: console_errors=0 page_errors=0 realtime_chips=0
 PLAYWRIGHT_EXIT=0
+MID_DRAG_PRECHECK: {"keyDraggable":"false","summaryDraggable":"false","cardRect":{"top":263,"left":985,"bottom":445,"right":1283}}
+MID_DRAG_STATE: realtime_chips=0 selection_len=0
+RECAPTURED: desktop-light-03-mid-drag.png (1440x900 light, KAN-142 fully visible, dragged into Todo)
+POST_DRAG_DRAWER_VISIBLE: false
+SUMMARY: console_errors=0 page_errors=0 realtime_chips=0
+PLAYWRIGHT_MID_DRAG_EXIT=0

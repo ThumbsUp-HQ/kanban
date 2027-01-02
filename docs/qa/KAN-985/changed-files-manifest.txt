@@ -6,11 +6,11 @@ d1fb1f8e3f16db81f5890dc522d2c73c430bc72ccac76ec228b7e798f0ebbb76  docs/qa/KAN-98
 55be031d1832abffebf5d4cb67735cb45c1bcda96f33e5bfff34b3f148f61a5c  docs/qa/KAN-985/build-check.txt
 7a67374064b6bacd134a67a960d33ac537f067c1d1dd21469f15b1b5319ee62a  docs/qa/KAN-985/git-diff.patch
 948269484aa2404fdcfafaf403324ff07412f1f51d98b5a725a19bfa93c78674  docs/qa/KAN-985/message-to-reality-checker.md
-e49d8670e7f1237c1f9fd198df9958b35d91b12c57f774797e138615d71c7c73  docs/qa/KAN-985/playwright-run.log
+874edc1a4ba0e450f6c4242339bab0337a3786e6627ae41a61c76c4f21cb6b33  docs/qa/KAN-985/playwright-run.log
 e6cec1504e44bb38d10551dbe3e8c02adf79a540b18c84b46402a9e9ac6d8601  docs/qa/KAN-985/unit-test-results.txt
 c031743e2c3ea0191dd9643168a369b35ceff6e7447db5d5b5fd90112f80135f  docs/qa/KAN-985/screenshots/desktop-light-01-drawer-open.png
 22badb57d0b78c9edde9c1590f118b40be48c8b99f47e317a6eb3c48987fff46  docs/qa/KAN-985/screenshots/desktop-light-02-drawer-dismissed.png
-f89dce0a795e119d9ab69bbc7190c62c26ff860795ef5f0aaff76f48c1d862b5  docs/qa/KAN-985/screenshots/desktop-light-03-mid-drag.png
+8bf0d55951cf750fe76b58e69563f2a5e9b5af5749f7c0b601caee64217039d9  docs/qa/KAN-985/screenshots/desktop-light-03-mid-drag.png
 52b2335aa7a5f5fdff38ae8edb2d54e34c84a100aa333ced5dab9ba98c089d70  docs/qa/KAN-985/screenshots/desktop-light-04-second-card-switch.png
 4b98a19e11f0c75ced2f81746729132b3312d95d3b408ae099171f449e4bce86  docs/qa/KAN-985/screenshots/desktop-light-05-full-mode-persists.png
 fbdb75bcdbb59b9d8165b5e37f17e11a25354ebc755fbb3973ab569c2b04f6ff  docs/qa/KAN-985/screenshots/desktop-dark-01-drawer-open.png
