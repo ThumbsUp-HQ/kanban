@@ -783,7 +783,10 @@ async def test_validate_transition_handle_with_num_ctx_and_http_cassette(tmp_pat
                                 "message": {
                                     "role": "assistant",
                                     "content": json.dumps(
-                                        {"decision": "approve", "reason_markdown": "ok"}
+                                        {
+                                            "decision": "approve",
+                                            "reason_markdown": "Verified proof and test checks.",
+                                        }
                                     ),
                                 },
                                 "done_reason": "stop",

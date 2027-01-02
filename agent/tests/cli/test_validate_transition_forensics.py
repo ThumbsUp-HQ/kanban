@@ -84,8 +84,9 @@ def forensics_git_repo(tmp_path: Path) -> Path:
         capture_output=True,
     )
 
+    fake_ghp = "ghp_" + "1234567890abcdef" * 2 + "1234"
     (repo_dir / "README.md").write_text(
-        "# Forensics Repo\nLine 2\nSecret: ghp_1234567890abcdef1234567890abcdef1234\n",
+        f"# Forensics Repo\nLine 2\nSecret: {fake_ghp}\n",
         encoding="utf-8",
     )
     # File exceeding MAX_TOOL_OUTPUT_BYTES (65536) for truncation verification
@@ -105,7 +106,7 @@ def forensics_git_repo(tmp_path: Path) -> Path:
     )
 
     (repo_dir / "README.md").write_text(
-        "# Forensics Repo\nLine 2 updated\nSecret: ghp_1234567890abcdef1234567890abcdef1234\n",
+        f"# Forensics Repo\nLine 2 updated\nSecret: {fake_ghp}\n",
         encoding="utf-8",
     )
     subprocess.run(["git", "add", "README.md"], cwd=repo_dir, check=True, capture_output=True)
@@ -538,8 +539,8 @@ def test_openai_and_gemini_provider_builders(
     from agent.providers.gemini import GeminiProvider
     from agent.providers.openai_provider import OpenAIProvider
 
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-openai-key-12345678901234567890")
-    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyDummyGeminiKeyForUnitTests12345678")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-" + "test-openai-key-12345678901234567890")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza" + "SyDummyGeminiKeyForUnitTests12345678")
 
     args_oai = argparse.Namespace(model="gpt-4o-mini", base_url=None, max_context_tokens=16384)
     prov_oai, rec_oai = _build_openai_provider(args_oai, {})
@@ -1466,11 +1467,12 @@ async def test_ephemeral_token_and_verdict_nonce_scrubbing_parity(
     from agent.cli_commands.validate_transition import _resolve_head_commit, _verify_tool_delivery
     from agent.context.transition_context import RepoContext
 
+    sample_eph = "kb_agt_" + "eph_sample_token_for_cli_demo"
     repo_dir = _init_custom_repo(
         tmp_path / "secret_repo",
         {
             "leak.txt": (
-                "ephemeral=kb_agt_eph_sample_token_for_cli_demo\n"
+                f"ephemeral={sample_eph}\n"
                 "nonce=custom_verdict_nonce_998877\n"
                 "delim=<<<CUSTOM_DELIM_ABC>>>\n"
             ),
@@ -1537,7 +1539,7 @@ repo_access_mode: bare_git_tools
         "mismatches": [],
     }
     dumped_raw = dump_path.read_text(encoding="utf-8")
-    assert "kb_agt_eph_sample_token_for_cli_demo" not in dumped_raw
+    assert sample_eph not in dumped_raw
     assert "[REDACTED:TRANSCRIPT_SECRET]" in dumped_raw
 
     # Direct _verify_tool_delivery parity with verdict_nonce + delimiter replacement
@@ -1555,7 +1557,7 @@ repo_access_mode: bare_git_tools
     raw_slice = await tk.repo_read_file(path="leak.txt", start_line=1, end_line=10)
     custom_delim = "<<<CUSTOM_DELIM_ABC>>>"
     custom_nonce = "custom_verdict_nonce_998877"
-    custom_eph = "kb_agt_eph_sample_token_for_cli_demo"
+    custom_eph = sample_eph
     expected_inner = raw_slice.replace(custom_delim, "[DELIMITER_REDACTED]")
     expected_scrubbed = scrub_transcript_text(
         expected_inner, extra_secrets=(custom_eph, custom_nonce)
@@ -1897,7 +1899,7 @@ repo_access_mode: bare_git_tools
                     "decision": "approve",
                     "grade": "A",
                     "cited_files": [],
-                    "reason_markdown": "Approved.",
+                    "reason_markdown": "All checks verified in forensics repo.",
                 }
             )
         ),

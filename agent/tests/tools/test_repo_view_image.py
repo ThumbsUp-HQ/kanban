@@ -469,7 +469,11 @@ async def test_harness_total_image_bytes_cap(bare_image_repo: tuple[Path, str]) 
         ),
     )
     verdict_json = json.dumps(
-        {"decision": "approve", "reason_markdown": "ok", "nonce": ctx.verdict_nonce}
+        {
+            "decision": "approve",
+            "reason_markdown": "Image budget cap behavior verified.",
+            "nonce": ctx.verdict_nonce,
+        }
     )
     provider = _CapturingToolProvider(
         [
@@ -537,7 +541,10 @@ async def test_harness_cassette_replay_repo_view_image(bare_image_repo: tuple[Pa
                 )
             )
         ],
-        final_verdict={"decision": "approve", "reason_markdown": "ok"},
+        final_verdict={
+            "decision": "approve",
+            "reason_markdown": "Cassette image replay verified.",
+        },
     )
     harness = InAppSdkHarness(provider=FixtureLLMProvider([cas]))
     out = await harness.run(ctx, {"slug": "rc", "repo_access_mode": "read-only"})

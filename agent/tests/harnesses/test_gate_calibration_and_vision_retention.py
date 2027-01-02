@@ -146,7 +146,7 @@ def test_expanded_verdict_grade_scale_and_f_normalization() -> None:
                 {
                     "decision": "reject",
                     "grade": raw_f,
-                    "reason_markdown": "Critical defect.",
+                    "reason_markdown": "Critical defect found in verification proof.",
                 }
             ),
             ctx,

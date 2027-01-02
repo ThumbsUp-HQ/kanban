@@ -151,7 +151,7 @@ async def test_in_app_sdk_tool_loop_captures_transcript() -> None:
                 "schema": "kb-transition-verdict/v1",
                 "decision": "approve",
                 "grade": "A",
-                "reason_markdown": "Verified",
+                "reason_markdown": "Verified tool loop transcript capture.",
             }
             raw = json.dumps(verdict)
             return ChatTurnResponse(
