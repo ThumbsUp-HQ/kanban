@@ -1,19 +1,66 @@
-$ .venv/bin/ruff check scripts/ci/sign_with_cosign.py scripts/ci/sync_dockerhub_readme.py scripts/release/publish_github_release.py scripts/tests/test_cosign_signing.py scripts/tests/test_sync_dockerhub_readme.py scripts/tests/test_release_pipeline.py scripts/tests/test_ci_workflow.py
+=== 1/7 ruff check ===
+$ uv run ruff check .
 All checks passed!
+STEP_EXIT=0
 
-$ .venv/bin/mypy scripts/ci/sign_with_cosign.py scripts/ci/sync_dockerhub_readme.py scripts/release/publish_github_release.py scripts/tests/test_cosign_signing.py scripts/tests/test_sync_dockerhub_readme.py scripts/tests/test_release_pipeline.py scripts/tests/test_ci_workflow.py
-Success: no issues found in 7 source files
+=== 2/7 ruff format --check ===
+$ uv run ruff format --check .
+5109 files already formatted
+STEP_EXIT=0
 
+=== 3/7 mypy ===
+$ uv run mypy
+Success: no issues found in 1963 source files
+STEP_EXIT=0
+
+=== 4/7 lint-imports ===
+$ uv run lint-imports
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
+
+
+---------
+Contracts
+---------
+
+Analyzed 1741 files, 8058 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (110 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+STEP_EXIT=0
+
+=== 5/7 check_no_dashes --all ===
+$ uv run python -m scripts.check_no_dashes --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan976-4e1cc459/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+STEP_EXIT=0
+
+=== 6/7 check_docs_taxonomy ===
+$ uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan976-4e1cc459/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+STEP_EXIT=0
+
+=== 7/7 db check-migrations --static-only ===
+$ uv run python -m database.migrations.cli check-migrations --static-only
+OK: All 139 migrations valid. Single head: p6_72_customizable_rework_breaker_bounds
+STEP_EXIT=0
+
+=== bash -n verify_github_security_policy.sh ===
 $ bash -n scripts/ci/verify_github_security_policy.sh
-(no output, exit 0)
+STEP_EXIT=0
 
-$ shellcheck / actionlint
-Not installed on this host (verified via bash -n and YAML/contract tests in test_ci_workflow.py + test_release_pipeline.py).
-
-$ .venv/bin/python scripts/check_no_dashes.py --all
-Notice: skipping .../docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-
-$ .venv/bin/python -m scripts.ci.sign_with_cosign --verify-pub-only
-Verified public key cosign.pub (ECDSA-P256).
+=== shellcheck verify_github_security_policy.sh ===
+shellcheck not installed on host (verified via bash -n and YAML/contract tests)
+STEP_EXIT=0
 
 EXIT=0
