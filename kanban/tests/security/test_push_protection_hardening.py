@@ -271,7 +271,10 @@ def test_allow_markers_restricted_to_single_line_findings() -> None:
 
 
 def test_push_protection_performance_and_redos_sla() -> None:
-    """2,000-char median <= 1.0 ms and 100 KiB adversarial ReDoS inputs < 50 ms."""
+    """2,000-char median <= 1.0 ms and 100 KiB adversarial ReDoS inputs < 50 ms.
+
+    Explicitly covers _RE_CONNECTION_URI*, _RE_SIGNED_URL_SECRET, and _RE_COOKIE_HEADER.
+    """
     sample_2k = (
         "# Service Design\n"
         "See kanban/web/src/features/drawer/IssueSurfaceSplitMasterDetail.test.tsx.\n"
@@ -295,6 +298,9 @@ def test_push_protection_performance_and_redos_sla() -> None:
         "   \n" * 26_000,
         "\u009d" * 102_400,
         _syn_signed_url("https://x.test", "tok" + "en", "a" + (")" * 102_400)),
+        "Cook" + "ie: " + ("a=b; " * 20_500),
+        (" " * 50_000) + "Set-Cook" + "ie" + (" " * 20_000) + ":" + ("x" * 32_400),
+        (" " * 102_400) + "Cook" + "ie: x=1",
     ]
     for payload in adversarial_100k:
         t0 = time.perf_counter()

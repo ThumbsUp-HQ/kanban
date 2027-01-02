@@ -1,23 +1,36 @@
-=== KAN-963 Test Suite (Un-traced, -W error, real PostgreSQL FORCE RLS) ===
-CMD: PYTHONPATH=. KB_TEST_PGHOST=/tmp/kb-pgsock-kan963r2 KB_TEST_DB_PREFIX=kanban_test_kan963r2 /home/adamoutler/kanban/.venv/bin/pytest -q -W error -p no:cov kanban/tests/security/test_push_protection.py kanban/tests/security/test_push_protection_hardening.py kanban/tests/security/test_secret_push_protection.py kanban/tests/security/test_scrubber.py kanban/tests/security/test_scrubber_hardening.py kanban/tests/security/test_scrubber_entropy.py kanban/tests/security/test_sec_perim_006.py kanban/tests/security/test_importer_push_protection.py kanban/tests/security/test_public_shares_rls_and_scrubbing.py kanban/tests/security/test_codeql_remediation_parsers_and_ops.py kanban/tests/api/test_sec_cntweb_014.py kanban/tests/issues/test_workpad_push_protection.py kanban/tests/issues/test_issue_workpad.py kanban/tests/api/test_issue_trees.py kanban/tests/workflows/test_gate_transcripts.py
+=== KAN-963 Test Suite (Un-traced, -W error, real PostgreSQL 16 FORCE RLS) ===
+CMD: PYTHONPATH=. KB_TEST_PGHOST=/tmp/kb-pgsock-kan963r3-c2 KB_TEST_DB_PREFIX=kanban_test_kan963r3 /home/adamoutler/kanban/.venv/bin/pytest -q -W error -p no:cov kanban/tests/security/test_push_protection.py kanban/tests/security/test_push_protection_hardening.py kanban/tests/security/test_secret_push_protection.py kanban/tests/security/test_scrubber.py kanban/tests/security/test_scrubber_hardening.py kanban/tests/security/test_scrubber_entropy.py kanban/tests/security/test_sec_perim_006.py kanban/tests/security/test_importer_push_protection.py kanban/tests/security/test_public_shares_rls_and_scrubbing.py kanban/tests/security/test_codeql_remediation_parsers_and_ops.py kanban/tests/api/test_sec_cntweb_014.py kanban/tests/issues/test_workpad_push_protection.py kanban/tests/issues/test_issue_workpad.py kanban/tests/api/test_issue_trees.py kanban/tests/workflows/test_gate_transcripts.py
 ........................................................................ [ 32%]
 ........................................................................ [ 64%]
 ........................................................................ [ 96%]
 .........                                                                [100%]
-225 passed in 14.02s
+225 passed in 14.28s
 PYTEST_UNTRACED_EXIT=0
 
-=== KAN-963 Branch Coverage Report (4 touched modules) ===
-........................................................................ [ 39%]
-........................................................................ [ 79%]
-.....................................                                    [100%]
-181 passed, 11 deselected in 25.78s
+=== KAN-963 Branch Coverage Report (4 modules) ===
+........................................................................ [ 32%]
+........................................................................ [ 64%]
+........................................................................ [ 96%]
+.........                                                                [100%]
+225 passed in 29.80s
 Name                                 Stmts   Miss Branch BrPart  Cover   Missing
 --------------------------------------------------------------------------------
 kanban/issues/tree_service.py          372     10    152      8    97%   170->exit, 495, 518, 570, 632, 669, 830, 990-992, 995
 kanban/issues/workpad_service.py        70      0     16      0   100%
 kanban/security/push_protection.py     347      6    194      8    97%   269, 272, 281, 367, 376, 455, 700->698, 879->876
-kanban/security/scrubber.py            649     12    272     15    97%   120->122, 130, 163, 178, 219-220, 364, 520, 647, 654->645, 677->674, 794, 796, 971, 1299, 1416->1427
+kanban/security/scrubber.py            649     10    272     13    98%   120->122, 130, 163, 178, 219-220, 364, 520, 647, 654->645, 677->674, 794, 971, 1416->1427
 --------------------------------------------------------------------------------
-TOTAL                                 1438     28    634     31    97%
-COVERAGE_EXIT=0
+TOTAL                                 1438     26    634     29    97%
+COVERAGE_PYTEST_EXIT=0 COVERAGE_REPORT_EXIT=0
+
+=== KAN-963 ReDoS / SLA Timings (2,000-char median and 100 KiB adversarial) ===
+push_protection 2000-char median: 0.053 ms (SLA <= 1.0 ms)
+scrubber 2000-char median: 0.049 ms (SLA <= 1.0 ms)
+100KiB uri_scheme_loop      scan=7.25ms outbound=4.93ms transcript=9.55ms (SLA < 50.0 ms)
+100KiB uri_at_loop          scan=4.56ms outbound=2.24ms transcript=8.62ms (SLA < 50.0 ms)
+100KiB signed_url_parens    scan=7.17ms outbound=3.52ms transcript=7.82ms (SLA < 50.0 ms)
+100KiB signed_url_brackets  scan=7.30ms outbound=3.57ms transcript=8.01ms (SLA < 50.0 ms)
+100KiB cookie_kv_spam       scan=3.87ms outbound=2.41ms transcript=2.86ms (SLA < 50.0 ms)
+100KiB cookie_ws_colon      scan=2.94ms outbound=1.58ms transcript=3.67ms (SLA < 50.0 ms)
+100KiB cookie_leading_ws    scan=3.08ms outbound=2.29ms transcript=4.93ms (SLA < 50.0 ms)
+REDOS_BENCH_EXIT=0
