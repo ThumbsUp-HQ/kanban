@@ -1053,7 +1053,7 @@ async def test_honest_prompt_gating_for_context_and_mcp_configuration() -> None:
                         "decision": "approve",
                         "grade": "A",
                         "cited_files": [],
-                        "reason_markdown": "Ok",
+                        "reason_markdown": "All prompt gating checks verified.",
                     }
                 )
                 return ChatTurnResponse(

@@ -186,7 +186,11 @@ async def test_multiturn_approve_with_grade(repo: tuple[Path, str]) -> None:
 async def test_multiturn_reject(repo: tuple[Path, str]) -> None:
     prov = ScriptedProvider(
         [[("repo_grep", {"pattern": "hello"})]],
-        {"decision": "reject", "reason_markdown": "no proof", "grade": "F"},
+        {
+            "decision": "reject",
+            "reason_markdown": "Missing verification proof in src/app.py.",
+            "grade": "F",
+        },
     )
     out = json.loads(await InAppSdkHarness(provider=prov).run(make_ctx(repo), {}))
     assert out["decision"] == "reject"
@@ -194,7 +198,7 @@ async def test_multiturn_reject(repo: tuple[Path, str]) -> None:
 
 
 async def test_no_grade_omitted(repo: tuple[Path, str]) -> None:
-    prov = ScriptedProvider([], {"decision": "approve", "reason_markdown": "ok"})
+    prov = ScriptedProvider([], {"decision": "approve", "reason_markdown": "All checks verified."})
     out = json.loads(await InAppSdkHarness(provider=prov).run(make_ctx(repo), {}))
     assert "grade" not in out
 

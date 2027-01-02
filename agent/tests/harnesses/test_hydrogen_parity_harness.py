@@ -352,10 +352,17 @@ async def test_native_think_propagation_scrubbing_and_ollama_wire(tmp_path: Path
             self, req: StructuredRequest[Any]
         ) -> StructuredResponse[StrictVerdictSchema]:
             struct_reqs.append(req)
-            v = StrictVerdictSchema(decision="approve", reason_markdown="ok")
+            v = StrictVerdictSchema(
+                decision="approve", reason_markdown="Structured think propagation verified."
+            )
             return StructuredResponse(
                 parsed=v,
-                raw_json='{"decision": "approve", "reason_markdown": "ok"}',
+                raw_json=json.dumps(
+                    {
+                        "decision": "approve",
+                        "reason_markdown": "Structured think propagation verified.",
+                    }
+                ),
                 ttft_ms=1.0,
                 total_latency_ms=1.0,
             )

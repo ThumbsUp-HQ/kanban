@@ -443,7 +443,7 @@ async def test_turn_tool_output_budget_truncation_recorded(tmp_path: Path) -> No
                 {
                     "decision": "approve",
                     "grade": "A",
-                    "reason_markdown": "Ok",
+                    "reason_markdown": "Tool output budget truncation verified.",
                     "nonce": ctx.verdict_nonce,
                 }
             )
@@ -593,7 +593,7 @@ async def test_compression_events_and_cancelled_run_telemetry(tmp_path: Path) ->
                 {
                     "decision": "approve",
                     "grade": "A",
-                    "reason_markdown": "Ok",
+                    "reason_markdown": "Context compression telemetry verified.",
                     "nonce": ctx.verdict_nonce,
                 }
             )
