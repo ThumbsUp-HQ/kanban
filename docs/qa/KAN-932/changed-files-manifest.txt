@@ -13,7 +13,7 @@ c78c3e3c76cde7fa1d7b32cf841ca94e14fb2434fcb3f5d55892b0f93dd9c891  docs/qa/KAN-93
 bbfcce1f7729401718acfa3290e158cc49018349a45a13ef1830c6c09909a9a7  docs/qa/KAN-932/screenshots/08-drawer-kan1-mobile-390x844-rail-light.png
 f865dcdbd003c04f652777a79564c36b795c742ec18a58b6e8f2e0e968df32dc  docs/qa/KAN-932/screenshots/09-drawer-kan1-mobile-390x844-rail-dark.png
 f928cc75e44a9b21286348f686048cddc2cc4703ac1d6e7df1fb84306786dad1  docs/qa/KAN-932/screenshots/10-drawer-kan1-mobile-390x844-comment-light.png
-444d4701d4cb46f5e63a7c852c812502cebf513d0f5262ca33fa86d9258ce268  docs/qa/KAN-932/ui-specialist-review.md
+812ecb2ac8185c1c882fcfcb047ab22a5a2372348a40e8a75f9ab3711f95eb2b  docs/qa/KAN-932/ui-specialist-review.md
 aa25819db098df11ba585f8b521740ca9289c387100f742b7f0df5f7c90cc2f5  docs/qa/KAN-932/unit-test-results.txt
 b3c0bda59507b244e1150a0f143cef1e5ad08a01c1eb97a4ae3b287d3f8a1d86  kanban/web/src/features/drawer-rail/AssigneesRow.tsx
 f403f41a15c6d451c0ac2324a81e542196c151be2b4c7c91384c83ec40468068  kanban/web/src/features/drawer-rail/PropertiesRail.css

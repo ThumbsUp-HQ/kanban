@@ -11,7 +11,7 @@ d5b0c32ed8ad12332ba976cc8c00fdc4e09eb4430973c04ec6ec3ad08083b423  docs/qa/KAN-92
 e8ea0a66325fdcabb42db53e48a10de7cd28682be764440c46975d1e23783452  docs/qa/KAN-926/screenshots/03-drawer-kan1-tablet-768x1024-light.png
 1110470ca975c5147a08447b18782e804070404f249cd8b3f9370c77edfd7a00  docs/qa/KAN-926/screenshots/04-drawer-kan1-mobile-390x844-dark.png
 245242f00d987b119fa6b61dbbd274796a4f29a2eb3a3970a4c52988c58c2f88  docs/qa/KAN-926/screenshots/04-drawer-kan1-mobile-390x844-light.png
-79d72748bf460c79bf4bfb4ec930e5643d0249a3f472dd79193361bf00e60f3d  docs/qa/KAN-926/ui-specialist-review.md
+31357f94a0103d5c237215df600bf9882e6feaaaabf14bfe4995b2fb1a7482ca  docs/qa/KAN-926/ui-specialist-review.md
 a7f325318d52bd3fcfba939355ed8bf307df100172c1f71b64b89403cd4cfea0  docs/qa/KAN-926/unit-test-results.txt
 ca8de9c585fd71ca7a80a013090caab6ff9a54e1a0d3f8169536aee16cbc5586  kanban/web/src/features/board/BoardCard.test.tsx
 c2771f5ad7bd36ccb9b7d37677361959665054038f60733f117f3ecc620da088  kanban/web/src/features/board/BoardCard.tsx
