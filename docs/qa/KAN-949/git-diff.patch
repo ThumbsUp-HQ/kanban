@@ -102,8 +102,120 @@ index cf3ea9121..be491642c 100644
    const pendingGateCount = issues.filter(
      (i) => i.gate_status === 'pending' || Boolean(i.pending_gate),
    ).length;
+diff --git a/kanban/web/src/features/board/BoardView.tsx b/kanban/web/src/features/board/BoardView.tsx
+index c1cc027a6..edbabdcbc 100644
+--- a/kanban/web/src/features/board/BoardView.tsx
++++ b/kanban/web/src/features/board/BoardView.tsx
+@@ -47,8 +47,8 @@ interface PendingHardWipMove {
+ const DEFAULT_STATES: BoardWorkflowState[] = [
+   { id: 'state-backlog', name: 'Backlog', group: 'backlog', sort_order: 1 },
+   { id: 'state-todo', name: 'To Do', group: 'unstarted', sort_order: 2 },
+-  { id: 'state-in-progress', name: 'In Progress', group: 'started', sort_order: 3, wip_soft_limit: 3 },
+-  { id: 'state-in-review', name: 'In Review', group: 'started', sort_order: 4, wip_hard_limit: 3 },
++  { id: 'state-in-progress', name: 'In Progress', group: 'started', sort_order: 3 },
++  { id: 'state-in-review', name: 'In Review', group: 'started', sort_order: 4 },
+   { id: 'state-done', name: 'Done', group: 'completed', sort_order: 5 },
+ ];
+ 
+@@ -78,6 +78,21 @@ export function BoardView({
+   const [dropEdge, setDropEdge] = useState<'top' | 'bottom' | null>(null);
+   const [toastMessage, setToastMessage] = useState<string | null>(null);
+   const [pendingHardWipMove, setPendingHardWipMove] = useState<PendingHardWipMove | null>(null);
++  const [isBulkUnlockOpen, setIsBulkUnlockOpen] = useState(false);
++
++  const { data: cachedMe } = useQuery<{
++    principal_type?: string | null;
++    type?: string | null;
++    is_agent?: boolean | null;
++  } | null>({
++    queryKey: qk.me(),
++    queryFn: () => Promise.resolve(null),
++    enabled: false,
++  });
++  const isHumanUser =
++    cachedMe?.principal_type?.toUpperCase() !== 'AGENT' &&
++    cachedMe?.type?.toUpperCase() !== 'AGENT' &&
++    cachedMe?.is_agent !== true;
+ 
+   const snapBack = gates.useCardSnapBackAnimation();
+ 
+@@ -173,10 +188,16 @@ export function BoardView({
+ 
+   const isAdmin = useMemo(() => {
+     return currentUserCapabilities.some((cap) =>
+-      ['ADMIN', 'PROJECT_ADMIN', 'SERVER_ADMIN'].includes(cap.toUpperCase()),
++      ['ADMIN', 'PROJECT_ADMIN', 'WORKSPACE_ADMIN', 'SERVER_ADMIN'].includes(cap.toUpperCase()),
+     );
+   }, [currentUserCapabilities]);
+ 
++  const lockedCount = useMemo(() => {
++    return issues.filter(
++      (iss) => typeof iss.rework_tripped_at === 'string' && iss.rework_tripped_at.length > 0,
++    ).length;
++  }, [issues]);
++
+   const {
+     activityByKey,
+     markLocalMove,
+@@ -612,6 +633,19 @@ export function BoardView({
+         </div>
+       )}
+ 
++      {isHumanUser && isAdmin && lockedCount >= 1 && (
++        <div className="board-veto-toolbar" data-testid="board-veto-toolbar">
++          <button
++            type="button"
++            className="veto-bulk-unlock-btn"
++            data-testid="board-unlock-all-vetos-btn"
++            onClick={() => { setIsBulkUnlockOpen(true); }}
++          >
++            <span aria-hidden="true">🛑🤖</span> Unlock All ({String(lockedCount)})
++          </button>
++        </div>
++      )}
++
+       <div className="board-lanes" data-testid="board-lanes">
+         {sortedStates.map((st) => {
+           /* v8 ignore next */
+@@ -655,6 +689,36 @@ export function BoardView({
+           onSubmit={handleHardWipModalSubmit}
+         />
+       )}
++
++      <gates.ClearVetoLockModal
++        isOpen={isBulkUnlockOpen}
++        mode="bulk"
++        projectKey={projectKey}
++        lockedCount={lockedCount}
++        onBulkCleared={(res) => {
++          const unlockedSet = new Set(res.unlocked_keys);
++          setLocalIssues((prev) => {
++            const base = prev ?? issues;
++            return base.map((item) =>
++              unlockedSet.has(item.key)
++                ? {
++                    ...item,
++                    rework_rejection_streak: 0,
++                    rework_tripped_at: null,
++                  }
++                : item,
++            );
++          });
++          void queryClient.invalidateQueries({ queryKey: ['issues', projectKey] });
++          void queryClient.invalidateQueries({ queryKey: ['project-locked-count', projectKey] });
++          announce(`Unlocked ${String(res.unlocked_count)} tickets`);
++          if (res.skipped_pending_keys.length > 0) {
++            const msg = `Unlocked ${String(res.unlocked_count)} tickets (${String(res.skipped_pending_keys.length)} skipped with pending gates)`;
++            setToastMessage(msg);
++          }
++        }}
++        onClose={() => { setIsBulkUnlockOpen(false); }}
++      />
+     </div>
+   );
+ }
 diff --git a/kanban/web/src/features/views/viewRegistry.test.tsx b/kanban/web/src/features/views/viewRegistry.test.tsx
-index 85396e7db..19f6108f7 100644
+index 85396e7db..70d4e77bc 100644
 --- a/kanban/web/src/features/views/viewRegistry.test.tsx
 +++ b/kanban/web/src/features/views/viewRegistry.test.tsx
 @@ -37,6 +37,7 @@ import {
@@ -114,6 +226,72 @@ index 85396e7db..19f6108f7 100644
  } from './viewRegistry';
  import { FIXTURE_12_ISSUES } from './fixtures';
  import * as viewsApi from './viewsApi';
+@@ -237,10 +238,10 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       fireEvent.keyDown(window, { key: 'c' });
+       await new Promise((r) => setTimeout(r, 60));
+     });
+-    expect(screen.getByRole('dialog', { name: /create work item in KAN/i })).toBeDefined();
++    expect(screen.getByRole('dialog', { name: /new work item in KAN/i })).toBeDefined();
+ 
+     // Fill in summary, description, and module
+-    const createDialog = screen.getByRole('dialog', { name: /create work item in KAN/i });
++    const createDialog = screen.getByRole('dialog', { name: /new work item in KAN/i });
+     const summaryInput = within(createDialog).getByLabelText(/summary/i);
+     fireEvent.change(summaryInput, { target: { value: 'Newly Created Task' } });
+     const descInput = within(createDialog).getByLabelText(/description/i);
+@@ -248,7 +249,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+     const modSelect = within(createDialog).getByLabelText(/module/i);
+     fireEvent.change(modSelect, { target: { value: 'mod-1' } });
+     await act(async () => {
+-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+       await Promise.resolve();
+     });
+ 
+@@ -785,14 +786,14 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       // Click '+ New work item' button inside the board column footer
+       const newColBtn = screen.getByTestId('new-item-01931234-5678-7000-8000-000000000001');
+       fireEvent.click(newColBtn);
+-      expect(screen.getByRole('dialog', { name: /create work item in KAN/i })).toBeDefined();
++      expect(screen.getByRole('dialog', { name: /new work item in KAN/i })).toBeDefined();
+       fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+ 
+       // Dispatch kb:create-issue to open QuickCreateIssueModal
+       act(() => {
+         fireEvent(window, new CustomEvent('kb:create-issue'));
+       });
+-      expect(screen.getByRole('dialog', { name: /create work item in KAN/i })).toBeDefined();
++      expect(screen.getByRole('dialog', { name: /new work item in KAN/i })).toBeDefined();
+       act(() => {
+         fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
+       });
+@@ -885,7 +886,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+ 
+       const summaryInput = screen.getByLabelText(/summary/i);
+       fireEvent.change(summaryInput, { target: { value: 'Persisted Live Issue' } });
+-      fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++      fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+ 
+       await waitFor(() => {
+         expect(screen.getAllByText('KAN-202').length).toBeGreaterThan(0);
+@@ -1154,7 +1155,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       const summaryInput = screen.getByLabelText(/summary/i);
+       act(() => {
+         fireEvent.change(summaryInput, { target: { value: 'New Persisted Key Issue' } });
+-        fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
++        fireEvent.click(screen.getByRole('button', { name: /^create work item$/i }));
+       });
+ 
+       await waitFor(() => {
+@@ -1512,7 +1513,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+         <IssuesWorkspaceRoute projectKey="KAN" initialLayout="list" initialIssues={FIXTURE_12_ISSUES} />
+       );
+       fireEvent.keyDown(window, { key: 'c' });
+-      const createModal = await screen.findByRole('dialog', { name: /create work item/i }, { timeout: 5000 });
++      const createModal = await screen.findByRole('dialog', { name: /new work item/i }, { timeout: 5000 });
+       expect(createModal).toBeDefined();
+ 
+       unmount();
 @@ -2209,6 +2210,11 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
        ];
  
@@ -134,6 +312,15 @@ index 85396e7db..19f6108f7 100644
          />
        );
  
+@@ -2800,7 +2807,7 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
+       act(() => {
+         fireEvent(window, new CustomEvent('kb:create-issue'));
+       });
+-      const createBtn = screen.getByRole('button', { name: /^create$/i });
++      const createBtn = screen.getByRole('button', { name: /^create work item$/i });
+       act(() => {
+         fireEvent.click(createBtn);
+       });
 @@ -3704,4 +3711,517 @@ describe('viewRegistry & IssuesWorkspaceRoute (KB-P3-40, S6.3, S6.4, S7.2)', ()
        }
      });
@@ -653,7 +840,7 @@ index 85396e7db..19f6108f7 100644
 +  });
  });
 diff --git a/kanban/web/src/features/views/viewRegistry.tsx b/kanban/web/src/features/views/viewRegistry.tsx
-index 7d8464c50..4563d865a 100644
+index 7d8464c50..df723c4e0 100644
 --- a/kanban/web/src/features/views/viewRegistry.tsx
 +++ b/kanban/web/src/features/views/viewRegistry.tsx
 @@ -776,18 +776,23 @@ export function IssuesWorkspaceRoute({
@@ -724,3 +911,18 @@ index 7d8464c50..4563d865a 100644
        { id: 'state-done', name: 'Done', group: 'completed', sort_order: 5 },
        { id: 'state-cancelled', name: 'Cancelled', group: 'cancelled', sort_order: 6 },
      ];
+@@ -1602,6 +1615,14 @@ export function IssuesWorkspaceRoute({
+         gate_status: gateStatus,
+         pending_gate: (issue as { pending_gate?: PendingGateInfo | null }).pending_gate ?? null,
+         latest_gate_verdict: (issue as { latest_gate_verdict?: LatestGateVerdict | null }).latest_gate_verdict ?? null,
++        rework_rejection_streak:
++          (issue as { rework_rejection_streak?: number | null | undefined }).rework_rejection_streak ?? null,
++        rework_tripped_at:
++          (issue as { rework_tripped_at?: string | null | undefined }).rework_tripped_at ?? null,
++        rework_max_attempts:
++          (issue as { rework_max_attempts?: number | null | undefined }).rework_max_attempts ?? null,
++        rework_remaining_attempts:
++          (issue as { rework_remaining_attempts?: number | null | undefined }).rework_remaining_attempts ?? null,
+         has_explicit_acl: Boolean(issue.has_explicit_acl),
+       };
+     });
