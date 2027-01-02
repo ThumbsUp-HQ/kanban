@@ -18,6 +18,7 @@ docs/qa/KAN-922/primary-source-excerpts.md: OK
 docs/qa/KAN-922/ui-specialist-review.md: OK
 docs/qa/KAN-922/unit-test-results.txt: OK
 kanban/tests/agents/test_agent_definitions_api.py: OK
+kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py: OK
 kanban/tests/security/lemmas/test_witness_and_guards.py: OK
 FAILED_COUNT=0
 SHA256SUM_EXIT=0

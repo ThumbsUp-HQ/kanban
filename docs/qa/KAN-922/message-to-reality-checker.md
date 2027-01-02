@@ -15,11 +15,11 @@ Read these exact files first (exact line counts verified on disk):
 | File | Total Lines | Focus Range | Purpose |
 | :--- | :---: | :--- | :--- |
 | `docs/qa/KAN-922/primary-source-excerpts.md` | 271 | `L1-L271` | Programmatically extracted verbatim excerpts (`EXCERPT_LINES_VERIFIED=236`, `EXCERPT_MISMATCHES=0`) incl. `p6_70` `up.sql` and `down.sql` |
-| `docs/qa/KAN-922/unit-test-results.txt` | 144 | `L1-L40` | Summary + `EXIT=0` + branch coverage right at top (`113 passed in 43.75s`, `-v -W error`, `COVERAGE_CORE=ctrace`) |
+| `docs/qa/KAN-922/unit-test-results.txt` | 207 | `L1-L40` | Summary + `EXIT=0` + branch coverage right at top (`176 passed in 48.65s`, `-v -W error`, `COVERAGE_CORE=ctrace`) |
 | `docs/qa/KAN-922/build-check.txt` | 45 | `L1-L45` | Fresh `make check` (`7/7`, `STEP_EXIT=0`, `EXIT=0`, 139 migrations, single head `p6_72_customizable_rework_breaker_bounds`) |
-| `docs/qa/KAN-922/api-specialist-review.md` | 43 | `L1-L43` | Full `file:line` security audit of all KAN-922 files (`Verdict: APPROVED`) |
-| `docs/qa/KAN-922/manifest-verify.txt` | 23 | `all` | Raw `sha256sum -c` output (`FAILED_COUNT=0`, `SHA256SUM_EXIT=0`) |
-| `docs/qa/KAN-922/changed-files-manifest.txt` | 21 | `all` | Recomputed SHA-256 manifest (`21` entries, incl. both `p6_70` up & down SQL, `dsn.py`, `catalog_inspector.py`, `test_p1_14_rls_catalog.py`, `test_p1_17_models.py`, `test_p1_17_rls_session.py`, `test_dsn_file.py`) |
+| `docs/qa/KAN-922/api-specialist-review.md` | 44 | `L1-L44` | Full `file:line` security audit of all KAN-922 files (`Verdict: APPROVED`) |
+| `docs/qa/KAN-922/manifest-verify.txt` | 24 | `all` | Raw `sha256sum -c` output (`FAILED_COUNT=0`, `SHA256SUM_EXIT=0`) |
+| `docs/qa/KAN-922/changed-files-manifest.txt` | 22 | `all` | Recomputed SHA-256 manifest (`22` entries, incl. both `p6_70` up & down SQL, `dsn.py`, `catalog_inspector.py`, `test_p1_14_rls_catalog.py`, `test_p1_17_models.py`, `test_p1_17_rls_session.py`, `test_dsn_file.py`, `test_wave_c2_rls_prover_drt.py`) |
 | `database/tests/test_sec_dbrls_006.py` | 546 | `L178-L546` | Authorized `kanban_agent_runtime` unwrap, `kanban_app` denial, spoofed/unbound denial, read-only session factory |
 | `database/tests/test_p1_14_rls_catalog.py` | 58 | `L1-L58` | Schema-wide RLS catalog verification |
 | `database/tests/test_p1_17_models.py` | 864 | `L1-L864` | ORM model contract verification |
@@ -28,6 +28,7 @@ Read these exact files first (exact line counts verified on disk):
 | `database/tests/migrations/test_p6_70_wire_agent_runtime_secret_role_migration.py` | 232 | `L15-L112` | Migration `p6_70_wire_agent_runtime_secret_role` up/down lifecycle and least-privilege migrator checks |
 | `database/tests/test_dsn_file.py` | 480 | `L1-L480` | `resolve_agent_runtime_database_dsn` isolation and control-char rejection |
 | `kanban/tests/security/lemmas/test_witness_and_guards.py` | 1062 | `L1-L1062` | Security lemma witness, epoch, and FastAPI guard tests |
+| `kanban/tests/security/lemmas/test_wave_c2_rls_prover_drt.py` | 1498 | `L1-L1498` | RLS prover & `catalog_inspector.inspect_rls_catalog` verification |
 | `kanban/tests/agents/test_agent_definitions_api.py` | 2233 | `L2088-L2233` | Literal E2E `probe-models`, `test-connection`, and `GateWorkerRunner` unwrap via real `public.ai_provider_secret(UUID)` |
 
 ## Case-Level Test Mapping
@@ -46,7 +47,7 @@ Read these exact files first (exact line counts verified on disk):
 
 ## Reconciliation & Verification Summary
 
-- **Test count reconciliation:** This expanded 9-file DoD run executed **`113 passed in 43.75s`** (`EXIT=0`, `-v -W error`, `COVERAGE_CORE=ctrace`), reconciling the prior 6-file R2 run (`58 passed`) and earlier broader sweeps (`371`).
-- **Coverage honesty:** `database/session.py` **95%** branch coverage (145 stmts, 2 miss, 46 branches, 8 partial); `database/dsn.py` 78% overall (with `resolve_agent_runtime_database_dsn` at `L468-L517` having 0 missed lines); `database/rls/catalog_inspector.py` 22% across this slice (full RLS catalog coverage lives in `test_wave_c2_rls_prover_drt.py` and `test_p1_14_rls_policies.py`).
-- **Isolated DB hygiene:** `pgvector/pgvector:pg16` (`COMPOSE_PROJECT_NAME=kan922r3`, `KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock-kan922r3`) was used for the fresh pytest run and torn down cleanly afterward.
+- **Test count reconciliation:** This expanded 10-file DoD run executed **`176 passed in 48.65s`** (`EXIT=0`, `-v -W error`, `COVERAGE_CORE=ctrace`), reconciling the prior 6-file R2 run (`58 passed`) and earlier broader sweeps (`371`).
+- **Coverage honesty:** `database/session.py` **95%** branch coverage (145 stmts, 2 miss, 46 branches, 8 partial); `database/rls/catalog_inspector.py` **94%** (377 stmts, 12 miss, 146 branches, 17 partial; `L769-875` `inspect_rls_catalog` 0 missed lines); `database/dsn.py` **82%** overall (364 stmts, 61 miss, 134 branches, 19 partial; `L468-L517` `resolve_agent_runtime_database_dsn` 0 missed lines); `TOTAL` **89%**.
+- **Isolated DB hygiene:** `pgvector/pgvector:pg16` (`COMPOSE_PROJECT_NAME=kan922r4`, `KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock-kan922r4`) was used for the fresh pytest run and torn down cleanly afterward.
 - **Static checks:** `make check` passed **7/7** (`STEP_EXIT=0`, overall `EXIT=0`).

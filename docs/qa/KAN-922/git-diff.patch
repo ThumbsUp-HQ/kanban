@@ -1434,7 +1434,7 @@ index cda738e6b..fd09e795a 100644
 +        rt_user = (await rt_conn.execute(text("SELECT current_user"))).scalar_one()
 +    assert rt_user == "kanban_agent_runtime"
 +
-+    raw_secret = "sk-kan922-live-unwrap-test-token-987654"
++    raw_secret = "<REDACTED_SYNTHETIC_TEST_TOKEN>"
 +    prov_resp = await api_env.client.post(
 +        f"/api/v1/workspaces/{wid}/ai-providers",
 +        json={

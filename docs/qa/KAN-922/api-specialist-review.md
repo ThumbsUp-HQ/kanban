@@ -15,9 +15,10 @@ Scope: End-to-end audit of isolated `kanban_agent_runtime` DB pool wiring, Postg
 - Control-character validation (`_reject_control_chars`) guards every env var and secret file value.
 - Never falls back to `DATABASE_URL`, `KANBAN_DB_USER`, `KANBAN_DB_PASSWORD_FILE`, `KANBAN_DB_PASSWORD`, or `PGPASSWORD`. Returns `None` when unconfigured so the app fails closed instead of silently reusing `kanban_app`.
 
-## 3. FastAPI Lifespan Pool Wiring (`kanban/app.py:299-316, 836-840`) - PASS
+## 3. FastAPI Lifespan Pool Wiring (`kanban/app.py:299-316, 530-545, 783-788, 836-840`) - PASS
 - `_bootstrap_agent_runtime_state(app)` (`kanban/app.py:299-316`) creates a bounded `AsyncEngine` (`pool_size=2, max_overflow=2, pool_pre_ping=True`) only when `agent_runtime_database_url` is explicitly configured and wraps it in `RLSSessionFactory(rt_engine)` stored at `app.state.agent_runtime_session_factory`.
-- Lifespan teardown invokes `_dispose_lifespan_resources(...)` (`kanban/app.py:836-840`) so the owned engine pool is disposed cleanly on shutdown.
+- `_run_startup_checks(...)` (`kanban/app.py:530-545`) calls `await agent_runtime_sf.verify_non_bypass_role()` and asserts `SELECT current_user == 'kanban_agent_runtime'`, raising `RLSRoleViolationError` otherwise.
+- Lifespan teardown (`kanban/app.py:783-788, 836-840`) clears `app.state._owned_agent_runtime_engine`, `agent_runtime_engine`, and `agent_runtime_session_factory` and awaits `owned_agent_runtime_engine.dispose()`.
 
 ## 4. Service Secret Unwrap Boundary (`kanban/ai_config/service.py:764-786`) - PASS
 - When `self._secret_session_factory` is present (`kanban/ai_config/service.py:764-782`), unwrap requires a valid `RLSContext` (`UnboundRLSSessionError` if missing), enforces `caller_ctx.workspace_id == ws_id` (`RLSContextError` on mismatch), constructs a read-only context via `_build_secret_read_only_context(caller_ctx)`, and executes `public.ai_provider_secret(:cid)` solely inside the isolated `kanban_agent_runtime` session.
@@ -34,10 +35,10 @@ Scope: End-to-end audit of isolated `kanban_agent_runtime` DB pool wiring, Postg
 
 ## 7. Runtime Guard, Catalog Inspector & Formal RLS Prover - PASS
 - `database/session.py:187-238`: `RLSSessionFactory._FORBIDDEN_INHERITED_ROLES` includes `"kanban_agent_runtime"`. `verify_non_bypass_role()` allows direct non-bypass `kanban_agent_runtime` while failing closed if any other role inherits it or if `kanban_agent_runtime` gains `SUPERUSER`/`BYPASSRLS`/`CREATEROLE` or forbidden inheritance.
-- `database/rls/catalog_inspector.py:51, 204, 600-613, 665, 689-692, 729-730, 814`: inspects table privileges and `EXECUTE` ACLs for `kanban_agent_runtime`.
+- `database/rls/catalog_inspector.py:51, 204, 600-614, 665, 689-692, 729-730, 814`: inspects table privileges and `EXECUTE` ACLs for `kanban_agent_runtime`.
 - `kanban/security/lemmas/rls_prover.py:155, 186, 196, 205, 1624-1628, 1815-1820, 2483`: proves zero table privileges and proves `kanban_agent_runtime` holds `EXECUTE` strictly on `public.ai_provider_secret` and no other function.
 
 ## 8. Test & Gate Evidence - PASS
-- Fresh isolated PG16 (`COMPOSE_PROJECT_NAME=kan922r3`, `COVERAGE_CORE=ctrace`, `-v -W error`) suite output and per-module branch coverage (`>=95%`) saved in `docs/qa/KAN-922/unit-test-results.txt` (`EXIT=0`).
+- Fresh isolated PG16 (`COMPOSE_PROJECT_NAME=kan922r4`, `COVERAGE_CORE=ctrace`, `-v -W error`) 10-suite run saved in `docs/qa/KAN-922/unit-test-results.txt` (`176 passed in 48.65s`, `EXIT=0`). Exact measured branch coverage: `database/session.py` **95%** (145 stmts, 2 miss, 46 branches, 8 partial), `database/rls/catalog_inspector.py` **94%** (377 stmts, 12 miss, 146 branches, 17 partial; `L769-875` `inspect_rls_catalog` 0 missed lines), `database/dsn.py` **82%** (364 stmts, 61 miss, 134 branches, 19 partial; `L468-517` `resolve_agent_runtime_database_dsn` 0 missed lines), `TOTAL` **89%**.
 - `make check 7/7` saved in `docs/qa/KAN-922/build-check.txt` (`EXIT=0`).
 - `docs/qa/KAN-922/primary-source-excerpts.md` regenerated programmatically (`EXCERPT_MISMATCHES=0`).
