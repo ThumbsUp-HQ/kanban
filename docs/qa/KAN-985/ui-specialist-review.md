@@ -23,3 +23,11 @@
 - `mobile-02-peek-open.png`: Clean mobile `390x844` full-width peek view with crisp hierarchy and spacing; `"Reconnecting..."` chip overlaps the bottom comment header.
 
 Verdict: APPROVED (drag-from-summary, post-drag click guard, and outside-dismiss ergonomics verified at `efc5fe1cd343aed6d62568de348e923fd85b1149`; minor non-blocking notes on `.clear-veto-modal-backdrop` selector alias and WS fallback/reconnecting chips in QA captures)
+
+## Round-2 UI/UX Re-Audit (47783b7b9)
+
+Verdict: **APPROVED**
+
+- `IssueSurface.tsx:74` uses real `.clear-veto-modal-backdrop` (no fake alias); `IssueSurface.test.tsx` renders `.clear-veto-modal-backdrop` (typo removed).
+- Explicit `6px` boundary + `8px` negative-boundary drag-bail test verified.
+- `playwright-run.log` (`console_errors=0 page_errors=0 realtime_chips=0`, `PLAYWRIGHT_EXIT=0`) and all 7 cross-device screenshots visually inspected (clean Light/Dark/Tablet/Mobile, zero overflow, zero "Reconnecting..." chips).
