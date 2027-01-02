@@ -1,4 +1,4 @@
-=== KAN-978 Round-3 Comprehensive Sweep ===
+=== KAN-978 Round-4 Comprehensive Sweep & Scope Inventory ===
 CMD: python3 -c '<sweep across docs/qa/*/workout-transcript.txt, docs/workouts/slice-*/workout-results.json, docs/workouts/slice-*/*.md>'
 PATTERNS: cookie_raw, otpauth_raw, base32_seed, good_news, bind_dn_pw_raw, kb_del_raw, kb_token_raw, lan_ip, inferrence1, preprod_fqdn, bearer_raw, recovery_code_non_uuid
 ---
@@ -29,4 +29,65 @@ FILES_SCANNED=25
   FILE: docs/workouts/slice-5-workspace-project-workflows/03-live-workout-report.md
   FILE: docs/workouts/slice-5-workspace-project-workflows/04-published-docs-manifest.md
 TOTAL_HITS=0
+SWEEP_EXIT=0
+
+--- Dedicated workout-results.json Scrub Verification ---
+  code_sample_format_redacted: True
+  zero_otpauth: True
+  zero_totp_seed_key: True
+  zero_cookies: True
+  zero_oidc_secret: True
+  zero_raw_recovery_code: True
+WORKOUT_RESULTS_JSON_SCRUB_PASS=OK (6/6 checks passed)
+WORKOUT_RESULTS_JSON_EXIT=0
+
+--- Intentionally Out-of-Scope Residual Host References ---
+Search: git grep -n -E 'k\.hackedyour\.info|192\.168\.1\.101|inferrence1' .agents/skills/ docs/CI.md docs/qa/*/reality-checker-report.md
+Rationale:
+  1. .agents/skills/: Operational admin guardrail skills naming the protected pre-production instance so agents never run destructive actions against it.
+  2. docs/CI.md: Authoritative Forgejo CI runner topology documentation naming the runner label inferrence1.
+  3. docs/qa/*/reality-checker-report.md: Immutable historical Reality Checker audit receipts referencing the protected instance or CI runner label in completed audits.
+Exact residual file:line list:
+.agents/skills/kanban-admin/SKILL.md:6
+.agents/skills/kanban-admin/SKILL.md:88
+.agents/skills/kanban-admin/SKILL.md:118
+.agents/skills/kanban-agent-manager/SKILL.md:85
+.agents/skills/kanban-ticket/SKILL.md:38
+docs/CI.md:5
+docs/CI.md:13
+docs/CI.md:32
+docs/CI.md:47
+docs/CI.md:56
+docs/CI.md:64
+docs/CI.md:65
+docs/CI.md:137
+docs/CI.md:165
+docs/CI.md:173
+docs/qa/KAN-311/reality-checker-report.md:101
+docs/qa/KAN-315/reality-checker-report.md:96
+docs/qa/KAN-319/reality-checker-report.md:79
+docs/qa/KAN-323/reality-checker-report.md:101
+docs/qa/KAN-413/reality-checker-report.md:42
+docs/qa/KAN-420/reality-checker-report.md:33
+docs/qa/KAN-423/reality-checker-report.md:50
+docs/qa/KAN-428/reality-checker-report.md:18
+docs/qa/KAN-62/reality-checker-report.md:77
+docs/qa/KAN-65/reality-checker-report.md:6
+docs/qa/KAN-66/reality-checker-report.md:6
+docs/qa/KAN-67/reality-checker-report.md:6
+docs/qa/KAN-73/reality-checker-report.md:7
+docs/qa/KAN-84/reality-checker-report.md:31
+docs/qa/KANBA-10/reality-checker-report.md:6
+docs/qa/KANBA-11/reality-checker-report.md:6
+docs/qa/KANBA-203/reality-checker-report.md:23
+docs/qa/KANBA-203/reality-checker-report.md:120
+docs/qa/KANBA-204/reality-checker-report.md:23
+docs/qa/KANBA-204/reality-checker-report.md:119
+docs/qa/KANBA-28/reality-checker-report.md:5
+docs/qa/KANBA-28/reality-checker-report.md:13
+docs/qa/KANBA-28/reality-checker-report.md:26
+docs/qa/KANBA-8/reality-checker-report.md:6
+docs/qa/KANBA-8/reality-checker-report.md:41
+docs/qa/KANBA-9/reality-checker-report.md:6
+OUT_OF_SCOPE_RESIDUAL_LIST_EXIT=0
 EXIT=0

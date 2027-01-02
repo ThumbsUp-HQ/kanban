@@ -1,12 +1,60 @@
+diff --git a/docs/qa/KAN-405/SHA256SUMS.txt b/docs/qa/KAN-405/SHA256SUMS.txt
+index e3e9ffc05..00ba9c082 100644
+--- a/docs/qa/KAN-405/SHA256SUMS.txt
++++ b/docs/qa/KAN-405/SHA256SUMS.txt
+@@ -1,6 +1,6 @@
+ 8d68884757a7d8f86ed8e6ec83b06c3e4f0116bb327e0dcdc020abe8a050e4ee  ./api-specialist-review.md
+ cdbfd6136c2620f85c8872a780811780001b3bce34425406406cabd28e13a251  ./build-check.txt
+-6805cd90d48d47238ef99bfa6abfc2f7cada444f265541466b331b7250563019  ./git-diff.patch
++12adf6da14caf473344b1876ae3c814addd8abc6eab0cf28e3c743bfb8620afd  ./git-diff.patch
+ 266617200222627eab949ba8d462450779cc7e540e7706bda128b6ec0020bfac  ./message-to-reality-checker.md
+ 417895436d188b44042900d7466a833fd4c37b18e3bf0dea0f287d2a7a738891  ./screenshots/01-desktop-1440x900-light.png
+ 01e1790f8cf8ed497165acaf2ffdbfff99342df509b974e23bbc86c4d77b8ac6  ./screenshots/01-multi-card-auth-1024x768.png
+diff --git a/docs/qa/KAN-405/changed-files-manifest.txt b/docs/qa/KAN-405/changed-files-manifest.txt
+index 7c4560260..46dfbbfc2 100644
+--- a/docs/qa/KAN-405/changed-files-manifest.txt
++++ b/docs/qa/KAN-405/changed-files-manifest.txt
+@@ -1,6 +1,6 @@
+ 8d68884757a7d8f86ed8e6ec83b06c3e4f0116bb327e0dcdc020abe8a050e4ee  ./api-specialist-review.md
+ cdbfd6136c2620f85c8872a780811780001b3bce34425406406cabd28e13a251  ./build-check.txt
+-3b49957cb81f3b772ea42d21b6d1bf3e73ae56d0ce370d863616425624b7eaaf  ./git-diff.patch
++12adf6da14caf473344b1876ae3c814addd8abc6eab0cf28e3c743bfb8620afd  ./git-diff.patch
+ 266617200222627eab949ba8d462450779cc7e540e7706bda128b6ec0020bfac  ./message-to-reality-checker.md
+ 16dc7a1815d87a658864f9bd046bf8cb6f4afad838c0a7049febf72aeaa79daa  ./reality-checker-report.md
+ 417895436d188b44042900d7466a833fd4c37b18e3bf0dea0f287d2a7a738891  ./screenshots/01-desktop-1440x900-light.png
+diff --git a/docs/qa/KAN-405/git-diff.patch b/docs/qa/KAN-405/git-diff.patch
+index 77108f768..62254f532 100644
+--- a/docs/qa/KAN-405/git-diff.patch
++++ b/docs/qa/KAN-405/git-diff.patch
+@@ -13397,7 +13397,7 @@ index 00000000..40f86829
+ +        const baseDnInput = page.locator('#card-base-dn');
+ +        if (await baseDnInput.count()) await baseDnInput.fill('dc=planetexpress,dc=com');
+ +        const passInput = page.locator('#card-secret');
+-+        if (await passInput.count()) await passInput.fill('<REDACTED_OLD_SYNTHETIC_LDAP_PASSWORD>');
+++        if (await passInput.count()) await passInput.fill('<REDACTED_SYNTHETIC_LDAP_PASSWORD>');
+ +
+ +        // Expand advanced section and populate pinned CA PEM
+ +        const advBtn = page.locator('[data-testid="auth-advanced-section"] button, .auth-advanced-toggle').first();
+@@ -21877,7 +21877,7 @@ index 00000000..df4bb7be
+ +    def _seed_directory(self) -> None:
+ +        # Bind user
+ +        admin_dn = "cn=admin,dc=planetexpress,dc=com"
+-+        self.passwords[admin_dn] = "<REDACTED_OLD_SYNTHETIC_LDAP_PASSWORD>"
+++        self.passwords[admin_dn] = "<REDACTED_SYNTHETIC_LDAP_PASSWORD>"
+ +        self.directory[admin_dn] = {
+ +            "objectclass": [b"top", b"person", b"organizationalPerson"],
+ +            "cn": [b"admin"],
 diff --git a/docs/qa/KAN-408/changed-files-manifest.txt b/docs/qa/KAN-408/changed-files-manifest.txt
-index 5b93a6e4d..30295b759 100644
+index 96e688316..30295b759 100644
 --- a/docs/qa/KAN-408/changed-files-manifest.txt
 +++ b/docs/qa/KAN-408/changed-files-manifest.txt
-@@ -2,7 +2,7 @@
+@@ -1,8 +1,8 @@
+ 7d0a33076d4eaaf4feb15c934df31979e4efb7b5bdca013321cc1dffffb34d3d  ./api-specialist-review.md
  f3f2eaed468834e999dfe5d892da3ac4b5e89ac9b9ebc43757b8980e900bf6da  ./build-check.txt
- 6c57e39994e956c8c1ae2b8892701c12a7a49ef56011f49414393d1b0f5b6360  ./git-diff.patch
+-ec72b3d429f8cf2d7994601ab8b903e73bf97a073f528ef689882865ea979e0c  ./git-diff.patch
++6c57e39994e956c8c1ae2b8892701c12a7a49ef56011f49414393d1b0f5b6360  ./git-diff.patch
  08a35542974410a8e798cd82b8b43b75b4c011a90b33bbedf8c71105d0b47062  ./message-to-reality-checker.md
--9d6ce2fa673536bf00efbdfce8d83fe865de315069be0fedab9f29c5a0a22da5  ./reality-checker-report.md
+-14c67c1c7b1f6824af7392b1e4acf330307922536ed062e23abf25f625779550  ./reality-checker-report.md
 +7a250211ea454642f6b81b1d886689ae2ebc41ec0d534946ec814883520f260a  ./reality-checker-report.md
  417895436d188b44042900d7466a833fd4c37b18e3bf0dea0f287d2a7a738891  ./screenshots/01-desktop-1440x900-light.png
  5c2b52d090e2ce805e33db650ef0ef0225c5daff2e02a6b801e5e90cd3e84e3e  ./screenshots/02-desktop-1440x900-dark.png
@@ -15,33 +63,102 @@ index 5b93a6e4d..30295b759 100644
  353f625275042a523f812571c2765505463426b3a8a7d7dbe73aa4d9455ad039  ./screenshot-telemetry.json
  cd03350843404ba09a88cc1f1324995a776eb2ecad9982b19d036906ec8efd5a  ./ui-specialist-review.md
  67e82da131cac8dee4304304083f109c94d351e57b1e3db59e23269f12a9b508  ./unit-test-results.txt
--216ca1d1a39ce9e2ca32e88d6835e3ae7106bc6589747d4923506dacc71d5953  ./workout-report.md
+-b61497b83dbe46e678a0a19acab1e91190cdc84b76711ee1f7b25e97f22092e3  ./workout-report.md
 +0a997267726168129add6b98fbcbd7e636825026a88fdf97849c300fe0959724  ./workout-report.md
  fa102b3b2e9ef3e3c267d907246e21ccf2d3a52085e79ce98730871b04bd425a  ./workout-results.json
  d6f39366b5717248f66e397a6db0b53ae78c05198012cf2a4d43308164e8cf50  ./workout-transcript.txt
+diff --git a/docs/qa/KAN-408/git-diff.patch b/docs/qa/KAN-408/git-diff.patch
+index 2f066ba31..3c26802a1 100644
+--- a/docs/qa/KAN-408/git-diff.patch
++++ b/docs/qa/KAN-408/git-diff.patch
+@@ -2790,7 +2790,7 @@ index 00000000..40f86829
+ +        const baseDnInput = page.locator('#card-base-dn');
+ +        if (await baseDnInput.count()) await baseDnInput.fill('dc=planetexpress,dc=com');
+ +        const passInput = page.locator('#card-secret');
+-+        if (await passInput.count()) await passInput.fill('<REDACTED_OLD_SYNTHETIC_LDAP_PASSWORD>');
+++        if (await passInput.count()) await passInput.fill('<REDACTED_SYNTHETIC_LDAP_PASSWORD>');
+ +
+ +        // Expand advanced section and populate pinned CA PEM
+ +        const advBtn = page.locator('[data-testid="auth-advanced-section"] button, .auth-advanced-toggle').first();
+@@ -4707,7 +4707,7 @@ index 00000000..df4bb7be
+ +    def _seed_directory(self) -> None:
+ +        # Bind user
+ +        admin_dn = "cn=admin,dc=planetexpress,dc=com"
+-+        self.passwords[admin_dn] = "<REDACTED_OLD_SYNTHETIC_LDAP_PASSWORD>"
+++        self.passwords[admin_dn] = "<REDACTED_SYNTHETIC_LDAP_PASSWORD>"
+ +        self.directory[admin_dn] = {
+ +            "objectclass": [b"top", b"person", b"organizationalPerson"],
+ +            "cn": [b"admin"],
 diff --git a/docs/qa/KAN-408/reality-checker-report.md b/docs/qa/KAN-408/reality-checker-report.md
-index d05947340..84fbc5d8c 100644
+index 2d34151a7..84fbc5d8c 100644
 --- a/docs/qa/KAN-408/reality-checker-report.md
 +++ b/docs/qa/KAN-408/reality-checker-report.md
-@@ -77,7 +77,7 @@ All 11 PNG captures in `docs/qa/KAN-408/screenshots/` were visually inspected di
- ## Post-Audit Reconciliation Addendum (`SEC-SECDOCS-005` / `KAN-978` / `KAN-963`)
+@@ -14,7 +14,7 @@
+ - **Manifest & Secret-Scrubbing Integrity:**
+   - `(cd docs/qa/KAN-408 && sha256sum -c changed-files-manifest.txt)` exited `0` across all 21 entries.
+   - `python3 scripts/check_no_dashes.py` exited `0` and `git diff 1bbc9981...HEAD` contains `0` live token matches.
+-  - All wire logs were scrubbed via `kanban.security.scrubber.scrub_text` and all companion services ran strictly on isolated loopback ports (`18408`, `10389`, `10636`, `18081`) with zero connections or mutations directed at `k.hackedyour.info`, `192.168.1.101`, or `inferrence1`.
++  - [RECONCILED under KAN-978 / SEC-SECDOCS-005 - see Post-Audit Reconciliation Addendum below] An earlier version of this line claimed all wire logs were scrubbed automatically via `kanban.security.scrubber.scrub_text`. While `KAN-963` hardened `scrub_text` for cookie headers/KV pairs, evasion stripping, signed URLs (including `otpauth://` `?secret=`), RFC 7617 Basic Auth, and env assignments, structured JSON/header fields (`password`, escaped `bind_dn_password`, `secret_base32`, JSON `secret`/`client_secret`, TOTP `code`, recovery codes, `X-Csrf-Token`, JSON `csrf_token`, `kb_del_*`, OAuth `code`/`state`) were manually scrubbed under `KAN-978`. All companion services ran strictly on isolated loopback ports (`18408`, `10389`, `10636`, `18081`) with zero connections or mutations directed at `<PREPROD_FQDN>`, `<LAN_IP>`, or `<HOST>`.
+ - **Dual Specialist & Epic Handoff Cross-Validation:**
+   - `docs/qa/KAN-408/api-specialist-review.md`: `APPROVED` by `api-spec` targeting commit `ccf7c7c3`.
+   - `docs/qa/KAN-408/ui-specialist-review.md`: `APPROVED` by `ui-spec` targeting commit `ccf7c7c3`.
+@@ -71,3 +71,17 @@ All 11 PNG captures in `docs/qa/KAN-408/screenshots/` were visually inspected di
  
- 1. **`scrub_text` Claim Reconciliation (`L17` above):**
--   - Original `KAN-408` artifacts committed unredacted synthetic workout credentials (`password`, escaped `bind_dn_password`, `__Host-kb_session`/`kb_session`, `__Host-kb_csrf`/`kb_csrf`/`X-Csrf-Token`/JSON `csrf_token`, `otpauth://` URI + Base32 TOTP seed + 6-digit code, MFA recovery codes, OIDC `secret`, and OAuth `code`/`state`), plus `<REDACTED_OLD_SYNTHETIC_LDAP_PASSWORD>` synthetic LDAP bind password literals in `docs/qa/KAN-408/git-diff.patch` (`L2793`, `L4710`). All such literals in `docs/qa/KAN-408/` are now scrubbed (`<REDACTED>` / `<REDACTED_SYNTHETIC_LDAP_PASSWORD>`).
+ - **Status:** **`READY`** (Approved for merge, CI verification, and closing `KAN-408`).
+ - **Required Blocking Fixes Before Closure:** None (`0`).
++
++---
++
++## Post-Audit Reconciliation Addendum (`SEC-SECDOCS-005` / `KAN-978` / `KAN-963`)
++
++1. **`scrub_text` Claim Reconciliation (`L17` above):**
 +   - Original `KAN-408` artifacts committed unredacted synthetic workout credentials (`password`, escaped `bind_dn_password`, `__Host-kb_session`/`kb_session`, `__Host-kb_csrf`/`kb_csrf`/`X-Csrf-Token`/JSON `csrf_token`, `otpauth://` URI + Base32 TOTP seed + 6-digit code, MFA recovery codes, OIDC `secret`, and OAuth `code`/`state`), plus the synthetic Futurama LDAP bind password literals in `docs/qa/KAN-408/git-diff.patch` (`L2793`, `L4710`). All such literals in `docs/qa/KAN-408/` are now scrubbed (`<REDACTED>` / `<REDACTED_SYNTHETIC_LDAP_PASSWORD>`).
-    - Cross-reference: `KAN-963` hardened `kanban/security/scrubber.py` and `kanban/security/push_protection.py` for cookie headers/KV pairs, evasion stripping, terminated OSC scanning, RFC 7617 Basic Auth, signed URLs (including `otpauth://` `?secret=`), and uppercase env assignments. Structured JSON/header fields remain outside `scrub_text`'s automatic rules and require a dedicated runtime scrubber ticket if automatic redaction of HTTP JSON bodies is desired.
- 2. **Fry `WORKSPACE_MEMBER` RBAC Reconciliation:**
-    - Workout 4 claimed `Quality Auditor Lead` (`issue:view`, `issue:comment`) proved read-only/comment-only restriction, but the captured `GET /api/v1/issues/KAN-1` response shows Fry holding `capabilities: ["VIEW","COMMENT","EDIT","TRANSITION","LINK"]` and `issue_permissions` including `issue:create`, `issue:link`, `issue:move_rank`, `issue:transition`, and `issue:copy`.
++   - Cross-reference: `KAN-963` hardened `kanban/security/scrubber.py` and `kanban/security/push_protection.py` for cookie headers/KV pairs, evasion stripping, terminated OSC scanning, RFC 7617 Basic Auth, signed URLs (including `otpauth://` `?secret=`), and uppercase env assignments. Structured JSON/header fields remain outside `scrub_text`'s automatic rules and require a dedicated runtime scrubber ticket if automatic redaction of HTTP JSON bodies is desired.
++2. **Fry `WORKSPACE_MEMBER` RBAC Reconciliation:**
++   - Workout 4 claimed `Quality Auditor Lead` (`issue:view`, `issue:comment`) proved read-only/comment-only restriction, but the captured `GET /api/v1/issues/KAN-1` response shows Fry holding `capabilities: ["VIEW","COMMENT","EDIT","TRANSITION","LINK"]` and `issue_permissions` including `issue:create`, `issue:link`, `issue:move_rank`, `issue:transition`, and `issue:copy`.
++   - Primary-source root cause: Fry already held the built-in `WORKSPACE_MEMBER` role binding. `_RBAC_ROLE_CAPABILITY_MAP["WORKSPACE_MEMBER"]` (`kanban/security/access_manifest.py:323-330`) grants `VIEW | COMMENT | EDIT | TRANSITION | LINK`, and `DEFAULT_BUILTIN_ROLE_PERMISSIONS["WORKSPACE_MEMBER"]` (`kanban/security/granular_permissions.py:149-160,292-294`) unions `issue:create`, `issue:view`, `issue:comment`, `issue:transition`, `issue:move_rank`, `issue:link`, `issue:copy`, and `FIELD_PERMISSIONS` with custom role `ALLOW` grants. Only `DELETE`, `SHARE`, and `ADMIN` were absent, explaining the HTTP `403` responses on delete-preview, delete, and admin role creation.
++3. **Git History Purge (`git filter-repo`) - Deferred Operator Decision:**
++   - Scrubbing working-tree files does not remove old synthetic workout credentials or internal host literals from historical commits. Executing `git filter-repo` to rewrite Git history and coordinate force-pushes across remotes/mirrors is explicitly deferred and **decision-gated for the operator** (never force-push `main` without explicit operator approval).
++
 diff --git a/docs/qa/KAN-408/workout-report.md b/docs/qa/KAN-408/workout-report.md
-index 363eef584..84e3a3990 100644
+index bb5e98301..84e3a3990 100644
 --- a/docs/qa/KAN-408/workout-report.md
 +++ b/docs/qa/KAN-408/workout-report.md
-@@ -608,7 +608,7 @@ Zero temporary companion containers or orphaned processes remain running. Ports
- ### Security Audit Reconciliation & Follow-Ups (`SEC-SECDOCS-005` / `KAN-978`)
+@@ -16,7 +16,7 @@ Key results:
+ 1. **Local Admin + WebAuthn + TOTP + Break-Glass Lockout Guard:** Proved Passkey registration and assertion with rp.name = "👍kanban" and ASCII FQDN rp.id = "127.0.0.1". Enrolled TOTP and stepped up to AAL2. Redeemed single-use recovery code and regenerated 10 fresh codes. Proved HTTP 409 LOCKOUT_PREVENTED when attempting to disable the last active administrator card.
+ 2. **LDAPS / StartTLS Handshake + Organic 2-Hop AD Group Sync + Dirty-Drawer WebSudo Replay:** Proved test-draft handshake rejects untrusted root CA and invalid bind credentials, while pinned CA PEM succeeds on StartTLS (10389) and LDAPS (10636). Hermes Conrad logged in via LDAPS, and organic directory search synchronized 2-hop group nesting (Delivery Subteam -> Bureaucrats Parent -> WORKSPACE_MEMBER) into PostgreSQL with closure depth >= 2 (zero manual SQL insertion). Expired WebSudo session mid-edit triggered HTTP 403 AAL2_STALE, and in-modal recovery code verification completed replay on first attempt (HTTP 200 OK) preserving typed inputs.
+ 3. **OIDC PKCE Login + Account Linking + Unverified Email Block (403):** Executed OIDC PKCE S256 login with verified email auto-provisioning and identity linking. Proved unverified email assertion (email_verified: false) is rejected with HTTP 403 EMAIL_NOT_VERIFIED.
+-4. **Custom RBAC Policy Builder & Capability Enforcement:** Created custom role "Quality Auditor Lead" (#10b981) granting issue:view and issue:comment. Philip J. Fry logged in: reading issue KAN-1 (HTTP 200 OK) and posting comment (HTTP 201 Created) succeeded; delete-preview (HTTP 403 INSUFFICIENT_CAPABILITY), deletion (HTTP 403 INSUFFICIENT_CAPABILITY), and administrative role creation (HTTP 403 FORBIDDEN) were strictly blocked.
++4. **Custom RBAC Policy Builder & Capability Enforcement:** Created custom role "Quality Auditor Lead" (#10b981) granting `issue:view` and `issue:comment`. Philip J. Fry logged in: reading issue KAN-1 (HTTP 200 OK) and posting comment (HTTP 201 Created) succeeded; delete-preview (HTTP 403 INSUFFICIENT_CAPABILITY), deletion (HTTP 403 INSUFFICIENT_CAPABILITY), and administrative role creation (HTTP 403 FORBIDDEN) were strictly blocked. Note: Fry also held the built-in `WORKSPACE_MEMBER` role binding, so his effective unioned `KAN-1` permissions still included `EDIT`, `TRANSITION`, `LINK`, and `issue:create` (see Security Audit Reconciliation below).
+ 5. **Zero-Mock Screenshots:** Captured all 11 multi-viewport screenshots across 5 standard viewports (1440x900 light/dark, 1024x768, 768x1024, 390x844) with 0 console errors, 0 page errors, and 0 server 5xx errors.
  
- 1. **Transcript Redaction Accuracy & `KAN-963` Cross-Reference:**
--   - The original `KAN-408` report committed unredacted synthetic workout credentials (`password`, escaped `bind_dn_password`, `__Host-kb_session`/`kb_session`, `__Host-kb_csrf`/`kb_csrf`/`X-Csrf-Token`/JSON `csrf_token`, `otpauth://` URI + Base32 TOTP seed + 6-digit code, all 32 MFA recovery codes and prefix sample, OIDC `secret`, and OAuth `code`/`state`). Those values are now replaced with `<REDACTED>` under `KAN-978` (and `<REDACTED_OLD_SYNTHETIC_LDAP_PASSWORD>` literals in `docs/qa/KAN-408/git-diff.patch:2793,4710` with `<REDACTED_SYNTHETIC_LDAP_PASSWORD>`).
+ ---
+@@ -39,7 +39,7 @@ Key results:
+ 
+ ### Verbatim HTTP Wire Exchanges
+ 
+-The following wire exchanges were recorded via httpx event hooks during live execution and scrubbed via `kanban.security.scrubber.scrub_text`. Full transcript is preserved in `docs/qa/KAN-408/workout-transcript.txt`.
++The following wire exchanges were recorded via httpx event hooks during live execution. An earlier revision of this report inaccurately stated that `kanban.security.scrubber.scrub_text` had automatically redacted the full transcript. In reality, while `KAN-963` hardened `kanban/security/scrubber.py` (evasion stripping, terminated OSC scanning, RFC 7617 Basic Auth checks, cookie header/KV guards, signed-URL parameter guards including `otpauth://` `?secret=`, env assignments, and push protection), `scrub_text` does not automatically redact structured JSON/header fields such as `password`, escaped `bind_dn_password`, `secret_base32`, JSON `secret` / `client_secret`, 6-digit TOTP `code`, MFA recovery codes, `X-Csrf-Token`, JSON `csrf_token`, `kb_del_*` confirmation tokens, or OAuth `code`/`state` query parameters. All of those values (plus internal host identifiers) were manually scrubbed under `KAN-978`, and runtime scrubber coverage for the remaining structured fields requires dedicated follow-up hardening. Full scrubbed transcript is preserved in `docs/qa/KAN-408/workout-transcript.txt`.
+ 
+ #### Workout 1: Local Admin + Passkey + TOTP + Recovery Codes + Break-Glass Lockout Guard
+ 
+@@ -605,6 +605,19 @@ Zero temporary companion containers or orphaned processes remain running. Ports
+ 
+ ---
+ 
++### Security Audit Reconciliation & Follow-Ups (`SEC-SECDOCS-005` / `KAN-978`)
++
++1. **Transcript Redaction Accuracy & `KAN-963` Cross-Reference:**
 +   - The original `KAN-408` report committed unredacted synthetic workout credentials (`password`, escaped `bind_dn_password`, `__Host-kb_session`/`kb_session`, `__Host-kb_csrf`/`kb_csrf`/`X-Csrf-Token`/JSON `csrf_token`, `otpauth://` URI + Base32 TOTP seed + 6-digit code, all 32 MFA recovery codes and prefix sample, OIDC `secret`, and OAuth `code`/`state`). Those values are now replaced with `<REDACTED>` under `KAN-978` (and the synthetic Futurama LDAP bind password literals in `docs/qa/KAN-408/git-diff.patch:2793,4710` with `<REDACTED_SYNTHETIC_LDAP_PASSWORD>`).
-    - `KAN-963` hardened `kanban/security/scrubber.py` and `kanban/security/push_protection.py` for cookie headers/KV pairs, evasion stripping, signed URLs (including `otpauth://` `?secret=`), RFC 7617 Basic Auth, and uppercase env assignments. Structured JSON/header credentials listed above remain outside `scrub_text`'s automatic rules and should be tracked in a dedicated runtime scrubber ticket if automatic transcript scrubbing of structured HTTP bodies is required.
- 2. **Fry `WORKSPACE_MEMBER` RBAC Reconciliation:**
-    - Workout 4 claimed `Quality Auditor Lead` (`issue:view`, `issue:comment`) proved read-only/comment-only restriction, but the captured `GET /api/v1/issues/KAN-1` response shows Fry holding `capabilities: ["VIEW","COMMENT","EDIT","TRANSITION","LINK"]` and `issue_permissions` including `issue:create`, `issue:link`, `issue:move_rank`, `issue:transition`, and `issue:copy`.
++   - `KAN-963` hardened `kanban/security/scrubber.py` and `kanban/security/push_protection.py` for cookie headers/KV pairs, evasion stripping, signed URLs (including `otpauth://` `?secret=`), RFC 7617 Basic Auth, and uppercase env assignments. Structured JSON/header credentials listed above remain outside `scrub_text`'s automatic rules and should be tracked in a dedicated runtime scrubber ticket if automatic transcript scrubbing of structured HTTP bodies is required.
++2. **Fry `WORKSPACE_MEMBER` RBAC Reconciliation:**
++   - Workout 4 claimed `Quality Auditor Lead` (`issue:view`, `issue:comment`) proved read-only/comment-only restriction, but the captured `GET /api/v1/issues/KAN-1` response shows Fry holding `capabilities: ["VIEW","COMMENT","EDIT","TRANSITION","LINK"]` and `issue_permissions` including `issue:create`, `issue:link`, `issue:move_rank`, `issue:transition`, and `issue:copy`.
++   - Root cause in code: Fry already held the built-in `WORKSPACE_MEMBER` binding. `_RBAC_ROLE_CAPABILITY_MAP["WORKSPACE_MEMBER"]` (`kanban/security/access_manifest.py:323-330`) grants `VIEW | COMMENT | EDIT | TRANSITION | LINK`, and `DEFAULT_BUILTIN_ROLE_PERMISSIONS["WORKSPACE_MEMBER"]` (`kanban/security/granular_permissions.py:149-160,292-294`) unions `issue:create`, `issue:view`, `issue:comment`, `issue:transition`, `issue:move_rank`, `issue:link`, `issue:copy`, and `FIELD_PERMISSIONS` with any custom role `ALLOW` grants. Only `DELETE`, `SHARE`, and `ADMIN` were absent, explaining the HTTP `403` responses on delete-preview, delete, and admin role creation.
++3. **Git History Purge (`git filter-repo`) - Deferred Operator Decision:**
++   - Scrubbing working-tree files does not remove old workout fixture credentials or internal host literals from historical commits (or from historical QA patches). Executing `git filter-repo` to rewrite Git history and coordinate force-pushes across remotes/mirrors is explicitly deferred and **decision-gated for the operator** (never force-push `main` without explicit operator approval).
++
++---
++
+ ### Phase 4 Handoff Directives
+ 
+ With Phase 3 complete and certified:
