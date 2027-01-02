@@ -1,27 +1,22 @@
-# API & Backend Specialist Review - KAN-963
+# API & Security Specialist Review: KAN-963 (commit `519c540302e7356a8e3de07795c284ec5a8bb9cb`)
 
-Verdict: APPROVED
-**Reviewer:** backend-architect (Native Custom Subagent)
-**Ticket:** KAN-963 (`[SEC-PROV-001]` Enforce Secret Push-Protection on Workpads and Close `push_protection`/`scrubber` Evasions)
-**Audited Commit:** `15f5c0830393e2bba65065511cb9d1fc8856013e` (Dual-Approved by `backend-architect` + `security-engineer`, including Round-4 Python-kwarg `COOKIE` guard)
+## Verified Source Citations
+- `kanban/issues/tree_service.py:99` (`_normalize_summary`): calls `enforce_secret_push_protection(cleaned, field="summary")` after `normalize_plain_text`.
+- `kanban/issues/tree_service.py:136` (`_normalize_description`): calls `enforce_secret_push_protection(normalized, field="description_markdown")` after `normalize_to_markdown`.
+- `kanban/issues/tree_service.py:401` (`_validate_resolved_node_assignees`): calls `enforce_secret_push_protection(ft_clean, field="assignees")` after `normalize_plain_text` on free-text assignees.
+- `kanban/issues/workpad_service.py:141` (`put_issue_workpad`): calls `enforce_secret_push_protection(normalized, field="body_markdown")` after `normalize_to_markdown` and prior to the `with_for_update()` row lock (`:152`).
+- `kanban/security/scrubber.py:285-320`: shared `KNOWN_SECRET_PREFIXES` tuple (34 prefixes, longest-first ordering for `sk-proj-`, `kb_agt_eph_`, `kb_rnr_enroll_`, etc.).
+- `kanban/security/scrubber.py:323-340`: `mask_fingerprint` masks short secrets (`<= 8` chars) completely and retains only prefix + short suffix on longer tokens.
+- `kanban/security/scrubber.py:1439-1484`: `_scrub_recursive` enforces both `depth >= max_depth` (`_REDACTED_MAX_DEPTH`) and cycle tracking via `seen: set[int]` (`_REDACTED_CYCLE`) with `active_seen.discard(obj_id)` in `finally`.
+- `kanban/security/push_protection.py:49` (re-exported in `__all__` at `:65`): imports shared `mask_fingerprint` from `scrubber.py` (exact line is `:49`, not `:45`).
+- Tests present and aligned with hardened invariants:
+  - `kanban/tests/issues/test_workpad_push_protection.py` (270 lines)
+  - `kanban/tests/security/test_scrubber_hardening.py` (549 lines)
+  - `kanban/tests/security/test_push_protection_hardening.py` (399 lines)
 
-## 1. API, MCP & Service Contract Verification
+## Findings
+- Post-normalization secret scanning closes fenced-block, HTML-entity, invisible-character, and free-text assignee bypasses before database locking or persistence.
+- `mask_fingerprint` is single-sourced in `scrubber.py` and prevents plaintext secret leakage in findings.
+- `_scrub_recursive` bounds recursion depth and handles cyclic containers safely.
 
-- **Workpad Post-Normalization Push-Protection (`kanban/issues/workpad_service.py:124-143`):** `put_issue_workpad` maps `ContentNormalizeError("CONTENT_TOO_LARGE")` to HTTP `422 WORKPAD_PAYLOAD_TOO_LARGE` and invokes `enforce_secret_push_protection(normalized, field="body_markdown")` in default `PushProtectionMode.BLOCK` (`allow_markers=False`) immediately after `normalize_to_markdown` and prior to `SELECT ... FOR UPDATE`, `guard_and_bind_attachment_references`, or DB persistence. This protects both `PUT /api/v1/issues/{issue_key}/workpad` and `POST /api/v1/issues/{issue_key}/begin-work` (`use_workpad=True`).
-- **Issue-Tree Post-Normalization Enforcement (`kanban/issues/tree_service.py:98-100, 135-137, 400-402`):** Premature raw pre-normalization checks were removed and replaced with post-normalization `enforce_secret_push_protection` calls on `_normalize_summary` (`field="summary"`), `_normalize_description` (`field="description_markdown"`), and normalized free-text assignees inside `_validate_resolved_node_assignees` (`field="assignees"`), closing HTML-tag and HTML-entity split evasions.
-- **Backward-Compatible Error & Redaction Contracts (`kanban/security/push_protection.py:66-67, 973-1029`):** Preserves `DEFAULT_PUSH_PROTECTION_CODE = "SECRET_DETECTED_IN_PAYLOAD"`, `PUSH_PROTECTION_CODE_ALIAS`, HTTP `422` `ProblemException` status, `extra={"rule_id", "secret_kind", "line", "fingerprint"}` (consumed by `mcp/internal_client.py` -> `McpErrorCode.SECRET_DETECTED_IN_PAYLOAD`), `PushProtectionMode.REDACT_ON_WRITE`, and `allow_markers=False` default (with single-line-only `kb-allow-secret` enforcement at `L470-L480` when `allow_markers=True`).
-
-## 2. Evasion Closure, False-Positive Safety & Linear-Time Verification
-
-- **Pre-Scan Evasion Stripping, OSC Secondary Scan & Offset Mapping (`kanban/security/scrubber.py:553-629, 983-1051`, `kanban/security/push_protection.py:483-508, 899-926`):** Reuses `kanban.content.unicode_guard` predicates alongside O(N) 7-bit/8-bit C1 ANSI CSI/OSC stripping, retains a clean-input fast-path (`(text, None, [])`), scans interior payloads of terminated 7-bit/C1 OSC sequences (titles and OSC 8 hyperlinks) via `base_offset` mapping while preserving OSC-split reassembly, and maps all spans back onto original string coordinates so `outbound_secret_scrubber` and `redact_text_findings` preserve non-secret bytes (including CRLF) verbatim.
-- **Round-2 False-Positive & Rule-Sync Verification (`kanban/security/scrubber.py:500-550, 648-674, 798-858, 1197-1204`, `kanban/security/push_protection.py:258-269, 300-445, 715-797`):**
-  1. `BASIC_AUTH`: `_is_valid_rfc7617_basic_b64` and `_is_likely_basic_auth_credential` require valid Base64 decoding to printable single-line UTF-8 containing `:` when `Authorization:` is absent, and `scrub_transcript_text` gates `_RE_BASIC_AUTH.sub` through `_is_likely_basic_auth_credential`, preserving CamelCase/acronym technical prose (`"Basic WebSocket"`, `"Basic PostgreSQL"`, `"Basic TypeScript"`, `"Basic OAuth2/OIDC"`, `"Basic authentication"`).
-  2. `ENV_SECRET`: `_is_outbound_sensitive_env_assignment` enforces uppercase exact/suffix environment keys (`key == key.upper()`) and exempts empty quotes, `_COMMON_EXEMPT_WORDS`, numbers, UUIDs/prefixed UUIDs, `ALL_UPPERCASE_SNAKE_CASE` symbolic constants, self-named enum literals, and unquoted Python expressions while rejecting partial `[REDACTED:` marker-injection bypasses.
-  3. `SIGNED_URL_SECRET`: `_is_exempt_signed_url_param` exempts placeholders, UUIDs/`att_<uuid>`, and ticket keys (`?key=KANBA-205`), and requires `len >= 16` with mixed character classes on generic `key=`/`auth=` parameters while keeping `X-Amz-*`, `X-Goog-*`, `sig`, `signature`, `token`, `access_token`, `secret`, `api_key`, `apikey`, `password`, and `passwd` strict (including 64-hex AWS SigV4 signatures) and preserving `scrub_transcript_text` `KAN-629` delimiter peeling.
-  4. `CONNECTION_URI` & Path Exemptions: `_scan_connection_uris` (`scrubber.py:90-210`) handles `#`/`/`/unencoded-`@` passwords in O(N) time, rewinds embedded URI schemes (`?dsn=...`), prevents empty-password zero-length span inversions, and prevents `http(s)/ws(s)` numeric `host:port` URLs from crossing `/` into `@scope` paths; Rule 13/14 never exempt `/` via `_is_exempt_assigned_value`, `mask_fingerprint` orders longer `kb_*` and `shr_` prefixes before shorter prefixes, and `_is_benign_segment` removes blanket `.islower()`/`.isupper()` exemptions while preserving repo paths, `att_<uuid>`, UUIDs, and SHA-256 digests.
-- **Bounded Recursion, Cycle Safety & Performance SLAs (`kanban/security/scrubber.py:1066-1110, 1354-1399`):** `_scrub_recursive` fails closed at `max_depth` (`[REDACTED:MAX_DEPTH_EXCEEDED]`) and breaks active-ancestor cycles (`[REDACTED:CYCLE]`) without suppressing shared non-cyclic DAG siblings; `contains_lone_surrogates` fails closed (`True`) on containers reaching `max_depth`; 2,000-char Sparkle median (`<= 1.0 ms`) and 100 KiB adversarial ReDoS budgets (`< 50 ms`) are verified.
-
-## 3. Forensic Proof & Coverage Verification
-
-- **Turn-1 Line Citations (`docs/qa/KAN-963/message-to-reality-checker.md:10-20`):** All cited line ranges verified within actual file bounds (`workpad_service.py` 216, `tree_service.py` 1006, `push_protection.py` 1029, `scrubber.py` 1399, `unit-test-results.txt` 21, `build-check.txt` 44, `ui-specialist-review.md` 1).
-- **Tests, Coverage & Static Gates (`docs/qa/KAN-963/unit-test-results.txt:1-21`, `docs/qa/KAN-963/build-check.txt:1-44`):** `179 passed` under `-W error` with `workpad_service.py` at `100%`, `push_protection.py` at `98%`, `tree_service.py` at `97%`, `scrubber.py` at `97%` (`TOTAL 97%`), and `ruff`, `mypy`, `lint-imports`, `check_no_dashes`, and `secret_scan_gate.py --full-history` all exiting `0`.
+**Verdict:** `APPROVED`
