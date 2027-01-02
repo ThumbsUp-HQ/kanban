@@ -214,6 +214,7 @@ The `validate-sparkle` CLI tool exercises the exact production `run_sparkle_pipe
 ### Usage and Flags
 
 ```bash
+DATABASE_URL="postgresql+asyncpg://kanban_app@127.0.0.1:5432/kanban?sslmode=verify-full" \
 uv run kanban-agent validate-sparkle \
   --provider {ollama,gemini,openai,fixture} \
   --input-markdown "Enforce PKCE S256 on OAuth2 cards and verify | before LDAP bind." \
@@ -225,11 +226,10 @@ uv run kanban-agent validate-sparkle \
   [--iterations N] \
   [--surface {summary,description,comment,sticky,doc}] \
   [--report {text,json}] \
-  [--database-url "postgresql://kanban_app@127.0.0.1:5432/kanban?sslmode=verify-full"] \
   [--verbose-tools]
 ```
 
-*(Supply credentials via `DATABASE_URL` env, `PGPASSFILE`, or Unix socket rather than embedding passwords in `--database-url` argv.)*
+*(Resolves `DATABASE_URL`, then `KANBAN_DATABASE_URL`, or falls back to the local Unix socket when unset. Supply credentials via `PGPASSFILE`, `PGPASSWORD`, or Unix socket peer auth rather than passing a database URL or credentials in CLI argv.)*
 
 ### Key Technical Contracts
 
