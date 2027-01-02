@@ -842,14 +842,14 @@
 
 .gate-grade-badge--approved {
   color: var(--ok-fg);
-  border-color: var(--ok-border, var(--ok-fg));
-  background: var(--ok-bg, var(--bg-surface-raised));
+  border-color: color-mix(in srgb, var(--ok-fg) 35%, transparent);
+  background: color-mix(in srgb, var(--ok-fg) 8%, transparent);
 }
 
 .gate-grade-badge--rejected {
   color: var(--danger-fg);
-  border-color: var(--danger-border, var(--danger-fg));
-  background: var(--danger-bg, var(--bg-surface-raised));
+  border-color: color-mix(in srgb, var(--danger-fg) 35%, transparent);
+  background: var(--danger-bg);
 }
 
 .event-row__preview {

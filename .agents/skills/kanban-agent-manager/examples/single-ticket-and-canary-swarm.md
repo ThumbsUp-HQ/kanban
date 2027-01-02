@@ -56,7 +56,7 @@ invoke_subagent(
     TypeName="ticket-closer",
     Role="Kanban Gate Closer",
     Model="Gemini Helium (Low)",
-    Prompt="Stand by to close pushed KAN tickets serially 1 at a time. First ready ticket: KAN-875 (commit <SHA>, proof in docs/qa/KAN-875/)."
+    Prompt="Stand by to close pushed KAN tickets serially 1 at a time. First ready ticket: KAN-875 (commit <SHA>, proof in docs/qa/KAN-875/).",
 )
 ```
 

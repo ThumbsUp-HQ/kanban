@@ -64,11 +64,12 @@ def test_format_comments_truncate_on_utf8_byte_boundary() -> None:
 
 def test_format_reason_preview_sanitizes_all_four_security_leaks() -> None:
     """Strips ANSI/BiDi/ZW/surrogates, secrets, email PII, HTML tags, and MD links/images."""
+    synthetic_agent_key = "kb_agt_" + "1234567890abcdef1234567890"
     hostile = (
         "\x1b[31mALERT\x1b[0m \u202e \u200b \ud800 "
         "contact alice.smith@example.com "
         "Authorization: Basic dXNlcjpzdXBlcnNlY3JldA== "
-        "kb_agt_1234567890abcdef1234567890 "
+        f"{synthetic_agent_key} "
         "<script>alert(1)</script><img src=x onerror=alert(2)> "
         "[click me](javascript:alert(3)) ![pic](https://evil.example/x.png)"
     )
@@ -80,7 +81,7 @@ def test_format_reason_preview_sanitizes_all_four_security_leaks() -> None:
     assert "alice.smith@example.com" not in preview
     assert "[REDACTED:EMAIL]" in preview
     assert "dXNlcjpzdXBlcnNlY3JldA==" not in preview
-    assert "kb_agt_1234567890abcdef1234567890" not in preview
+    assert synthetic_agent_key not in preview
     assert "<script" not in preview.lower()
     assert "<img" not in preview.lower()
     assert "javascript:" not in preview.lower()

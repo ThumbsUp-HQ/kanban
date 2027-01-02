@@ -23,6 +23,10 @@ from agent.context.transition_context import (
 )
 from agent.context.verdict import parse_verdict_output
 from agent.harnesses import in_app_sdk
+from agent.harnesses.context_compressor import (
+    compress_older_tool_messages,
+    compute_context_budgets,
+)
 from agent.harnesses.in_app_sdk import (
     FINAL_VERDICT_RESERVE_MS,
     InAppSdkHarness,
@@ -769,7 +773,7 @@ async def test_final_verdict_turn_uses_full_watermark_and_scaled_digest_bytes(
 ) -> None:
     """Verify final verdict turn stops halving watermark and scales max_digest_bytes."""
     captured_calls: list[dict[str, Any]] = []
-    real_compress = in_app_sdk.compress_older_tool_messages
+    real_compress = compress_older_tool_messages
 
     def _spy_compress(*args: Any, **kwargs: Any) -> Any:
         captured_calls.append(dict(kwargs))
@@ -839,7 +843,7 @@ async def test_final_verdict_turn_uses_full_watermark_and_scaled_digest_bytes(
             ctx=ctx,
             tools=REPO_TOOL_DEFINITIONS,
             repo_toolkit=None,
-            mcp_toolkit=None,
+            mcp_toolkit=EphemeralMcpReadToolkit(None, None),
             cutoff_ms=30_000,
             max_output_tokens=2_048,
             num_ctx=num_ctx,
@@ -855,7 +859,7 @@ async def test_final_verdict_turn_uses_full_watermark_and_scaled_digest_bytes(
         assert final_call["keep_recent_turns"] == 3
         assert final_call["max_digest_bytes"] == expected_digest_bytes
         if num_ctx is not None:
-            budget = in_app_sdk.compute_context_budgets(num_ctx)
+            budget = compute_context_budgets(num_ctx)
             # Final prompt + typical repair prompt (~70 tok) stay within prompt_budget_tokens.
             assert final_call["watermark_tokens"] + 250 < budget.prompt_budget_tokens
         assert provider.final_request is not None
