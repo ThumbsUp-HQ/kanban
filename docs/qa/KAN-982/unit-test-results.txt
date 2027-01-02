@@ -1,5 +1,5 @@
 === Isolated testdb_up.sh ===
-SOCK_DIR=/tmp/kb-pgsock-kan982-r3-0KYcdp
+SOCK_DIR=/tmp/kb-pgsock-kan982-r4-mjoy1n
  Network swarm-b-fix-kan982-r3-d7b2f824_default Creating 
  Network swarm-b-fix-kan982-r3-d7b2f824_default Creating 
  Network swarm-b-fix-kan982-r3-d7b2f824_default Created 
@@ -159,18 +159,18 @@ Non-Python targets (scripts/testdb_up.sh, scripts/testdb_down.sh, docker-compose
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_69_harden_system_settings_and_rls_gucs -> p6_70_wire_agent_runtime_secret_role, wire_agent_runtime_secret_role.
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_70_wire_agent_runtime_secret_role -> p6_71_harden_rls_gucs_switch_and_era, Harden RLS GUC helpers, workspace switch, role scope dominance, and ERA triggers.
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_71_harden_rls_gucs_switch_and_era -> p6_72_customizable_rework_breaker_bounds, customizable rework breaker bounds.
-........................                                                 [100%]
+.........................                                                [100%]
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                Stmts   Miss Branch BrPart  Cover   Missing
 -------------------------------------------------------------------------------
-scripts/kan413_workout_runner.py      465    385     28      1    17%   134, 137-210, 227-1024, 1027
+scripts/kan413_workout_runner.py      465    366     28      4    23%   134, 137-210, 239-1011, 1015, 1019, 1024, 1027
 scripts/oidc_jwks_companion.py        259     15     72      3    95%   61-62, 411, 420-431
-scripts/slice1_live_companions.py     450    191    120      9    55%   84-85, 88->90, 114, 251-261, 265-275, 279-297, 301-311, 318-323, 327-371, 388-513, 516-539, 542-548, 615->617, 669->688, 690, 747, 812-827, 831-833, 835->837
+scripts/slice1_live_companions.py     450    190    120      8    55%   84-85, 88->90, 114, 251-261, 265-275, 279-297, 301-311, 318-323, 327-371, 388-513, 516-539, 542-548, 615->617, 669->688, 690, 812-827, 831-833, 835->837
 -------------------------------------------------------------------------------
-TOTAL                                1174    591    220     13    51%
-24 passed in 10.54s
+TOTAL                                1174    571    220     15    53%
+25 passed in 10.79s
 PYTEST_EXIT_CODE=0
 
 === Isolated testdb_down.sh ===
