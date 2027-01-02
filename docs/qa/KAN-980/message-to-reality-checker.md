@@ -4,13 +4,13 @@
 - **Branch:** `fix/kan980-drift` (refreshed from base `348be2e544aee99a58ff67fe2ef41e95dd935326`)
 - **Environment Note:** Read-only QA gate environment (`reality-checker` has read-only file access). All tests, coverage, `make check`, and SHA-256 verification were executed offline before packet refresh.
 - **Screenshots:** `screenshots/ = N/A - Non-UI Ticket` (changes target `llms.txt`, `llms-setup.txt`, `kanban/ops/llms_txt.py`, project `SKILL.md` files, and unit/doc tests only).
-- **Specialist Reviews:** `docs/qa/KAN-980/api-specialist-review.md` (`31` lines) is preserved intact for fresh replacement against merged HEAD; `docs/qa/KAN-980/ui-specialist-review.md` (`46` lines) is preserved intact.
+- **Specialist Reviews:** `docs/qa/KAN-980/api-specialist-review.md` (`31` lines) and `docs/qa/KAN-980/ui-specialist-review.md` (`46` lines) are preserved intact from pre-drift commit `0b6664269` for fresh replacement against merged HEAD.
 
 ## First-Step Direct Read List (Exact Disk Line Counts)
 1. `docs/qa/KAN-980/primary-source-excerpts.md` (`230` lines) - Verbatim 1-indexed excerpts generated programmatically from disk (`183` lines checked, `EXCERPT_MISMATCHES=0`).
 2. `docs/qa/KAN-980/unit-test-results.txt` (`191` lines; summary/coverage + `EXIT=0` at `L180-L191`) - `COVERAGE_CORE=ctrace`, `-v -W error`, isolated PG16 (`29 passed in 35.26s`, `0` warnings, `kanban/ops/llms_txt.py` branch coverage `99%`).
 3. `docs/qa/KAN-980/build-check.txt` (`44` lines; `EXIT=0` at `L44`) - Full 7/7 `make check` (`STEP_EXIT=0` on every step).
-4. `docs/qa/KAN-980/changed-files-manifest.txt` - SHA-256 digests for all target, test, and QA packet files (recomputed last; `sha256sum -c` OK, `0 FAILED`).
+4. `docs/qa/KAN-980/changed-files-manifest.txt` - SHA-256 digests for all target, test, and QA packet files (recomputed last; `sha256sum -c`: `15/15 OK, 0 FAILED`).
 5. Target & mandated test files (disk line counts):
    - `kanban/ops/llms_txt.py` (`2556` lines)
    - `llms-setup.txt` (`42` lines)

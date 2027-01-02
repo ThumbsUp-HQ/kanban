@@ -4,7 +4,7 @@ af83be44d4b53aaf9ea6c9c3e0b6ef2e2cc5248b3dfc86b4939d4f068c99f13e  agent/tests/te
 518bb0ddbe5e500ccfe09b3b9089089f0bbe21b4479df6cd516320cfe4050c59  docs/qa/KAN-980/api-specialist-review.md
 5baabf1a20aa5709452c796769580d7d8502ae6dde9a7eee98d1bb58e00a54bc  docs/qa/KAN-980/build-check.txt
 1a765a0dc3cf02ac5ad5e336136966b63bcc082d556cdc9491a08dcd5a8190ff  docs/qa/KAN-980/git-diff.patch
-9f2e9b5907c3e07d764049283117da7ad74f9f9478751b0ab5cc6db57da9c34f  docs/qa/KAN-980/message-to-reality-checker.md
+3061065b4c1f9e3271c0c0b59c22f9734871a5919b4a88be6cd58fdff8ec41a3  docs/qa/KAN-980/message-to-reality-checker.md
 c3317c54c97d20359d3961ad7797f44192991e249accfaddceb5f1cc058e9664  docs/qa/KAN-980/primary-source-excerpts.md
 cdb6bd141bb7103bc7b7da58a5208627cd3550b837129c479c524f32b844c84f  docs/qa/KAN-980/ui-specialist-review.md
 8dd2b7087fe3cf37a3d0ded3483d8f04475011ec1c44ca66c0c8294016d9f013  docs/qa/KAN-980/unit-test-results.txt
