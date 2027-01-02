@@ -3114,10 +3114,14 @@ describe('AuthCardEditorDrawer (KB-P3-36)', () => {
       expect(css).toMatch(/\.auth-studio-add-btn\s*\{[^}]*min-height:\s*36px;/);
       expect(css).toMatch(/\.auth-btn-secondary\s*\{[^}]*box-sizing:\s*border-box;/);
 
+      expect(css).toMatch(/\.auth-editor-drawer\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;/);
+      expect(css).toMatch(/\.auth-editor-drawer\s*>\s*form\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/);
+      expect(css).toMatch(/\.auth-editor-header\s*\{[^}]*flex-shrink:\s*0;/);
+      expect(css).toMatch(/\.auth-editor-actions\s*\{[^}]*flex-shrink:\s*0;/);
       expect(css).toMatch(/\.auth-editor-actions\s*\{[^}]*background:\s*var\(--surface-overlay\);/);
       expect(css).toMatch(/\.auth-editor-actions\s*\{[^}]*border-top:\s*1px solid var\(--border-overlay\);/);
       expect(css).toMatch(
-        /\.auth-editor-actions\s+\.auth-studio-add-btn,\s*\.auth-editor-actions\s+\.auth-btn-secondary\s*\{[^}]*height:\s*38px;[^}]*min-height:\s*38px;[^}]*box-sizing:\s*border-box;[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/,
+        /\.auth-editor-actions\s+\.auth-studio-add-btn,\s*\.auth-editor-actions\s+\.auth-btn-secondary\s*\{[^}]*height:\s*36px;[^}]*min-height:\s*36px;[^}]*box-sizing:\s*border-box;[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/,
       );
       expect(css).toMatch(/\.auth-editor-actions\s+\.auth-studio-add-btn\s*\{[^}]*border:\s*1px solid transparent;/);
       expect(css).toMatch(/\.auth-modal-dialog\s*>\s*form\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/);

@@ -1,23 +1,26 @@
 $ pnpm --dir kanban/web exec vitest run src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx src/features/admin-auth/AuthCardEditorDrawer.test.tsx
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan935-26c92158/kanban/web
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan935-913fbacc/kanban/web
 
- ✓ src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx (27 tests) 1223ms
- ✓ src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx (68 tests) 2881ms
- ✓ src/features/admin-auth/AuthCardEditorDrawer.test.tsx (73 tests) 8686ms
+ ✓ src/features/admin-agents/__tests__/AgentDefinitionEditorDrawer.test.tsx (27 tests) 1893ms
+ ✓ src/features/admin-ai/__tests__/AiProviderEditorDrawer.test.tsx (69 tests) 4506ms
+ ✓ src/features/admin-auth/AuthCardEditorDrawer.test.tsx (73 tests) 10917ms
    ✓ AuthCardEditorDrawer (KB-P3-36) (73)
-     ✓ renders write-only secret field empty on edit, omits secret_input unless replace checked (Mandatory Test Case 2) 430ms
-     ✓ forces StartTLS = true when LDAP server_url starts with ldap:// and rejects 63-hex SPKI pin 373ms
-     ✓ updates metadata fields: icon preset, button subtext, auto-provision, domains, and scopes 378ms
-     ✓ handles non-Error rejection and toggles StartTLS on ldaps:// 331ms
+     ✓ renders write-only secret field empty on edit, omits secret_input unless replace checked (Mandatory Test Case 2) 535ms
+     ✓ rejects OIDC with http:// URL and invalid slug before network call (Mandatory Test Case 3) 335ms
+     ✓ forces StartTLS = true when LDAP server_url starts with ldap:// and rejects 63-hex SPKI pin 543ms
+     ✓ supports OAuth2 provider configuration with issuer_url 339ms
+     ✓ updates metadata fields: icon preset, button subtext, auto-provision, domains, and scopes 520ms
+     ✓ handles non-Error rejection and toggles StartTLS on ldaps:// 425ms
+     ✓ creates an LDAP card with ldap:// scheme forcing start_tls true 363ms
      ✓ Google OAuth JSON Importer (KB-AUTH-JSON / KANBA-185) (22)
-       ✓ creates LDAP card with ldap:// scheme, startTls, and restricted groups 394ms
+       ✓ creates LDAP card with ldap:// scheme, startTls, and restricted groups 539ms
      ✓ Progressive Disclosure & AdvancedSection (KAN-319) (17)
-       ✓ applies 1-click provider presets correctly (Google, GitHub, Active Directory, OpenLDAP, Custom OAuth) 353ms
+       ✓ applies 1-click provider presets correctly (Google, GitHub, Active Directory, OpenLDAP, Custom OAuth) 408ms
 
  Test Files  3 passed (3)
-      Tests  168 passed (168)
-   Start at  19:57:55
-   Duration  9.90s (tests 81%, environment 14%, import 4%, transform 1%)
+      Tests  169 passed (169)
+   Start at  19:27:36
+   Duration  13.10s (tests 75%, environment 12%, transform 9%, import 4%)
 
 EXIT_CODE=0

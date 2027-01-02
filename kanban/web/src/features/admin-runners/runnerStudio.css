@@ -129,7 +129,7 @@
   width: 100%;
   box-shadow: var(--shadow-xl, 0 20px 25px -5px rgba(0, 0, 0, 0.1));
   box-sizing: border-box;
-  max-height: 94vh;
+  max-height: min(90dvh, calc(100dvh - 32px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -565,7 +565,7 @@
 
   .kb-modal-card {
     padding: 14px 16px;
-    max-height: 94vh;
+    max-height: min(90dvh, calc(100dvh - 32px));
   }
 
   .kb-modal-body {
