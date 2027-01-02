@@ -32,8 +32,8 @@ c02fe2d44e00d4ef7344efe96d137caaf98078d9d67a7166dcd7ff7f586f2fb1  agent/tests/to
 bf47433082a2e7314f2e53f36f942d8f3c6caad3a882c3861a55fbd7f164e5d9  agent/tools/repo_tools.py
 349c705ef3d230b003acfab1fe22f0a730aa5c1cd2f3e29ba2453d70f2d4d612  docs/qa/KAN-958/api-specialist-review.md
 88f59a1cb74f5963d69bd441638fba38362ca11582b7d07d3e02337e7439d944  docs/qa/KAN-958/build-check.txt
-6ddcb5139083b312b2a12a3aaddde401faec08654a8be7b623d16a046e72d463  docs/qa/KAN-958/git-diff.patch
-dda137c8f05ead217e4e1906e1dc2cb7558364110155bfeca53090d21b92d9b4  docs/qa/KAN-958/message-to-reality-checker.md
+1b0a7b08e943fbedcdd03c3af3a767851f9bd1041e891c2ad34a9801937e4907  docs/qa/KAN-958/git-diff.patch
+93bc48b0455ffe13ada0f6652b0f7a50f6c67e1f9b97119332728ded2b5adcdd  docs/qa/KAN-958/message-to-reality-checker.md
 be901492a2ee79514be18dd2647d1318bd19cebfab1c191e57bd02943d4974ae  docs/qa/KAN-958/primary-source-excerpts.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-958/ui-specialist-review.md
 9b60f49f2391b8d741648ac633157f534ff43f8d7e3505815f6331f3eda080b5  docs/qa/KAN-958/unit-test-results.txt

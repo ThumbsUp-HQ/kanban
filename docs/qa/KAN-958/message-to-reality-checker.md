@@ -27,8 +27,8 @@ For direct source verification on large files, always pass explicit `start_line`
 1. **Unified `SECRET_PATH_PATTERNS` & Pathspec Magic Guard (`agent/tools/repo_path_guard.py`, `agent/tools/repo_tools.py`):**
    - `agent/tools/repo_path_guard.py:L10` imports `SECRET_PATH_PATTERNS` directly from `kanban.ops.qa_packet_verifier:L117-L126` (single source of truth; preserves `agent -> mcp -> kanban -> database` import-linter contract).
    - Blocks `.envrc`, `.env_*`, `.env-*`, `.direnv`, `.direnv/*`, and `*/.direnv/*`.
-   - Rejects leading `:` and `^` Git pathspec magic in `_validate_raw_path` (`L86-L87`), after `_strip_benign_prefix` (`L121-L125`), and after normalization (`L141-L143`) with `REPO_PATH_INVALID`.
-   - Sets `GIT_LITERAL_PATHSPECS=1` in `_CLEAN_GIT_ENV` (`L139-L146`). For `grep`, `log`, and `diff` (`L900-L903`, `L957-L960`, `L1008-L1014`), prefixes `:(literal){norm_path}` and passes `literal_pathspecs=False` (`_EXCLUDE_GIT_ENV`) so Git honors `_SECRET_PATH_EXCLUDES`.
+   - Rejects leading `:` and `^` Git pathspec magic in `_validate_raw_path` (`L86-L87`), after `_strip_benign_prefix` (`L122-L126`), and after normalization (`L142-L144`) with `REPO_PATH_INVALID`.
+   - Sets `GIT_LITERAL_PATHSPECS=1` in `_CLEAN_GIT_ENV` (`L140-L147`). For `grep`, `log`, and `diff` (`L901-L904`, `L958-L961`, `L1009-L1015`), prefixes `:(literal){norm_path}` and passes `literal_pathspecs=False` (`_EXCLUDE_GIT_ENV`) so Git honors `_SECRET_PATH_EXCLUDES`.
 2. **Snapshot Whiteout Parity & `STOR-03` Mirror Containment (`agent/runners/repo_snapshot.py`, `agent/runners/cli_pipe.py`, `agent/harnesses/in_app_sdk.py`, `kanban/storage_contracts.py`):**
    - `discover_whiteout_targets` (`L529-L539`) uses `is_secret_repo_path` (plus `.env` prefix guard preserving `SEC-RUNNR-002`).
    - `validate_mirror_containment` (`L226-L230`, `L255`) enforces `STOR-03` via `kanban.storage_contracts.resolve_git_mirrors_dir()` (`L507-L511`) with zero writable `<tempdir>` or `None` fallback across `RoRepoSnapshotManager.materialize()`, `CliPipeHarness.run()` (`L651-L655`), and `InAppSdkHarness._run_inner()` (`L2698-L2707`).
@@ -58,11 +58,11 @@ For direct source verification on large files, always pass explicit `start_line`
 | Positive | Snapshot whiteouts match unified secret patterns | `agent/tests/runners/test_repo_snapshot.py::test_discover_whiteout_targets_unified_secret_patterns` | `L265-L321` |
 | Negative | Mirror containment fail-closed on symlink escape | `agent/tests/runners/test_repo_snapshot.py::test_validate_mirror_containment_fail_closed` | `L324-L376` |
 | Boundary | Whiteout target limit exceeded | `agent/tests/runners/test_repo_snapshot.py::test_discover_whiteout_targets_boundary_limit_exceeded` | `L100-L113` |
-| Boundary | Strict base64 decode edge cases | `kanban/tests/runners/test_hub.py::test_decode_b64_strict_edge_cases` | `L59-L99` |
-| Positive | Scrub decoded plaintext and preserve valid UTF-8 | `kanban/tests/runners/test_hub.py::test_decode_validate_and_scrub_b64_secrets_and_unicode` | `L102-L120` |
+| Boundary | Strict base64 decode edge cases | `kanban/tests/runners/test_hub.py::test_decode_b64_strict_edge_cases` | `L60-L100` |
+| Positive | Scrub decoded plaintext and preserve valid UTF-8 | `kanban/tests/runners/test_hub.py::test_decode_validate_and_scrub_b64_secrets_and_unicode` | `L103-L121` |
 | Positive | Adversarial base64 matching `_RE_AWS_ACCESS_KEY` (`ASIA...`) decoded before scrubbing | `kanban/tests/runners/test_hub.py::test_handle_job_result_does_not_corrupt_base64_matching_secret_prefix` | `L153-L179` |
-| Negative | Reject malformed and oversized base64 frames | `kanban/tests/runners/test_hub.py::test_handle_job_result_rejects_malformed_and_oversized_base64` | `L177-L230` |
-| Boundary | Allow post-scrub redaction expansion | `kanban/tests/runners/test_hub.py::test_dispatch_job_allows_post_scrub_redaction_expansion` | `L275-L318` |
+| Negative | Reject malformed and oversized base64 frames | `kanban/tests/runners/test_hub.py::test_handle_job_result_rejects_malformed_and_oversized_base64` | `L183-L236` |
+| Boundary | Allow post-scrub redaction expansion | `kanban/tests/runners/test_hub.py::test_dispatch_job_allows_post_scrub_redaction_expansion` | `L281-L324` |
 | Boundary | Canonical `STOR-03` registry completeness & zero `/tmp` defaults | `kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults` | `L247-L286` |
 | Positive | Tree/grep/log exclude secrets in multi-turn harness | `tests/agent/test_in_app_sdk_multiturn.py::test_tree_grep_log_exclude_secrets` | `L453-L463` |
 | Negative | Expanded secret paths blocked in multi-turn harness | `tests/agent/test_in_app_sdk_multiturn.py::test_expanded_secret_paths` | `L447-L450` |
