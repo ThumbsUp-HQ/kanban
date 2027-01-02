@@ -1,35 +1,19 @@
-### API & Security Specialist Review: KAN-983 (`[KB-VETO-BREAKER-01]`)
+# API & Security Specialist Review: KAN-983 (commit `efc5fe1cd343aed6d62568de348e923fd85b1149`)
 
-**Branch / Commit:** `feat/KAN-983` (`b99c19029`, impl `d6ff5d5e1`)
+## Verified Source Citations
+- `database/migrations/sql/p6_72_customizable_rework_breaker_bounds.up.sql:1-26`:
+  - `projects` (`:5-9`): adds `default_max_rework_attempts SMALLINT NOT NULL DEFAULT 3` with `chk_projects_default_max_rework_attempts CHECK (default_max_rework_attempts BETWEEN 0 AND 20)`.
+  - `workflow_transition_hooks` (`:13-19`): drops `NOT NULL` and `DEFAULT`, drops legacy unnamed inline constraint `workflow_transition_hooks_max_rework_attempts_check` (`:16`) plus `ck_workflow_transition_hooks_max_rework` (`:17`), and adds `CHECK (max_rework_attempts IS NULL OR max_rework_attempts BETWEEN 0 AND 20)`.
+  - `default_workflow_hooks` (`:22-26`): drops legacy unnamed inline constraint `default_workflow_hooks_max_rework_attempts_check` (`:23`) plus `chk_default_workflow_hooks_max_rework` (`:24`), and adds `CHECK (max_rework_attempts BETWEEN 0 AND 20)`.
+- `database/migrations/sql/p6_72_customizable_rework_breaker_bounds.down.sql:1-23`:
+  - Cleanly clamps `0 -> 1`, backfills `NULL -> 3`, restores `NOT NULL DEFAULT 3` and `BETWEEN 1 AND 20`, and drops `projects.default_max_rework_attempts` and its constraint.
+- `database/tests/test_p1_17_models.py:754-790`:
+  - `test_rework_breaker_bounds_model_constraints` asserts column nullability, Python/server defaults (`3`), and named `CHECK` constraints across `Project`, `WorkflowTransitionHook`, and `DefaultWorkflowHook`.
+- `database/tests/test_p1_17_models.py:793-864`:
+  - `test_rework_breaker_bounds_roundtrip_and_constraints` verifies live DB persistence of `0`, `20`, and `None` (on `WorkflowTransitionHook`) and `IntegrityError` rejection of `-1` and `21` across all 3 tables.
 
-#### Findings
+## Findings
+- Dropping the legacy unnamed inline PostgreSQL CHECK constraints (`workflow_transition_hooks_max_rework_attempts_check` and `default_workflow_hooks_max_rework_attempts_check`) resolves the `0 = disabled` conflict cleanly on PostgreSQL 16.
+- Migration upgrade/downgrade symmetry, ORM metadata parity, and live DB boundary enforcement tests all pass inspection.
 
-1. **Authorization & Human-Only Reset Guard (PASS):**
-   - `kanban/api/v1/issue_workflow.py:472-490` preserves `if caller.is_agent_or_mcp_caller:` -> `403 FORBIDDEN_AGENT`, `require_capability(session, caller, issue.id, Capability.ADMIN | Capability.EDIT | Capability.TRANSITION)`, `timing_floor(floor_ms=25.0)`, `with_for_update()` locking, `ISSUE_ARCHIVED` / `TRANSITION_HELD` `409` guards, and `ISSUE_WORKFLOW_RATE_LIMIT`.
-   - Zero agent bypass, AAL2, or RBAC regressions observed.
-
-2. **Zero-as-Disabled Falsiness Safety (PASS):**
-   - `kanban/workflows/gate_types.py`: `resolve_effective_max_rework_attempts` uses explicit `isinstance(..., int) and not isinstance(..., bool)` checks (no falsy `or`), preserving `0` (disabled) and clamping to `[0, 20]`.
-   - `compute_rework_remaining_attempts` and `format_rework_countdown_warning` return `None` when `max_attempts <= 0`.
-   - `async_gate.py:919` and `engine.py:1064` gate streak increment and tripping behind `if max_rework > 0:`.
-   - `hooks_service.py:910` checks `"max_rework_attempts" in payload.model_fields_set` (distinguishing omitted vs `null` vs `0`).
-   - `services/projects.py:499-508` checks `"default_max_rework_attempts" in fields and body.default_max_rework_attempts is not None`.
-   - `compute_issue_etag` checks `is None` for `rework_remaining_attempts`, and MCP formatters check `is not None` so `0` is never dropped.
-
-3. **Migration Safety & Rollback Symmetry (PASS):**
-   - `p6_72_customizable_rework_breaker_bounds.up.sql` adds `projects.default_max_rework_attempts SMALLINT NOT NULL DEFAULT 3 CHECK (BETWEEN 0 AND 20)`, makes `workflow_transition_hooks.max_rework_attempts` nullable (`CHECK (IS NULL OR BETWEEN 0 AND 20)`), and relaxes `default_workflow_hooks.max_rework_attempts` to `BETWEEN 0 AND 20`.
-   - `.down.sql` clamps `0 -> 1`, backfills `NULL -> 3`, restores `NOT NULL DEFAULT 3` and `BETWEEN 1 AND 20`, and drops the constraint and column from `projects`.
-   - ORM column nullability and constraint names match SQL; `down_revision` chains cleanly from `p6_71_harden_rls_gucs_switch_and_era`.
-
-4. **Input Validation & Audit Secret Scrubbing (PASS):**
-   - `ResetReworkBreakerRequest` enforces `model_config = ConfigDict(extra="forbid")` and `note: Annotated[str | None, Field(default=None, max_length=500)] = None`, remaining empty-body compatible (`Body() = None`).
-   - Non-empty notes are stripped and passed through `scrub_text(stripped)[:500]` before recording in `activity`.
-
-5. **MCP Error Mapping & Timeout Isolation (PASS):**
-   - `McpErrorCode.REWORK_LOOP_LIMIT_EXCEEDED` is registered in `mcp/errors.py` and mapped across all three lookup tables in `mcp/internal_client.py`.
-   - Rework streak/trip/warning updates execute exclusively inside `decision.decision == "reject"` (`async_gate.py`) and `is_reject` (`engine.py`); `_gate_result_from_row` only forwards `rework_*` fields for `status in ("approved", "rejected")`, and `transition_ticket.py` bypasses rejected formatting on `GATE_TIMEOUT`.
-
-#### Informational Note (Non-Blocking)
-- `serialize_issue` / `serialize_issues_batch` pass `hook_max=None`, so `IssueResponse.rework_max_attempts` reflects the project default rather than per-hook overrides (reasonable for issue-level serialization where multiple transition hooks may exist).
-
-**Verdict:** **`APPROVED`**
+**Verdict:** `APPROVED`

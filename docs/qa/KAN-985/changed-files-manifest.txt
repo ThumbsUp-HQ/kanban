@@ -12,3 +12,4 @@ bef8391e7d560b9f2d490cac87a94cae87eec18dc97431a3ea8c2850a8a5aa53  docs/qa/KAN-98
 b2c2e7581e0363b5a2eb381b28af534586aa654a008173f0355c1561a949b5e7  docs/qa/KAN-985/screenshots/desktop-03-card-drag-from-summary.png
 6322c3e5f40b7214dda2a9f7ff301dc5bbeeea597b5f40f69b0cb1caa67dcf50  docs/qa/KAN-985/screenshots/mobile-01-board.png
 3d63cca297cea984b0ce2897808b3c361ae9de83f17ae96a86c3336aaff12fc4  docs/qa/KAN-985/screenshots/mobile-02-peek-open.png
+8bedc9fcaabc097314016f25cd62b9860d455128f577c0bd750cd8fdaa0b58f9  docs/qa/KAN-985/ui-specialist-review.md
