@@ -11,6 +11,9 @@ in-memory doubles (no live PostgreSQL daemon required):
     uses SELECT ... FOR UPDATE.
   - Negative: rejects agent/MCP callers with 403 FORBIDDEN_AGENT.
   - Negative: rejects non-admin MEMBER callers with 403 INSUFFICIENT_CAPABILITY.
+  - Integration (committed_db / PG16): exercises real POST endpoint, FOR UPDATE,
+    RLS session scoping, skipped_pending_keys, cross-project exclusion, scrubbed
+    note persistence in activity_records, and MEMBER 403 rejection.
 """
 
 from __future__ import annotations
@@ -19,17 +22,28 @@ import datetime as dt
 import json
 import uuid
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy import select, update
 
+from database.models.activity import ActivityRecord
+from database.models.issues import Issue
+from database.session import RLSContext
 from kanban.api.deps import PrincipalContext
 from kanban.api.problems import ProblemException
 from kanban.api.v1 import issue_workflow
 from kanban.api.v1.issue_workflow import ResetReworkBreakerRequest, api_bulk_reset_rework_breakers
 from kanban.security.permissions import Capability
 from kanban.services.activity import ActivityEventType
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    import httpx
+
+    from kanban.tests.api.conftest import ApiEnv, SeededUser
 
 
 def _make_issue(
@@ -333,3 +347,148 @@ async def test_bulk_reset_rework_breakers_scrubs_secret_in_note(
     assert synthetic_secret not in persisted_note
     upper_note = persisted_note.upper()
     assert "REDACTED" in upper_note or "***" in upper_note
+
+
+async def _trip_bulk_test_issues(
+    factory: Any,  # noqa: ANN401
+    ctx_admin: RLSContext,
+    ctx_other: RLSContext,
+    ids: tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID],
+) -> None:
+    """Trip 3 issues in BLK1 (one with pending gate) and 1 in BLK2."""
+    id_1, id_2, id_pending, id_other = ids
+    now = dt.datetime.now(dt.UTC)
+    async with factory.session(ctx_admin) as session:
+        for iss_id in (id_1, id_2):
+            await session.execute(
+                update(Issue)
+                .where(Issue.id == iss_id)
+                .values(rework_rejection_streak=3, rework_tripped_at=now)
+            )
+        await session.execute(
+            update(Issue)
+            .where(Issue.id == id_pending)
+            .values(
+                rework_rejection_streak=4,
+                rework_tripped_at=now,
+                pending_transition_exec_id=uuid.uuid4(),
+            )
+        )
+        await session.commit()
+    async with factory.session(ctx_other) as session:
+        await session.execute(
+            update(Issue)
+            .where(Issue.id == id_other)
+            .values(rework_rejection_streak=3, rework_tripped_at=now)
+        )
+        await session.commit()
+
+
+async def _assert_bulk_reset_db_and_audit(
+    factory: Any,  # noqa: ANN401
+    ctx_admin: RLSContext,
+    ctx_other: RLSContext,
+    ids: tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID],
+    synthetic_secret: str,
+) -> None:
+    """Assert unlocked rows, skipped pending row, untouched BLK2 row, and scrubbed audit rows."""
+    id_1, id_2, id_pending, id_other = ids
+    async with factory.session(ctx_admin) as session:
+        for unlocked_id in (id_1, id_2):
+            row = await session.get(Issue, unlocked_id)
+            assert row is not None
+            assert row.rework_rejection_streak == 0
+            assert row.rework_tripped_at is None
+        pending_row = await session.get(Issue, id_pending)
+        assert pending_row is not None
+        assert pending_row.rework_rejection_streak == 4
+        assert pending_row.rework_tripped_at is not None
+        acts = (
+            (
+                await session.execute(
+                    select(ActivityRecord).where(
+                        ActivityRecord.object_id.in_([id_1, id_2, id_pending]),
+                        ActivityRecord.event_type == "ISSUE_FIELD_CHANGED",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        bulk_acts = [a for a in acts if a.payload.get("action") == "rework_breaker_bulk_reset"]
+        assert len(bulk_acts) == 2
+        assert {a.object_id for a in bulk_acts} == {id_1, id_2}
+        for act in bulk_acts:
+            note_val = str(act.payload.get("note", ""))
+            assert synthetic_secret not in note_val
+            assert "REDACTED" in note_val.upper() or "***" in note_val
+    async with factory.session(ctx_other) as session:
+        other_row = await session.get(Issue, id_other)
+        assert other_row is not None
+        assert other_row.rework_rejection_streak == 3
+        assert other_row.rework_tripped_at is not None
+
+
+@pytest.mark.committed_db
+async def test_bulk_reset_rework_breakers_real_pg16_rls_and_audit(
+    api_env: ApiEnv,
+    make_user: Callable[..., Awaitable[SeededUser]],
+    make_project: Callable[..., Awaitable[uuid.UUID]],
+    as_principal: Callable[..., httpx.AsyncClient],
+) -> None:
+    """Real PG16 + FORCE RLS integration test for bulk rework breaker reset."""
+    admin = await make_user("admin_bulk_pg", workspace_role="WORKSPACE_ADMIN")
+    other_admin = await make_user("admin_bulk_other", workspace_role="WORKSPACE_ADMIN")
+    member = await make_user("member_bulk_pg")
+    await make_project("BLK1", created_by=admin, roles={admin: "PROJECT_ADMIN", member: "MEMBER"})
+    await make_project("BLK2", created_by=other_admin, roles={other_admin: "PROJECT_ADMIN"})
+
+    async def _create(user: SeededUser, proj: str, summary: str) -> tuple[str, uuid.UUID]:
+        resp = await as_principal(user).post(
+            f"/api/v1/projects/{proj}/issues",
+            json={"summary": summary, "description_markdown": "KAN-986 PG16 test"},
+        )
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        return str(body["key"]), uuid.UUID(str(body["id"]))
+
+    key_1, id_1 = await _create(admin, "BLK1", "Tripped unlockable 1")
+    key_2, id_2 = await _create(admin, "BLK1", "Tripped unlockable 2")
+    key_pending, id_pending = await _create(admin, "BLK1", "Tripped pending gate")
+    key_other, id_other = await _create(other_admin, "BLK2", "Other project tripped")
+
+    factory = cast("Any", api_env.client._transport).app.state.session_factory  # noqa: SLF001
+    ctx_admin = RLSContext(
+        principal_id=admin.id,
+        workspace_id=admin.workspace_id,
+        token_scopes=("session",),
+        aal_level=2,
+    )
+    ctx_other = RLSContext(
+        principal_id=other_admin.id,
+        workspace_id=other_admin.workspace_id,
+        token_scopes=("session",),
+        aal_level=2,
+    )
+    ids = (id_1, id_2, id_pending, id_other)
+    await _trip_bulk_test_issues(factory, ctx_admin, ctx_other, ids)
+
+    member_resp = await as_principal(member).post("/api/v1/projects/BLK1/reset-rework-breakers")
+    assert member_resp.status_code == 403, member_resp.text
+
+    synthetic_secret = "ghp_" + ("Cd34" * 9)
+    reset_resp = await as_principal(admin).post(
+        "/api/v1/projects/BLK1/reset-rework-breakers",
+        json={"note": f"Bulk unlock after rotating {synthetic_secret}"},
+    )
+    assert reset_resp.status_code == 200, reset_resp.text
+    payload = reset_resp.json()
+    assert payload == {
+        "status": "reset",
+        "project_key": "BLK1",
+        "unlocked_count": 2,
+        "unlocked_keys": [key_1, key_2],
+        "skipped_pending_keys": [key_pending],
+    }
+    assert key_other not in payload["unlocked_keys"]
+    await _assert_bulk_reset_db_and_audit(factory, ctx_admin, ctx_other, ids, synthetic_secret)

@@ -1,0 +1,27 @@
+docs/qa/KAN-986/api-specialist-review.md: OK
+docs/qa/KAN-986/build-check.txt: OK
+docs/qa/KAN-986/frontend-test-results.txt: OK
+docs/qa/KAN-986/git-diff.patch: OK
+docs/qa/KAN-986/message-to-reality-checker.md: OK
+docs/qa/KAN-986/primary-source-excerpts.md: OK
+docs/qa/KAN-986/python-checks.txt: OK
+docs/qa/KAN-986/screenshots/01-board-unlock-all-desktop-light.png: OK
+docs/qa/KAN-986/screenshots/02-bulk-unlock-modal-desktop-dark.png: OK
+docs/qa/KAN-986/screenshots/03-board-cleared-desktop-light.png: OK
+docs/qa/KAN-986/screenshots/04-workflow-studio-unlock-desktop-light.png: OK
+docs/qa/KAN-986/screenshots/05-bulk-unlock-modal-mobile-light.png: OK
+docs/qa/KAN-986/ui-specialist-review.md: OK
+docs/qa/KAN-986/unit-test-results.txt: OK
+kanban/api/v1/issue_workflow.py: OK
+kanban/tests/workflows/test_bulk_reset_rework_breakers.py: OK
+kanban/web/src/features/board/BoardView.test.tsx: OK
+kanban/web/src/features/board/BoardView.tsx: OK
+kanban/web/src/features/board/board.css: OK
+kanban/web/src/features/gates/ClearVetoLockModal.tsx: OK
+kanban/web/src/features/gates/gates.css: OK
+kanban/web/src/features/gates/index.ts: OK
+kanban/web/src/features/views/viewRegistry.tsx: OK
+kanban/web/src/features/workflows/WorkflowStudioPage.tsx: OK
+kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx: OK
+FAILED_COUNT=0
+SHA256SUM_EXIT=0
