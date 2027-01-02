@@ -13,10 +13,41 @@ import { ShellPanelsProvider, registerShellPanel } from '../../app/shellPanels';
 
 vi.mock('./activityApi', async () => {
   const actual = await vi.importActual<typeof import('./activityApi')>('./activityApi');
+  const fetchComments = vi.fn();
+  const fetchAllCommentsBounded = vi.fn(
+    async (issueKey: string, options?: { readonly maxPages?: number; readonly signal?: AbortSignal }) => {
+      const maxPages = options?.maxPages ?? 20;
+      const seenIds = new Set<string>();
+      const seenCursors = new Set<string>();
+      const items: CommentList['items'][number][] = [];
+      let cursor: string | null = null;
+      let truncated = false;
+      for (let page = 0; page < maxPages; page += 1) {
+        const res = (await fetchComments(issueKey, cursor, options?.signal)) as CommentList | undefined;
+        for (const item of res?.items ?? []) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            items.push(item);
+          }
+        }
+        const nextCursor = res?.next_cursor ?? null;
+        if (!nextCursor || seenCursors.has(nextCursor)) {
+          return { items, next_cursor: nextCursor, truncated: false };
+        }
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
+        if (page === maxPages - 1) {
+          truncated = true;
+        }
+      }
+      return { items, next_cursor: cursor, truncated };
+    },
+  );
   return {
     ...actual,
     fetchActivity: vi.fn(),
-    fetchComments: vi.fn(),
+    fetchComments,
+    fetchAllCommentsBounded,
   };
 });
 
@@ -910,6 +941,108 @@ describe('ActivitySection', () => {
       expect(container.querySelector(`#comment-${commentId}`)).not.toBeNull();
       const sentinel = screen.getByTestId('activity-thread-read-sentinel');
       expect(tabPanel.lastElementChild).toBe(sentinel);
+    });
+  });
+
+  describe('Bounded comments pagination & receipt comment jump', () => {
+    it('jumps from Gates tab to a page-2 comment after bounded multi-page fetch', async () => {
+      const targetCommentId = 'comm-page-2';
+      mockFetchActivity.mockResolvedValue({
+        counts: { all: 2, comments: 2, history: 0, gates: 1 },
+        items: [
+          {
+            id: 'gate-app-1',
+            chain_seq: 1,
+            category: 'AGENT_GATE',
+            event_type: 'GATE_APPROVED',
+            actor: { type: 'AGENT', display_name: 'rc-done-gate' },
+            created_at: '2026-11-12T10:00:00Z',
+            payload: {
+              hook_name: 'rc-done-gate',
+              grade: 'A',
+              reason_preview: 'Receipt ready',
+              audit_comment_id: targetCommentId,
+            },
+          },
+        ],
+        next_cursor: null,
+      });
+      mockFetchComments.mockImplementation((_issueKey, cursor) => {
+        if (!cursor) {
+          return Promise.resolve({
+            items: [
+              {
+                id: 'comm-page-1',
+                issue_id: 'iss-1',
+                author: { id: 'u1', handle: 'alice', display_name: 'Alice' },
+                body_markdown: 'First page comment',
+                created_at: '2026-11-12T09:00:00Z',
+                deleted: false,
+                reactions: [],
+              },
+            ],
+            next_cursor: 'cur-p2',
+          });
+        }
+        return Promise.resolve({
+          items: [
+            {
+              id: targetCommentId,
+              issue_id: 'iss-1',
+              author: { id: 'a1', handle: 'rc', display_name: 'Reality Checker' },
+              body_markdown: 'Full approval receipt on page 2',
+              created_at: '2026-11-12T10:00:00Z',
+              deleted: false,
+              reactions: [],
+            },
+          ],
+          next_cursor: null,
+        });
+      });
+
+      const scrollSpy = vi.fn();
+      window.HTMLElement.prototype.scrollIntoView = scrollSpy;
+
+      const Wrapper = createWrapper();
+      render(<ActivitySection issue={mockIssue} currentUserId="u1" />, { wrapper: Wrapper });
+
+      fireEvent.click(await screen.findByTestId('activity-tab-gates'));
+      const jumpBtn = await screen.findByTestId('jump-comment-btn-gate-app-1');
+      fireEvent.click(jumpBtn);
+
+      expect(await screen.findByText('Full approval receipt on page 2')).toBeDefined();
+      await waitFor(() => {
+        expect(scrollSpy).toHaveBeenCalled();
+      });
+    });
+
+    it('renders polite role=status notice when referenced comment is missing', async () => {
+      mockFetchActivity.mockResolvedValue({
+        counts: { all: 1, comments: 0, history: 0, gates: 1 },
+        items: [
+          {
+            id: 'gate-app-missing',
+            chain_seq: 1,
+            category: 'AGENT_GATE',
+            event_type: 'GATE_APPROVED',
+            actor: { type: 'AGENT', display_name: 'rc-done-gate' },
+            created_at: '2026-11-12T10:00:00Z',
+            payload: {
+              hook_name: 'rc-done-gate',
+              grade: 'A',
+              audit_comment_id: 'does-not-exist',
+            },
+          },
+        ],
+        next_cursor: null,
+      });
+      mockFetchComments.mockResolvedValue({ items: [], next_cursor: null });
+
+      const Wrapper = createWrapper();
+      render(<ActivitySection issue={mockIssue} currentUserId="u1" />, { wrapper: Wrapper });
+      fireEvent.click(await screen.findByTestId('activity-view-receipt-gate-app-missing'));
+      const notice = await screen.findByTestId('activity-jump-notice');
+      expect(notice.getAttribute('role')).toBe('status');
     });
   });
 });

@@ -356,5 +356,44 @@ describe('ActivityEventRow', () => {
       render(<ActivityEventRow item={sdkPending} />);
       expect(screen.getByText(/in_app_sdk \(gemini\/gemini-2\.5-flash\)/)).toBeDefined();
     });
+
+    it('renders approved gate grade badge, plain-text preview (anti-XSS), and receipt jump button', () => {
+      const onJump = vi.fn();
+      const item: ActivityItem = {
+        id: 'app-receipt-1',
+        event_type: 'GATE_APPROVED',
+        actor: { type: 'AGENT', display_name: 'reality-checker' },
+        payload: {
+          hook_name: 'rc-done-gate',
+          grade: 'A',
+          reason_preview: 'Verified all tests <img src=x onerror=alert(1)>',
+          audit_comment_id: 'comm-approved-42',
+          execution_id: 'exec-42',
+        },
+        created_at: '2026-11-12T10:00:00Z',
+      };
+      const { container } = render(<ActivityEventRow item={item} onJumpToComment={onJump} />);
+      expect(screen.getByTestId('activity-gate-grade-app-receipt-1').textContent).toBe('Grade A');
+      expect(screen.getByText('Verified all tests <img src=x onerror=alert(1)>')).toBeDefined();
+      expect(container.querySelector('img')).toBeNull();
+      const jumpBtn = screen.getByTestId('activity-view-receipt-app-receipt-1');
+      fireEvent.click(jumpBtn);
+      expect(onJump).toHaveBeenCalledWith('comm-approved-42');
+    });
+
+    it('drops invalid gate grade badges on approved and vetoed rows', () => {
+      const item: ActivityItem = {
+        id: 'app-bad-grade',
+        event_type: 'GATE_APPROVED',
+        actor: { type: 'AGENT', display_name: 'reality-checker' },
+        payload: {
+          hook_name: 'rc-done-gate',
+          grade: 'Z++',
+        },
+        created_at: '2026-11-12T10:00:00Z',
+      };
+      render(<ActivityEventRow item={item} />);
+      expect(screen.queryByTestId('activity-gate-grade-app-bad-grade')).toBeNull();
+    });
   });
 });

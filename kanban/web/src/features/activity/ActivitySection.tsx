@@ -21,10 +21,10 @@ import {
   type ActivityOrder,
   type ActivityTab,
   type ActivityResponse,
-  type CommentList,
+  type BoundedCommentList,
   type CommentResponse,
   fetchActivity,
-  fetchComments,
+  fetchAllCommentsBounded,
 } from './activityApi';
 import { ActivityEventRow } from './ActivityEventRow';
 import { GateActivityRow } from '../gates/GateActivityRow';
@@ -126,8 +126,12 @@ export function ActivitySection({
     accumulated: [],
   });
   const openTranscriptId = new URLSearchParams(location.search).get('gateTranscript');
+  const [pendingJumpCommentId, setPendingJumpCommentId] = useState<string | null>(null);
+  const [jumpNotice, setJumpNotice] = useState<string | null>(null);
   const sectionRef = useRef<HTMLElement | null>(null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const jumpHighlightTimerRef = useRef<number | null>(null);
+  const handledHashRef = useRef<string>('');
 
   const handleOpenTranscript = useCallback(
     (executionId: string): void => {
@@ -217,15 +221,15 @@ export function ActivitySection({
     staleTime: 30_000,
   });
 
-  // Query Comments when on 'all' or 'comments' tab
+  // Query Comments when on 'all' or 'comments' tab (bounded multi-page fetch)
   const shouldFetchComments = activeTab === 'all' || activeTab === 'comments';
   const {
     data: commentsData,
     isLoading: isCommentsLoading,
     refetch: refetchComments,
-  } = useQuery<CommentList>({
+  } = useQuery<BoundedCommentList>({
     queryKey: ['comments', issueKey],
-    queryFn: () => fetchComments(issueKey),
+    queryFn: ({ signal }) => fetchAllCommentsBounded(issueKey, { signal }),
     enabled: shouldFetchComments,
     staleTime: 30_000,
   });
@@ -240,42 +244,85 @@ export function ActivitySection({
     gates: activityData?.counts.gates ?? 0,
   };
 
-  // Scroll to targeted comment if #comment-<uuid> is present in hash
+  // Sync #comment-<uuid> hash into pendingJumpCommentId state (once per distinct hash)
   useEffect(() => {
-    if (location.hash.startsWith('#comment-')) {
-      const commentId = location.hash.replace('#comment-', '');
-      // Switch tab to 'all' or 'comments' if on history or gates
-      if (activeTab === 'history' || activeTab === 'gates') {
-        setTimeout(() => {
-          setActiveTab('all');
-        }, 0);
-      }
-
-      // Allow DOM to settle before scrolling
-      const timer = setTimeout(() => {
-        const targetEl = document.getElementById(`comment-${commentId}`);
-        if (targetEl) {
-          targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
-      }, 100);
-      return () => {
-        clearTimeout(timer);
-      };
+    if (!location.hash.startsWith('#comment-')) {
+      handledHashRef.current = '';
+      return undefined;
     }
+    if (handledHashRef.current === location.hash) {
+      return undefined;
+    }
+    handledHashRef.current = location.hash;
+    const commentId = location.hash.slice('#comment-'.length);
+    if (!commentId) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setJumpNotice(null);
+      setPendingJumpCommentId(commentId);
+      if (activeTab === 'history' || activeTab === 'gates') {
+        setActiveTab('all');
+      }
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [location.hash, activeTab]);
 
+  // Execute pending comment jump once the 'all'/'comments' tab and bounded comments query settle
+  useEffect(() => {
+    if (!pendingJumpCommentId) {
+      return undefined;
+    }
+    if (activeTab === 'history' || activeTab === 'gates') {
+      return undefined;
+    }
+    if (isCommentsLoading) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      const targetEl = document.getElementById(`comment-${pendingJumpCommentId}`);
+      if (targetEl) {
+        setJumpNotice(null);
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        targetEl.setAttribute('tabindex', '-1');
+        targetEl.focus({ preventScroll: true });
+        targetEl.classList.add('comment-card--targeted');
+        if (jumpHighlightTimerRef.current !== null) {
+          window.clearTimeout(jumpHighlightTimerRef.current);
+        }
+        jumpHighlightTimerRef.current = window.setTimeout(() => {
+          targetEl.classList.remove('comment-card--targeted');
+          jumpHighlightTimerRef.current = null;
+        }, 2000);
+      } else if (commentsData) {
+        setJumpNotice(
+          'The referenced gate review comment could not be found. It may have been deleted or lies beyond the loaded comment pages.',
+        );
+      }
+      setPendingJumpCommentId(null);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [pendingJumpCommentId, activeTab, isCommentsLoading, commentsData]);
+
+  useEffect(() => () => {
+    if (jumpHighlightTimerRef.current !== null) {
+      window.clearTimeout(jumpHighlightTimerRef.current);
+    }
+  }, []);
+
   const handleJumpToComment = (commentId: string): void => {
+    const hash = `#comment-${commentId}`;
+    handledHashRef.current = hash;
+    setJumpNotice(null);
+    setPendingJumpCommentId(commentId);
     if (activeTab === 'history' || activeTab === 'gates') {
       setActiveTab('all');
     }
-    const hash = `#comment-${commentId}`;
     void navigate(`${location.pathname}${location.search}${hash}`, { replace: true });
-    setTimeout(() => {
-      const targetEl = document.getElementById(`comment-${commentId}`);
-      if (targetEl) {
-        targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
-    }, 100);
   };
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number): void => {
@@ -553,6 +600,22 @@ export function ActivitySection({
         {isActivityLoading && activityItems.length === 0 ? (
           <div className="activity-feed__loading">Loading activity...</div>
         ) : null}
+
+        {jumpNotice && (
+          <div className="activity-feed__notice" role="status" data-testid="activity-jump-notice">
+            {jumpNotice}
+          </div>
+        )}
+
+        {shouldFetchComments && commentsData?.truncated && (
+          <div
+            className="activity-feed__notice"
+            role="status"
+            data-testid="activity-comments-truncated-notice"
+          >
+            Showing the first {commentsData.items.length} comments (additional pages are truncated).
+          </div>
+        )}
 
         {/* Tab: Comments only */}
         {activeTab === 'comments' && (

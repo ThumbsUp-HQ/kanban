@@ -12,6 +12,18 @@ export interface GateActivityRowProps {
   onOpenTranscript?: ((executionId: string) => void) | undefined;
 }
 
+const VALID_GATE_GRADES = new Set([
+  'A+', 'A', 'A-',
+  'B+', 'B', 'B-',
+  'C+', 'C', 'C-',
+  'D+', 'D', 'D-',
+  'F',
+]);
+
+function normalizeGateGrade(value: unknown): string | null {
+  return typeof value === 'string' && VALID_GATE_GRADES.has(value) ? value : null;
+}
+
 export function GateActivityRow({
   item,
   onJumpToComment,
@@ -28,6 +40,8 @@ export function GateActivityRow({
   const latency = rawLatency !== undefined ? `${String(rawLatency)} ms` : '';
   const hash = payload.verdict_sha256 ?? item.row_hash ?? '';
   const reason = payload.reason ?? payload.reason_preview ?? 'Transition criteria not satisfied.';
+  const approvedPreview = payload.reason_preview ?? payload.reason ?? '';
+  const grade = normalizeGateGrade((payload as { grade?: unknown }).grade);
   const auditCommentId = payload.audit_comment_id;
   const executionId = payload.execution_id ?? payload.transition_execution_id;
   const canOpenTranscript = Boolean(executionId && payload.has_transcript !== false);
@@ -96,6 +110,14 @@ export function GateActivityRow({
             <div className="gate-activity-row__header">
               <span className="gate-activity-row__hook">{hookName}</span>
               {!isRedacted && <span className="gate-activity-row__harness">({harness})</span>}
+              {grade && (
+                <span
+                  className="gate-grade-badge gate-grade-badge--approved"
+                  data-testid={`gate-activity-grade-${item.id}`}
+                >
+                  Grade {grade}
+                </span>
+              )}
               <time dateTime={item.created_at} className="gate-activity-row__time">
                 {formattedDate}
               </time>
@@ -103,8 +125,25 @@ export function GateActivityRow({
             <div className="gate-activity-row__detail">
               Approved transition {latency ? `in ${latency}` : ''}
             </div>
-            {(hash || canOpenTranscript) && (
+            {approvedPreview && (
+              <div className="gate-activity-row__preview" data-testid="gate-activity-reason">
+                {approvedPreview}
+              </div>
+            )}
+            {(hash || canOpenTranscript || Boolean(auditCommentId && onJumpToComment)) && (
               <div className="gate-activity-row__actions">
+                {auditCommentId && onJumpToComment && (
+                  <button
+                    type="button"
+                    className="gate-popover__jump-link"
+                    data-testid={`jump-comment-btn-${item.id}`}
+                    onClick={() => {
+                      onJumpToComment(auditCommentId);
+                    }}
+                  >
+                    View receipt comment -&gt;
+                  </button>
+                )}
                 {hash && (
                   <>
                     <code className="gate-popover__hash-code" data-testid="activity-verdict-hash">
@@ -162,6 +201,14 @@ export function GateActivityRow({
             <div className="gate-activity-row__header">
               <span className="gate-activity-row__hook">{hookName}</span>
               {!isRedacted && <span className="gate-activity-row__harness">({harness})</span>}
+              {grade && (
+                <span
+                  className="gate-grade-badge gate-grade-badge--rejected"
+                  data-testid={`gate-activity-grade-${item.id}`}
+                >
+                  Grade {grade}
+                </span>
+              )}
               <time dateTime={item.created_at} className="gate-activity-row__time">
                 {formattedDate}
               </time>
@@ -245,6 +292,14 @@ export function GateActivityRow({
             <div className="gate-activity-row__header">
               <span className="gate-activity-row__hook">{hookName}</span>
               {!isRedacted && <span className="gate-activity-row__harness">({harness})</span>}
+              {grade && (
+                <span
+                  className="gate-grade-badge gate-grade-badge--rejected"
+                  data-testid={`gate-activity-grade-${item.id}`}
+                >
+                  Grade {grade}
+                </span>
+              )}
               <time dateTime={item.created_at} className="gate-activity-row__time">
                 {formattedDate}
               </time>
@@ -252,8 +307,22 @@ export function GateActivityRow({
             <div className="gate-activity-row__detail">
               Gate timed out ({payload.error ?? 'GATE_TIMEOUT'})
             </div>
-            {canOpenTranscript && (
-              <div className="gate-activity-row__actions">{renderTranscriptLink()}</div>
+            {(Boolean(auditCommentId && onJumpToComment) || canOpenTranscript) && (
+              <div className="gate-activity-row__actions">
+                {auditCommentId && onJumpToComment && (
+                  <button
+                    type="button"
+                    className="gate-popover__jump-link"
+                    data-testid={`jump-comment-btn-${item.id}`}
+                    onClick={() => {
+                      onJumpToComment(auditCommentId);
+                    }}
+                  >
+                    View receipt comment -&gt;
+                  </button>
+                )}
+                {renderTranscriptLink()}
+              </div>
             )}
           </div>
         </div>

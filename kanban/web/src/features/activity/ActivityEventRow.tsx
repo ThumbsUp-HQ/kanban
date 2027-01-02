@@ -17,6 +17,18 @@ export interface ActivityEventRowProps {
   readonly onOpenTranscript?: (executionId: string) => void;
 }
 
+const VALID_GATE_GRADES = new Set([
+  'A+', 'A', 'A-',
+  'B+', 'B', 'B-',
+  'C+', 'C', 'C-',
+  'D+', 'D', 'D-',
+  'F',
+]);
+
+function normalizeGateGrade(value: unknown): string | null {
+  return typeof value === 'string' && VALID_GATE_GRADES.has(value) ? value : null;
+}
+
 export function formatActorName(actor: ActivityItem['actor']): string {
   if (actor.redacted) {
     return actor.label ?? '1 External Collaborator';
@@ -181,12 +193,29 @@ export function ActivityEventRow({
     const hash = gp.verdict_sha256 ?? item.row_hash ?? '';
     const execId = gp.execution_id ?? gp.transition_execution_id;
     const canTranscript = Boolean(execId && gp.has_transcript !== false);
+    const auditCommentId = gp.audit_comment_id;
+    const reasonPreview = gp.reason_preview ?? gp.reason ?? '';
+    const grade = normalizeGateGrade(gp.grade);
     const tooltipContent = (
       <div className="gate-tooltip">
         <div className="gate-tooltip__header">
           <strong>{hookName}</strong> {latency ? `(${latency})` : ''}
         </div>
-        <div className="gate-tooltip__status">Status: APPROVED</div>
+        <div className="gate-tooltip__status">
+          Status: APPROVED{grade ? ` (Grade ${grade})` : ''}
+        </div>
+        {reasonPreview && (
+          <div className="gate-tooltip__reason">{reasonPreview}</div>
+        )}
+        {auditCommentId && (
+          <button
+            type="button"
+            className="gate-tooltip__jump-btn"
+            onClick={() => { onJumpToComment?.(auditCommentId); }}
+          >
+            Jump to comment
+          </button>
+        )}
         {hash && (
           <div className="gate-tooltip__hash">
             <span>SHA-256: {hash.slice(0, 16)}...</span>
@@ -216,9 +245,27 @@ export function ActivityEventRow({
         />
         <div className="event-row__content">
           <span className="event-row__actor">{hookName}</span>
+          {grade && (
+            <span
+              className="gate-grade-badge gate-grade-badge--approved"
+              data-testid={`activity-gate-grade-${item.id}`}
+            >
+              Grade {grade}
+            </span>
+          )}
           <span className="event-row__summary">
             approved transition {latency ? `in ${latency}` : ''}
           </span>
+          {auditCommentId && (
+            <button
+              type="button"
+              className="event-row__jump-link"
+              data-testid={`activity-view-receipt-${item.id}`}
+              onClick={() => { onJumpToComment?.(auditCommentId); }}
+            >
+              View receipt comment -&gt;
+            </button>
+          )}
           {canTranscript && execId && (
             <button
               type="button"
@@ -240,6 +287,9 @@ export function ActivityEventRow({
           <time dateTime={item.created_at} className="event-row__time">
             {formattedDate}
           </time>
+          {reasonPreview && (
+            <div className="event-row__preview">{reasonPreview}</div>
+          )}
         </div>
       </div>
     );
@@ -263,6 +313,7 @@ export function ActivityEventRow({
     const auditCommentId = gp.audit_comment_id;
     const execId = gp.execution_id ?? gp.transition_execution_id;
     const canTranscript = Boolean(execId && gp.has_transcript !== false);
+    const grade = normalizeGateGrade(gp.grade);
 
     const tooltipContent = (
       <div className="gate-tooltip gate-tooltip--vetoed">
@@ -300,6 +351,14 @@ export function ActivityEventRow({
         />
         <div className="event-row__content">
           <span className="event-row__actor">{hookName}</span>
+          {grade && (
+            <span
+              className="gate-grade-badge gate-grade-badge--rejected"
+              data-testid={`activity-gate-grade-${item.id}`}
+            >
+              Grade {grade}
+            </span>
+          )}
           <span className="event-row__summary">vetoed transition: {reason.slice(0, 60)}</span>
           {auditCommentId && (
             <button
