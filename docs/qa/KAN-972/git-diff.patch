@@ -1,5 +1,5 @@
 diff --git a/.forgejo/workflows/ci.yml b/.forgejo/workflows/ci.yml
-index eb595ec44..2270d1c9d 100644
+index eb595ec44..552b525bf 100644
 --- a/.forgejo/workflows/ci.yml
 +++ b/.forgejo/workflows/ci.yml
 @@ -5,13 +5,16 @@ on:
@@ -120,7 +120,16 @@ index eb595ec44..2270d1c9d 100644
                uv run --no-sync pytest -n 2 --dist=loadscope \
                  scripts/tests \
                  mcp/tests \
-@@ -127,15 +156,15 @@ jobs:
+@@ -111,6 +140,8 @@ jobs:
+                 --ignore=mcp/tests/agent \
+                 --ignore=mcp/tests/docs/test_docs_tools.py \
+                 --ignore=mcp/tests/test_ephemeral_auth.py \
++                --ignore=mcp/tests/test_ephemeral_docs_scoping.py \
++                --ignore=scripts/tests/test_workout_companions_security.py \
+                 --ignore=mcp/tests/surfaces/test_manage_access_policies_lemmas.py \
+                 tests/test_workspace_layout.py \
+                 tests/unit \
+@@ -127,15 +158,15 @@ jobs:
              '
  
        - name: Upload logs to Dash
@@ -139,7 +148,7 @@ index eb595ec44..2270d1c9d 100644
      timeout-minutes: 20
      env:
        CI_JOB_NAME: web-check-build
-@@ -157,15 +186,15 @@ jobs:
+@@ -157,15 +188,15 @@ jobs:
              '
  
        - name: Upload logs to Dash
@@ -158,7 +167,7 @@ index eb595ec44..2270d1c9d 100644
      timeout-minutes: 20
      env:
        CI_JOB_NAME: web-unit
-@@ -181,20 +210,20 @@ jobs:
+@@ -181,20 +212,20 @@ jobs:
              scripts/ci/with_ci_base.sh '
                pnpm install --frozen-lockfile --ignore-scripts --prefer-offline --store-dir /opt/ci-cache/pnpm-store &&
                pnpm --dir kanban/web test:unit --coverage --maxWorkers=4 &&
@@ -184,7 +193,7 @@ index eb595ec44..2270d1c9d 100644
      timeout-minutes: 20
      env:
        CI_JOB_NAME: py-db-tests
-@@ -213,8 +242,8 @@ jobs:
+@@ -213,8 +244,8 @@ jobs:
            scripts/ci/run_and_log.sh py-db-tests -- \
              scripts/ci/with_ci_base.sh '
                uv sync --locked --no-build-isolation &&
@@ -195,7 +204,7 @@ index eb595ec44..2270d1c9d 100644
                uv run --no-sync pytest -n 2 --dist=loadscope \
                  database/tests \
                  --ignore=database/tests/migrations \
-@@ -231,15 +260,15 @@ jobs:
+@@ -231,15 +262,15 @@ jobs:
          run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
  
        - name: Upload logs to Dash
@@ -214,7 +223,7 @@ index eb595ec44..2270d1c9d 100644
      timeout-minutes: 20
      env:
        CI_JOB_NAME: py-kanban-api
-@@ -258,8 +287,8 @@ jobs:
+@@ -258,8 +289,8 @@ jobs:
            scripts/ci/run_and_log.sh py-kanban-api -- \
              scripts/ci/with_ci_base.sh '
                uv sync --locked --no-build-isolation &&
@@ -225,7 +234,16 @@ index eb595ec44..2270d1c9d 100644
                uv run --no-sync pytest -n 2 --dist=loadscope \
                  kanban/tests/api \
                  kanban/tests/mcp \
-@@ -278,15 +307,15 @@ jobs:
+@@ -267,6 +298,8 @@ jobs:
+                 mcp/tests/agent \
+                 mcp/tests/docs/test_docs_tools.py \
+                 mcp/tests/test_ephemeral_auth.py \
++                mcp/tests/test_ephemeral_docs_scoping.py \
++                scripts/tests/test_workout_companions_security.py \
+                 mcp/tests/surfaces/test_manage_access_policies_lemmas.py \
+                 --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
+                 --cov-branch --cov-report= -q
+@@ -278,15 +311,15 @@ jobs:
          run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
  
        - name: Upload logs to Dash
@@ -244,7 +262,7 @@ index eb595ec44..2270d1c9d 100644
      timeout-minutes: 20
      env:
        CI_JOB_NAME: py-kanban-core
-@@ -305,8 +334,8 @@ jobs:
+@@ -305,8 +338,8 @@ jobs:
            scripts/ci/run_and_log.sh py-kanban-core -- \
              scripts/ci/with_ci_base.sh '
                uv sync --locked --no-build-isolation &&
@@ -255,7 +273,7 @@ index eb595ec44..2270d1c9d 100644
                uv run --no-sync pytest -n 2 --dist=loadscope \
                  kanban/tests \
                  --ignore=kanban/tests/api \
-@@ -330,15 +359,15 @@ jobs:
+@@ -330,15 +363,15 @@ jobs:
          run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
  
        - name: Upload logs to Dash
@@ -274,7 +292,7 @@ index eb595ec44..2270d1c9d 100644
      timeout-minutes: 20
      env:
        CI_JOB_NAME: stride-security-gate
-@@ -371,15 +400,15 @@ jobs:
+@@ -371,15 +404,15 @@ jobs:
          run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
  
        - name: Upload logs to Dash
@@ -293,7 +311,7 @@ index eb595ec44..2270d1c9d 100644
      timeout-minutes: 20
      env:
        CI_JOB_NAME: perf-budgets
-@@ -408,15 +437,15 @@ jobs:
+@@ -408,15 +441,15 @@ jobs:
          run: scripts/ci/run_and_log.sh testdb-down -- make testdb-down || true
  
        - name: Upload logs to Dash
@@ -312,7 +330,7 @@ index eb595ec44..2270d1c9d 100644
      timeout-minutes: 10
      env:
        CI_JOB_NAME: secret-history-gate
-@@ -428,12 +457,39 @@ jobs:
+@@ -428,12 +461,37 @@ jobs:
  
        - name: Scan full git history for un-allowlisted secrets
          shell: bash
@@ -334,19 +352,17 @@ index eb595ec44..2270d1c9d 100644
 +            git show "${PR_BASE_SHA}:scripts/ci/run_and_log.sh" > "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
 +            chmod 0755 "${TRUSTED_DIR}/scripts/ci/run_and_log.sh"
 +            git show "${PR_BASE_SHA}:scripts/ci/secret_scan_gate.py" > "${TRUSTED_DIR}/scripts/ci/secret_scan_gate.py"
-+            BASELINE_ARGS=()
-+            if git cat-file -e "${PR_BASE_SHA}:.secret-scan-baseline.json" 2>/dev/null; then
-+              git show "${PR_BASE_SHA}:.secret-scan-baseline.json" > "${TRUSTED_DIR}/.secret-scan-baseline.json"
-+              BASELINE_ARGS=(--baseline "${TRUSTED_DIR}/.secret-scan-baseline.json")
-+            fi
++            git show "${PR_BASE_SHA}:.secret-scan-baseline.json" > "${TRUSTED_DIR}/.secret-scan-baseline.json"
 +            "${TRUSTED_DIR}/scripts/ci/run_and_log.sh" secret-history-gate -- \
 +              python3 -I -B "${TRUSTED_DIR}/scripts/ci/secret_scan_gate.py" \
 +                --full-history \
 +                --repo "${PWD}" \
-+                ${BASELINE_ARGS[@]+"${BASELINE_ARGS[@]}"}
++                --baseline "${TRUSTED_DIR}/.secret-scan-baseline.json"
 +          else
 +            scripts/ci/run_and_log.sh secret-history-gate -- \
-+              python3 scripts/ci/secret_scan_gate.py --full-history
++              python3 -I -B scripts/ci/secret_scan_gate.py \
++                --full-history \
++                --baseline "${PWD}/.secret-scan-baseline.json"
 +          fi
  
        - name: Upload logs to Dash
@@ -355,7 +371,7 @@ index eb595ec44..2270d1c9d 100644
          shell: bash
          env:
            DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
-@@ -441,8 +497,8 @@ jobs:
+@@ -441,8 +499,8 @@ jobs:
  
    docker-build:
      needs: [secret-history-gate]
@@ -366,7 +382,7 @@ index eb595ec44..2270d1c9d 100644
      timeout-minutes: 20
      env:
        CI_JOB_NAME: docker-build
-@@ -464,48 +520,145 @@ jobs:
+@@ -464,48 +522,145 @@ jobs:
          shell: bash
          run: |
            scripts/ci/run_and_log.sh build-runtime-slim -- \
@@ -522,7 +538,7 @@ index eb595ec44..2270d1c9d 100644
      runs-on: [inferrence1]
      timeout-minutes: 20
      env:
-@@ -522,24 +675,24 @@ jobs:
+@@ -522,24 +677,24 @@ jobs:
              scripts/ci/with_ci_base.sh '
                uv sync --locked --no-build-isolation &&
                for shard in py-unit-fast py-db-tests py-kanban-api py-kanban-core; do
@@ -557,12 +573,110 @@ index eb595ec44..2270d1c9d 100644
          shell: bash
          env:
            SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-@@ -555,7 +708,7 @@ jobs:
+@@ -555,7 +710,7 @@ jobs:
          run: |
            # shellcheck disable=SC2016
            scripts/ci/run_and_log.sh coverage-cleanup -- \
 -            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}" coverage.xml kanban/web/coverage'
 +            scripts/ci/with_ci_base.sh 'rm -rf "/ci-cov/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" coverage.xml kanban/web/coverage'
+ 
+       - name: Upload logs to Dash
+         if: always()
+@@ -571,6 +726,7 @@ jobs:
+     timeout-minutes: 20
+     env:
+       CI_JOB_NAME: docker-push
++      DOCKER_CONFIG: ${{ github.workspace }}/.ci-tmp/docker-config
+     steps:
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+@@ -592,6 +748,12 @@ jobs:
+           # shellcheck disable=SC2016
+           scripts/ci/run_and_log.sh push-context -- git log -1 --format=%H%n%s
+ 
++      - name: Prepare isolated Docker config directory
++        shell: bash
++        run: |
++          mkdir -p -m 0700 -- "${DOCKER_CONFIG}"
++          chmod 0700 -- "${DOCKER_CONFIG}"
++
+       - name: Set up Docker Buildx
+         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+ 
+@@ -601,18 +763,48 @@ jobs:
+           username: ${{ secrets.DOCKERHUB_USERNAME }}
+           password: ${{ secrets.DOCKERHUB_TOKEN }}
+ 
+-      - name: Build and push Docker image
++      - name: Build and push candidate Docker image
+         id: build_push
+         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5.4.0
+         with:
+           context: .
+           push: true
+-          tags: ${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:latest
++          tags: ${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:sha-${{ github.sha }}
+           build-args: |
+             KB_GIT_COMMIT=${{ github.sha }}
+             KB_GIT_COMMIT_COUNT=${{ steps.build_meta.outputs.git_commit_count }}
+             KB_BUILD_TIMESTAMP=${{ steps.build_meta.outputs.build_timestamp }}
+ 
++      - name: Verify pushed candidate digest contains zero deploy/secrets (SEC-INFRA-006)
++        shell: bash
++        env:
++          DOCKERHUB_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
++          IMAGE_DIGEST: ${{ steps.build_push.outputs.digest }}
++        run: |
++          scripts/ci/run_and_log.sh verify-pushed-no-secrets -- \
++            docker run --rm --entrypoint /bin/sh "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}" -c 'test ! -e /opt/kanban/deploy/secrets'
++
++      - name: Trivy vulnerability gate on pushed candidate digest
++        shell: bash
++        env:
++          DOCKERHUB_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
++          IMAGE_DIGEST: ${{ steps.build_push.outputs.digest }}
++        run: |
++          scripts/ci/run_and_log.sh trivy-pushed-digest -- \
++            python3 scripts/ci/run_trivy_gate.py \
++              --standalone-image "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}"
++
++      - name: Promote verified digest to latest tag
++        shell: bash
++        env:
++          DOCKERHUB_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
++          IMAGE_DIGEST: ${{ steps.build_push.outputs.digest }}
++        run: |
++          scripts/ci/run_and_log.sh promote-latest -- \
++            docker buildx imagetools create \
++              -t "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban:latest" \
++              "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}"
++
+       - name: Sign pushed container digest with Cosign
+         shell: bash
+         env:
+@@ -623,6 +815,8 @@ jobs:
+         run: |
+           scripts/ci/run_and_log.sh cosign-sign -- \
+             python3 scripts/ci/sign_with_cosign.py \
++            --require-key \
++            --volumes-from-self \
+             --image-digest "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}"
+ 
+       - name: Sync Docker Hub README
+@@ -631,7 +825,15 @@ jobs:
+           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+           DOCKERHUB_README_TOKEN: ${{ secrets.DOCKERHUB_README_TOKEN }}
+-        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py --allow-insufficient-scope
++        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py
++
++      - name: Clean up isolated Docker config directory
++        if: always()
++        shell: bash
++        run: |
++          if [[ -n "${DOCKER_CONFIG:-}" ]]; then
++            rm -rf -- "${DOCKER_CONFIG}"
++          fi
  
        - name: Upload logs to Dash
          if: always()
@@ -624,27 +738,31 @@ index 2ec3e9797..b4a356476 100644
  ## Updating pinned actions
  
 diff --git a/scripts/ci/local_parallel_gate.py b/scripts/ci/local_parallel_gate.py
-index 63135f182..75cb8eb43 100644
+index 63135f182..440fab8c5 100644
 --- a/scripts/ci/local_parallel_gate.py
 +++ b/scripts/ci/local_parallel_gate.py
-@@ -146,6 +146,7 @@ def build_local_shards() -> tuple[GateShard, ...]:
+@@ -146,6 +146,9 @@ def build_local_shards() -> tuple[GateShard, ...]:
                  "--ignore=mcp/tests/agent",
                  "--ignore=mcp/tests/docs/test_docs_tools.py",
                  "--ignore=mcp/tests/test_ephemeral_auth.py",
++                "--ignore=mcp/tests/test_ephemeral_docs_scoping.py",
++                "--ignore=scripts/tests/test_workout_companions_security.py",
 +                "--ignore=mcp/tests/surfaces/test_manage_access_policies_lemmas.py",
                  "tests/test_workspace_layout.py",
                  "tests/unit",
                  "tests/integration",
-@@ -198,6 +199,7 @@ def build_local_shards() -> tuple[GateShard, ...]:
+@@ -198,6 +201,9 @@ def build_local_shards() -> tuple[GateShard, ...]:
                  "mcp/tests/agent",
                  "mcp/tests/docs/test_docs_tools.py",
                  "mcp/tests/test_ephemeral_auth.py",
++                "mcp/tests/test_ephemeral_docs_scoping.py",
++                "scripts/tests/test_workout_companions_security.py",
 +                "mcp/tests/surfaces/test_manage_access_policies_lemmas.py",
                  *cov_flags,
              ),
              needs_pg=True,
 diff --git a/scripts/ci/with_ci_base.sh b/scripts/ci/with_ci_base.sh
-index e63fa25cf..e326daf22 100755
+index e63fa25cf..c4ced6db7 100755
 --- a/scripts/ci/with_ci_base.sh
 +++ b/scripts/ci/with_ci_base.sh
 @@ -2,31 +2,81 @@
@@ -765,7 +883,7 @@ index e63fa25cf..e326daf22 100755
      bash -c 'exec 9>"/locks/$1" && flock -w "$2" 9 && printf "READY\n" && read -r _' \
      _ "${LOCK_NAME}" "${LOCK_TIMEOUT}" \
      < "${tmp_fifo}/in" > "${tmp_fifo}/out" &
-@@ -106,24 +161,30 @@ if ! docker image inspect "${IMAGE_TAG}" >/dev/null 2>&1; then
+@@ -106,24 +161,33 @@ if ! docker image inspect "${IMAGE_TAG}" >/dev/null 2>&1; then
    _build_ci_base_locked
  fi
  
@@ -781,12 +899,15 @@ index e63fa25cf..e326daf22 100755
 +  --read-only
 +  --cap-drop=ALL
 +  --cap-add=DAC_OVERRIDE
++  --cap-add=CHOWN
++  --cap-add=FOWNER
    --security-opt=no-new-privileges:true
 +  --pids-limit=2048
-+  --tmpfs "/tmp:rw,exec,nosuid,size=1g"
++  --tmpfs "/tmp:rw,exec,nosuid,size=2g"
 +  --tmpfs "/run:rw,nosuid,size=64m"
-+  --tmpfs "/root:rw,nosuid,size=256m"
++  --tmpfs "/root:rw,nosuid,size=1g"
 +  --tmpfs "/var/tmp:rw,nosuid,size=128m"
++  --tmpfs "/var/lib/kanban:rw,nosuid,size=512m"
 +  -v /opt/ci-venv
 +  -v /opt/ci-cache/pnpm-store
    -w "${WORKDIR_PATH}"
@@ -803,7 +924,7 @@ index e63fa25cf..e326daf22 100755
    -e UV_PROJECT_ENVIRONMENT=/opt/ci-venv
    -e UV_LINK_MODE=copy
  )
-@@ -141,7 +202,7 @@ else
+@@ -141,7 +205,7 @@ else
    )
  fi
  
@@ -812,7 +933,7 @@ index e63fa25cf..e326daf22 100755
    if [[ -n "${!_env_var:-}" ]]; then
      DOCKER_ARGS+=(-e "${_env_var}=${!_env_var}")
    fi
-@@ -157,11 +218,6 @@ CMD_ARG="$*"
+@@ -157,11 +221,6 @@ CMD_ARG="$*"
  exec docker run "${DOCKER_ARGS[@]}" "${IMAGE_TAG}" bash -c '
    workdir="$1"
    cmd_str="$2"
@@ -825,7 +946,7 @@ index e63fa25cf..e326daf22 100755
    git config --global --add safe.directory "$workdir"
    exec bash -c "$cmd_str"
 diff --git a/scripts/tests/test_ci_workflow.py b/scripts/tests/test_ci_workflow.py
-index 5f559e104..47473459e 100644
+index 5f559e104..74b29f272 100644
 --- a/scripts/tests/test_ci_workflow.py
 +++ b/scripts/tests/test_ci_workflow.py
 @@ -67,6 +67,7 @@ FORGEJO_T0_JOB_IDS = [
@@ -881,7 +1002,73 @@ index 5f559e104..47473459e 100644
      assert sonar_step["env"] == {"SONAR_TOKEN": "${{ secrets.SONAR_TOKEN }}"}
      cleanup_step = next(
          s for s in cov_job["steps"] if s.get("name") == "Cleanup shared coverage directory"
-@@ -432,11 +446,22 @@ def test_forgejo_omits_unsupported_upload_artifact(
+@@ -344,10 +358,21 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
+         "docker/login-action",
+         "docker/build-push-action",
+     ]
+-    push = next(s for s in push_job["steps"] if s.get("name") == "Build and push Docker image")
++    push = next(
++        s for s in push_job["steps"] if s.get("name") == "Build and push candidate Docker image"
++    )
+     assert push["id"] == "build_push"
+     assert push["with"]["push"] is True
+-    assert push["with"]["tags"] == "${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:latest"
++    assert (
++        push["with"]["tags"]
++        == "${{ secrets.DOCKERHUB_USERNAME }}/thumbs-up-kanban:sha-${{ github.sha }}"
++    )
++    push_run_text = _run_text(push_job)
++    assert "docker run --rm --entrypoint /bin/sh" in push_run_text
++    assert "test ! -e /opt/kanban/deploy/secrets" in push_run_text
++    assert "run_trivy_gate.py" in push_run_text
++    assert "docker buildx imagetools create" in push_run_text
++    assert "thumbs-up-kanban:latest" in push_run_text
+ 
+     cosign_step = next(
+         s for s in push_job["steps"] if s.get("name") == "Sign pushed container digest with Cosign"
+@@ -357,11 +382,15 @@ def test_forgejo_coverage_gate_and_docker_push_fanin(
+     assert cosign_step["env"]["IMAGE_DIGEST"] == "${{ steps.build_push.outputs.digest }}"
+     assert "scripts/ci/run_and_log.sh cosign-sign --" in cosign_step["run"]
+     assert "scripts/ci/sign_with_cosign.py" in cosign_step["run"]
++    assert "--require-key" in cosign_step["run"]
+     assert "--image-digest" in cosign_step["run"]
+     assert "secrets." not in cosign_step["run"]
+ 
++    sync_step = next(s for s in push_job["steps"] if s.get("name") == "Sync Docker Hub README")
++    assert "--allow-insufficient-scope" not in sync_step["run"]
++
+ 
+-def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
++def test_forgejo_release_workflow_cosign_and_security_contract() -> None:  # noqa: PLR0915
+     """Positive & Security: release.yml signs digests and SHA256SUMS.txt with strict scoping."""
+     raw = cast("dict[Any, Any]", _load(FORGEJO_RELEASE_WORKFLOW))
+     triggers = cast("dict[Any, Any]", raw.get("on", raw.get(True)))
+@@ -388,7 +417,7 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
+             assert re.search(r"@[0-9a-f]{40} # v\d+\.\d+\.\d+$", line.strip()), line
+ 
+     jobs = cast("dict[str, dict[str, Any]]", raw["jobs"])
+-    assert len(jobs) == 8
++    assert len(jobs) == 11
+     all_runs: list[str] = []
+     for name, job in jobs.items():
+         assert job["runs-on"] == ["inferrence1"], name
+@@ -418,6 +447,15 @@ def test_forgejo_release_workflow_cosign_and_security_contract() -> None:
+     assert "SHA256SUMS.txt.sigstore.json" in combined_run
+     assert "--require-key" in combined_run
+     assert "--allow-insufficient-scope" not in combined_run
++    assert ":-adamoutler" not in combined_run
++    assert "git tag -v" in combined_run
++    assert "secret_scan_gate.py" in combined_run
++    assert "python_dep_audit.py" in combined_run
++    assert "run_trivy_gate.py" in combined_run
++    assert "coverage combine --keep" in combined_run
++    assert "coverage report --fail-under=95" in combined_run
++    assert ".coverage.py-unit-fast" in combined_run
++    assert ".coverage.release-db-gate" in combined_run
+ 
+ 
+ def test_forgejo_omits_unsupported_upload_artifact(
+@@ -432,11 +470,22 @@ def test_forgejo_omits_unsupported_upload_artifact(
  def test_forgejo_dash_upload_runs_always_as_last_step(
      forgejo_jobs: dict[str, dict[str, Any]],
  ) -> None:
@@ -906,7 +1093,7 @@ index 5f559e104..47473459e 100644
          assert dash["env"] == {"DASH_TOKEN": "${{ secrets.DASH_TOKEN }}"}, name
          assert dash["run"] == f"scripts/ci/upload_dash_log.sh {name}", name
  
-@@ -451,14 +476,15 @@ def test_forgejo_shard_worker_bounds_and_db_isolation(
+@@ -451,14 +500,15 @@ def test_forgejo_shard_worker_bounds_and_db_isolation(
      assert "make testdb-up" not in fast_run
      assert "-n 2 --dist=loadscope" in fast_run
  
@@ -924,7 +1111,7 @@ index 5f559e104..47473459e 100644
          assert "--cov-branch" in run
          assert "--cov-fail-under" not in run
  
-@@ -1048,3 +1074,76 @@ def test_forgejo_license_gate_wires_python_dep_audit_and_cleanup(
+@@ -1048,3 +1098,87 @@ def test_forgejo_license_gate_wires_python_dep_audit_and_cleanup(
      cleanup_step = steps[cleanup_idx]
      assert cleanup_step["if"] == "always()"
      assert "rm -rf .ci-tmp/py-dep-audit" in str(cleanup_step["run"])
@@ -984,6 +1171,17 @@ index 5f559e104..47473459e 100644
 +    assert "--runtime-image" in docker_build_text
 +    assert "${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" in docker_build_text
 +
++    # KAN-974: secret-history-gate unconditionally extracts and passes trusted baseline.
++    secret_job_run = _run_text(forgejo_jobs["secret-history-gate"])
++    assert (
++        'git show "${PR_BASE_SHA}:.secret-scan-baseline.json" '
++        '> "${TRUSTED_DIR}/.secret-scan-baseline.json"'
++    ) in secret_job_run
++    assert '--baseline "${TRUSTED_DIR}/.secret-scan-baseline.json"' in secret_job_run
++    assert "BASELINE_ARGS" not in secret_job_run
++    assert '--baseline "${PWD}/.secret-scan-baseline.json"' in secret_job_run
++    assert forgejo_jobs["docker-build"]["needs"] == ["secret-history-gate"]
++
 +    actionlint = _load(REPO_ROOT / ".github" / "actionlint.yaml")
 +    labels = actionlint["self-hosted-runner"]["labels"]
 +    assert "inferrence1" in labels
@@ -1002,10 +1200,375 @@ index 5f559e104..47473459e 100644
 +    _, local_ignores = _split_pytest_targets_and_ignores(local_fast.cmd[idx + 1 :])
 +    assert sorted(local_ignores) == sorted(ci_ignores)
 diff --git a/scripts/tests/test_trivy_gate.py b/scripts/tests/test_trivy_gate.py
-index 2d5d2831e..012268311 100644
+index 2d5d2831e..0455bd489 100644
 --- a/scripts/tests/test_trivy_gate.py
 +++ b/scripts/tests/test_trivy_gate.py
-@@ -603,8 +603,9 @@ def test_forgejo_workflow_and_ci_docs_wire_trivy_gate_before_dash_upload() -> No
+@@ -4,6 +4,8 @@
+ 
+ from __future__ import annotations
+ 
++import errno
++import fcntl
+ import json
+ import subprocess
+ from pathlib import Path
+@@ -14,6 +16,7 @@ import yaml
+ 
+ from scripts.ci.run_trivy_gate import (
+     CONTAINER_OPENVEX_PATH,
++    HARDENED_CONTAINER_FLAGS,
+     OPENVEX_CONTEXT,
+     OPENVEX_JUSTIFICATIONS,
+     TRIVY_CACHE_VOLUME,
+@@ -23,11 +26,15 @@ from scripts.ci.run_trivy_gate import (
+     SubprocessRunner,
+     TrivyGateConfig,
+     TrivyGateError,
++    TrivyScanContext,
++    build_trivy_image_cmd,
+     main,
++    read_file_no_symlinks,
+     resolve_sandbox_mode,
+     run_trivy_gate,
+     validate_openvex_document,
+     validate_openvex_file,
++    validate_pinned_trivy_image,
+ )
+ 
+ if TYPE_CHECKING:
+@@ -61,11 +68,17 @@ def _valid_not_affected_statement(
+ ) -> dict[str, Any]:
+     return {
+         "vulnerability": {"name": "CVE-2026-0001"},
+-        "products": [{"@id": "pkg:pypi/example@1.0.0"}],
++        "products": [
++            {
++                "@id": "pkg:pypi/example@1.0.0",
++                "identifiers": {"purl": "pkg:pypi/example@1.0.0"},
++            }
++        ],
+         "status": "not_affected",
+         "justification": justification,
+         "impact_statement": "Function is gated behind disabled compile-time flag.",
+         "timestamp": "2026-12-15T01:00:00Z",
++        "expiration": "2099-01-01T00:00:00Z",
+     }
+ 
+ 
+@@ -98,9 +111,15 @@ def test_validate_openvex_accepts_all_not_affected_justifications_and_statuses()
+     statements.append(
+         {
+             "vulnerability": {"name": "CVE-2026-9999"},
+-            "products": [{"identifiers": {"purl": "pkg:npm/example@2.0.0"}}],
++            "products": [
++                {
++                    "@id": "pkg:npm/example@2.0.0",
++                    "identifiers": {"purl": "pkg:npm/example@2.0.0"},
++                }
++            ],
+             "status": "fixed",
+             "timestamp": "2026-12-15T02:00:00+00:00",
++            "expiration": "2099-01-01T00:00:00Z",
+         }
+     )
+     doc = {
+@@ -146,15 +165,24 @@ def test_run_trivy_gate_ephemeral_pr_scans_lockfiles_and_images_with_pinned_triv
+         env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr", "GITHUB_EVENT_NAME": "pull_request"},
+     )
+     assert rc == 0
+-    assert len(recorded_cmds) == 4
++    assert len(recorded_cmds) == 6
+ 
+-    # Must never mount shared Trivy BoltDB cache or /locks in ephemeral-pr mode.
+-    for cmd in recorded_cmds:
++    # Must never mount shared Trivy BoltDB cache, /locks, docker.sock, or --volumes-from in PR mode.
++    scan_cmds = [cmd for cmd in recorded_cmds if cmd[:2] == ["docker", "run"]]
++    assert len(scan_cmds) == 4
++    save_cmds = [cmd for cmd in recorded_cmds if cmd[:2] == ["docker", "save"]]
++    assert len(save_cmds) == 2
++
++    for cmd in scan_cmds:
+         joined = " ".join(cmd)
+         assert TRIVY_CACHE_VOLUME not in joined
+         assert TRIVY_LOCK_VOLUME not in joined
+         assert "/locks" not in joined
++        assert "/var/run/docker.sock" not in joined
++        assert "--volumes-from" not in cmd
+         assert "--scanners secret" not in joined
++        for hardened_flag in HARDENED_CONTAINER_FLAGS:
++            assert hardened_flag in cmd
+         assert TRIVY_IMAGE in cmd
+         assert "@sha256:" in TRIVY_IMAGE
+         for flag in (
+@@ -173,24 +201,26 @@ def test_run_trivy_gate_ephemeral_pr_scans_lockfiles_and_images_with_pinned_triv
+         host_cache_dir = Path(cache_mount.split(":", 1)[0])
+         assert host_cache_dir.is_relative_to(ws / ".ci-tmp")
+ 
+-    # Ephemeral cache directory is cleaned up after run completes.
++    # Ephemeral cache and saved tarballs are cleaned up after run completes.
+     assert not (ws / ".ci-tmp").exists()
+ 
+-    assert recorded_cmds[0][-1] == "/workspace/uv.lock"
+-    assert "fs" in recorded_cmds[0]
+-    assert recorded_cmds[1][-1] == "/workspace/pnpm-lock.yaml"
+-    assert "fs" in recorded_cmds[1]
+-    assert recorded_cmds[2][-1] == "kanban:runtime-slim-deadbeef"
+-    assert "image" in recorded_cmds[2]
+-    assert "/var/run/docker.sock:/var/run/docker.sock" in recorded_cmds[2]
+-    assert recorded_cmds[3][-1] == "kanban:standalone-deadbeef"
+-    assert "image" in recorded_cmds[3]
++    assert scan_cmds[0][-1] == "/workspace/uv.lock"
++    assert "fs" in scan_cmds[0]
++    assert scan_cmds[1][-1] == "/workspace/pnpm-lock.yaml"
++    assert "fs" in scan_cmds[1]
++    assert save_cmds[0][-1] == "kanban:runtime-slim-deadbeef"
++    assert "image" in scan_cmds[2]
++    assert "--input" in scan_cmds[2]
++    assert scan_cmds[2][-1].startswith("/scan-input/image-")
++    assert save_cmds[1][-1] == "kanban:standalone-deadbeef"
++    assert "image" in scan_cmds[3]
++    assert "--input" in scan_cmds[3]
+ 
+ 
+ def test_run_trivy_gate_trusted_push_mounts_shared_cache_and_uses_flock(
+     tmp_path: Path,
+ ) -> None:
+-    """Positive: trusted-push mounts kanban-ci-trivy-cache and refreshes DB under flock."""
++    """Positive: trusted-push mounts kanban-ci-trivy-cache and holds flock across scans."""
+     ws = _make_workspace(tmp_path)
+     lock_dir = tmp_path / "locks"
+     recorded_cmds: list[list[str]] = []
+@@ -204,9 +234,14 @@ def test_run_trivy_gate_trusted_push_mounts_shared_cache_and_uses_flock(
+     ) -> subprocess.CompletedProcess[str]:
+         _ = (cwd, env, check)
+         recorded_cmds.append(list(cmd))
+-        # Verify the lock file exists during DB refresh step.
+-        if "--download-db-only" in cmd:
+-            assert (lock_dir / "trivy-db.lock").is_file()
++        # Verify the flock is actively held during BOTH DB refresh AND every scan command.
++        lock_file = lock_dir / "trivy-db.lock"
++        assert lock_file.is_file()
++        with (
++            lock_file.open("r+", encoding="utf-8") as probe,
++            pytest.raises(BlockingIOError),
++        ):
++            fcntl.flock(probe.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+         return subprocess.CompletedProcess(list(cmd), 0, "", "")
+ 
+     cfg = TrivyGateConfig(
+@@ -224,12 +259,19 @@ def test_run_trivy_gate_trusted_push_mounts_shared_cache_and_uses_flock(
+         runner=_runner,
+     )
+     assert rc == 0
+-    assert len(recorded_cmds) == 5
++    assert len(recorded_cmds) == 7
+     assert "--download-db-only" in recorded_cmds[0]
+     assert f"{TRIVY_CACHE_VOLUME}:/root/.cache/trivy" in recorded_cmds[0]
+-    for scan_cmd in recorded_cmds[1:]:
++    for hardened_flag in HARDENED_CONTAINER_FLAGS:
++        assert hardened_flag in recorded_cmds[0]
++    scan_cmds = [cmd for cmd in recorded_cmds[1:] if cmd[:2] == ["docker", "run"]]
++    assert len(scan_cmds) == 4
++    for scan_cmd in scan_cmds:
+         assert f"{TRIVY_CACHE_VOLUME}:/root/.cache/trivy" in scan_cmd
+         assert "--skip-db-update" in scan_cmd
++        assert "/var/run/docker.sock" not in " ".join(scan_cmd)
++        for hardened_flag in HARDENED_CONTAINER_FLAGS:
++            assert hardened_flag in scan_cmd
+ 
+ 
+ class _FakeStdin:
+@@ -434,6 +476,141 @@ def test_openvex_negative_validation_cases(
+             },
+             "timestamp",
+         ),
++        (
++            {
++                **base,
++                "statements": [
++                    {k: v for k, v in _valid_not_affected_statement().items() if k != "expiration"}
++                ],
++            },
++            "expiration",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {**_valid_not_affected_statement(), "expiration": "2020-01-01T00:00:00Z"}
++                ],
++            },
++            "has expired",
++        ),
++        (
++            {**base, "expiration": "2020-01-01T00:00:00Z"},
++            "has expired",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "vulnerability": {"name": "CVE-2026-*"},
++                    }
++                ],
++            },
++            "non-wildcard",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "vulnerability": {"name": "CVE-2026-0001", "aliases": "bad"},
++                    }
++                ],
++            },
++            "aliases must be a JSON array",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "vulnerability": {"name": "CVE-2026-0001", "aliases": ["GHSA-*"]},
++                    }
++                ],
++            },
++            "non-wildcard",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "products": [
++                            {
++                                "@id": "pkg:pypi/example@1.0.0",
++                                "identifiers": {"purl": "pkg:pypi/other@1.0.0"},
++                            }
++                        ],
++                    }
++                ],
++            },
++            "must equal",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "products": [
++                            {
++                                "@id": "pkg:pypi/example",
++                                "identifiers": {"purl": "pkg:pypi/example"},
++                            }
++                        ],
++                    }
++                ],
++            },
++            "version-pinned",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "products": ["not-a-dict"],
++                    }
++                ],
++            },
++            "must be a JSON object",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        **_valid_not_affected_statement(),
++                        "products": [{"@id": "pkg:pypi/example@1.0.0"}],
++                    }
++                ],
++            },
++            "identifiers.purl",
++        ),
++        (
++            {
++                **base,
++                "statements": [
++                    {
++                        "vulnerability": {"name": "CVE-2026-0001"},
++                        "products": [
++                            {
++                                "@id": "pkg:pypi/example@1.0.0",
++                                "identifiers": {"purl": "pkg:pypi/example@1.0.0"},
++                            }
++                        ],
++                        "status": "fixed",
++                        "expiration": "2020-01-01T00:00:00Z",
++                    }
++                ],
++            },
++            "has expired",
++        ),
+     ]
+     for doc, pattern in bad_docs:
+         with pytest.raises(OpenVexValidationError, match=pattern):
+@@ -538,7 +715,7 @@ def test_trivy_nonzero_exit_propagates_immediately(tmp_path: Path) -> None:
+     ) -> subprocess.CompletedProcess[str]:
+         _ = (cwd, env, check)
+         seen_img_fail.append(list(cmd))
+-        rc = 1 if "kanban:runtime-slim-deadbeef" in cmd else 0
++        rc = 1 if cmd[:2] == ["docker", "run"] and "image" in cmd else 0
+         return subprocess.CompletedProcess(list(cmd), rc, "", "")
+ 
+     rc_img = run_trivy_gate(
+@@ -554,7 +731,37 @@ def test_trivy_nonzero_exit_propagates_immediately(tmp_path: Path) -> None:
+         runner=_fail_image,
+     )
+     assert rc_img == 1
+-    assert len(seen_img_fail) == 3
++    assert len(seen_img_fail) == 4  # 2 fs + 1 docker save + 1 trivy image
++
++    # 2b. Failure during docker save propagates immediately without running trivy image.
++    seen_save_fail: list[list[str]] = []
++
++    def _fail_save(
++        cmd: Sequence[str],
++        *,
++        cwd: Path,
++        env: Mapping[str, str],
++        check: bool = False,
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (cwd, env, check)
++        seen_save_fail.append(list(cmd))
++        rc = 3 if cmd[:2] == ["docker", "save"] else 0
++        return subprocess.CompletedProcess(list(cmd), rc, "", "save failed")
++
++    rc_save = run_trivy_gate(
++        TrivyGateConfig(
++            repo_root=ws,
++            openvex_path=ws / "security" / "openvex.json",
++            trivy_image=TRIVY_IMAGE,
++            sandbox_mode="ephemeral-pr",
++            lockfiles=(),
++            images=("kanban:runtime-slim-deadbeef",),
++        ),
++        env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
++        runner=_fail_save,
++    )
++    assert rc_save == 3
++    assert len(seen_save_fail) == 1
+ 
+     # 3. Failure during trusted-push DB refresh propagates immediately without running scans.
+     seen_db_fail: list[list[str]] = []
+@@ -603,8 +810,9 @@ def test_forgejo_workflow_and_ci_docs_wire_trivy_gate_before_dash_upload() -> No
      trivy_run = str(steps[trivy_idx]["run"])
      assert "scripts/ci/run_and_log.sh trivy-vuln-gate --" in trivy_run
      assert "python3 scripts/ci/run_trivy_gate.py" in trivy_run
@@ -1017,12 +1580,289 @@ index 2d5d2831e..012268311 100644
  
      doc_text = CI_DOC.read_text(encoding="utf-8")
      for token in (
+@@ -662,15 +870,16 @@ def test_run_trivy_gate_volumes_from_in_dind_ci(
+         runner=_record_into(trusted_cmds),
+     )
+     assert rc_trusted == 0
+-    assert len(trusted_cmds) == 3
++    assert len(trusted_cmds) == 4  # db refresh + fs + docker save + image
+     fs_cmd = trusted_cmds[1]
+     assert "--volumes-from" in fs_cmd
+-    assert "runner-ctr-1" in fs_cmd
++    assert "runner-ctr-1:ro" in fs_cmd
+     assert str(ws.resolve()) in fs_cmd
+     assert f"{ws.resolve()}/security/openvex.json" in fs_cmd
+     assert fs_cmd[-1] == f"{ws.resolve()}/uv.lock"
+     assert f"{TRIVY_CACHE_VOLUME}:/root/.cache/trivy" in fs_cmd
+ 
++    # PR / ephemeral-pr mode MUST drop --volumes-from even if CI=true and override=True.
+     ephemeral_cmds: list[list[str]] = []
+     rc_ephemeral = run_trivy_gate(
+         TrivyGateConfig(
+@@ -688,6 +897,254 @@ def test_run_trivy_gate_volumes_from_in_dind_ci(
+     assert rc_ephemeral == 0
+     assert len(ephemeral_cmds) == 1
+     eph_cmd = ephemeral_cmds[0]
+-    assert "--volumes-from" in eph_cmd
+-    assert "--cache-dir" in eph_cmd
+-    assert not any(arg.endswith(":/root/.cache/trivy") for arg in eph_cmd)
++    assert "--volumes-from" not in eph_cmd
++    assert any(arg.endswith(":/root/.cache/trivy") for arg in eph_cmd)
++
++    # Direct build_trivy_image_cmd without tarball mounts docker.sock read-only.
++    sock_cmd = build_trivy_image_cmd(
++        target_image="kanban:runtime-slim-abc",
++        ctx=TrivyScanContext(
++            repo_root=ws, trivy_image=TRIVY_IMAGE, cache_source=TRIVY_CACHE_VOLUME
++        ),
++    )
++    assert "/var/run/docker.sock:/var/run/docker.sock:ro" in sock_cmd
++
++
++def test_trivy_image_pin_ci_override_symlinks_pr_base_ref_and_lock_timeout(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Security: enforce registry pin, CI override block, symlinks, PR_BASE_SHA, and timeout."""
++    ws = _make_workspace(tmp_path)
++
++    # Wrong registry/repo prefix rejected even with valid 64-hex sha256 digest.
++    fake_digest = "a" * 64
++    with pytest.raises(TrivyGateError, match=r"ghcr\.io/aquasecurity/trivy"):
++        validate_pinned_trivy_image(f"evil.example/trivy@sha256:{fake_digest}")
++
++    # Valid registry prefix with different digest rejected in CI.
++    other_trivy = f"ghcr.io/aquasecurity/trivy@sha256:{fake_digest}"
++    assert validate_pinned_trivy_image(other_trivy, env={}) == other_trivy
++    with pytest.raises(TrivyGateError, match="forbidden in CI"):
++        validate_pinned_trivy_image(other_trivy, env={"CI": "true"})
++    with pytest.raises(TrivyGateError, match="forbidden in CI"):
++        validate_pinned_trivy_image(other_trivy, env={"GITHUB_ACTIONS": "true"})
++
++    # Symlink on uv.lock and parent dir of openvex.json rejected.
++    real_lock = tmp_path / "real.lock"
++    real_lock.write_text("version = 1\n", encoding="utf-8")
++    (ws / "uv.lock").unlink()
++    (ws / "uv.lock").symlink_to(real_lock)
++    assert (
++        main(
++            ["--repo-root", str(ws)],
++            env={"CI_RUNNER_SANDBOX_MODE": "ephemeral-pr"},
++        )
++        == 1
++    )
++    (ws / "uv.lock").unlink()
++    (ws / "uv.lock").write_text("version = 1\n", encoding="utf-8")
++
++    sym_vex = ws / "security" / "sym.json"
++    sym_vex.symlink_to(ws / "security" / "openvex.json")
++    with pytest.raises(OpenVexValidationError, match="symlink"):
++        validate_openvex_file(sym_vex, repo_root=ws)
++
++    # Non-contained path rejected in read_file_no_symlinks (repo_root=None works on real file).
++    assert read_file_no_symlinks(real_lock, label="lock") == b"version = 1\n"
++    sym_outside = tmp_path / "sym_outside.lock"
++    sym_outside.symlink_to(real_lock)
++    with pytest.raises(ValueError, match="symlink"):
++        read_file_no_symlinks(sym_outside, label="lock")
++
++    # CI=true pull_request without --openvex or PR_BASE_SHA fails closed.
++    assert (
++        main(
++            ["--repo-root", str(ws)],
++            env={"CI": "true", "GITHUB_EVENT_NAME": "pull_request"},
++        )
++        == 1
++    )
++
++    # Invalid PR_BASE_SHA fails closed.
++    assert (
++        main(
++            ["--repo-root", str(ws)],
++            env={"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": "not-a-sha"},
++        )
++        == 1
++    )
++
++    # Valid PR_BASE_SHA loads security/openvex.json from git show.
++    vex_bytes = (ws / "security" / "openvex.json").read_bytes()
++    monkeypatch.setattr(
++        "scripts.ci.run_trivy_gate.subprocess.run",
++        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, stdout=vex_bytes, stderr=b""),
++    )
++    assert (
++        main(
++            ["--repo-root", str(ws), "--validate-openvex"],
++            env={"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": "a" * 40},
++        )
++        == 0
++    )
++
++    # Local fcntl.flock timeout raises TrivyGateError.
++    lock_dir = tmp_path / "busy_locks"
++    lock_dir.mkdir()
++    lock_file = lock_dir / "trivy-db.lock"
++    lock_file.write_text("", encoding="utf-8")
++    with lock_file.open("r+", encoding="utf-8") as holder:
++        fcntl.flock(holder.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
++        cfg = TrivyGateConfig(
++            repo_root=ws,
++            openvex_path=ws / "security" / "openvex.json",
++            trivy_image=TRIVY_IMAGE,
++            sandbox_mode="trusted-push",
++            lockfiles=("uv.lock",),
++            images=(),
++            lock_dir=lock_dir,
++            lock_timeout_seconds=1,
++        )
++        with pytest.raises(TrivyGateError, match="Timed out acquiring"):
++            run_trivy_gate(
++                cfg,
++                env={"CI_RUNNER_SANDBOX_MODE": "trusted-push"},
++                runner=lambda cmd, **_kw: subprocess.CompletedProcess(list(cmd), 0, "", ""),
++            )
++        fcntl.flock(holder.fileno(), fcntl.LOCK_UN)
++
++    # lock_timeout_seconds < 1 fails closed.
++    with pytest.raises(TrivyGateError, match="lock_timeout_seconds"):
++        run_trivy_gate(
++            TrivyGateConfig(
++                repo_root=ws,
++                openvex_path=ws / "security" / "openvex.json",
++                trivy_image=TRIVY_IMAGE,
++                sandbox_mode="trusted-push",
++                lockfiles=("uv.lock",),
++                images=(),
++                lock_dir=lock_dir,
++                lock_timeout_seconds=0,
++            ),
++            env={"CI_RUNNER_SANDBOX_MODE": "trusted-push"},
++            runner=lambda cmd, **_kw: subprocess.CompletedProcess(list(cmd), 0, "", ""),
++        )
++
++
++def test_trivy_edge_error_branches(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Boundary: cover remaining fail-closed branches in run_trivy_gate."""
++    ws = _make_workspace(tmp_path)
++
++    # Non-regular file (directory) rejected by read_file_no_symlinks and validate_lockfile_rel.
++    with pytest.raises(ValueError, match="regular file"):
++        read_file_no_symlinks(ws / "security", repo_root=ws, label="dir")
++    (ws / "dir.lock").mkdir()
++    assert main(["--repo-root", str(ws), "--lockfile", "dir.lock"], env={}) == 1
++
++    # Non-dict vulnerability fails OpenVEX validation.
++    with pytest.raises(OpenVexValidationError, match=r"vulnerability\.name"):
++        validate_openvex_document(
++            {
++                "@context": OPENVEX_CONTEXT,
++                "author": "Security",
++                "version": 1,
++                "statements": [{**_valid_not_affected_statement(), "vulnerability": "bad"}],
++            }
++        )
++
++    # os.open ELOOP / ENOENT handling in read_file_no_symlinks.
++    real_file = ws / "security" / "openvex.json"
++    with monkeypatch.context() as mp:
++        mp.setattr(
++            "scripts.ci.run_trivy_gate.os.open",
++            lambda *_a, **_kw: (_ for _ in ()).throw(OSError(errno.ELOOP, "symlink loop")),
++        )
++        with pytest.raises(ValueError, match="symlink"):
++            read_file_no_symlinks(real_file, repo_root=ws, label="vex")
++    with monkeypatch.context() as mp:
++        mp.setattr(
++            "scripts.ci.run_trivy_gate.os.open",
++            lambda *_a, **_kw: (_ for _ in ()).throw(OSError(errno.ENOENT, "gone")),
++        )
++        with pytest.raises(FileNotFoundError, match="not found"):
++            read_file_no_symlinks(real_file, repo_root=ws, label="vex")
++
++    # git missing and git show failure on PR_BASE_SHA.
++    with monkeypatch.context() as mp:
++        mp.setattr("scripts.ci.run_trivy_gate.shutil.which", lambda _name: None)
++        assert (
++            main(
++                ["--repo-root", str(ws)],
++                env={"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": "a" * 40},
++            )
++            == 1
++        )
++    with monkeypatch.context() as mp:
++        mp.setattr(
++            "scripts.ci.run_trivy_gate.subprocess.run",
++            lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 128, stdout=b"", stderr=b"missing"),
++        )
++        assert (
++            main(
++                ["--repo-root", str(ws)],
++                env={"GITHUB_EVENT_NAME": "pull_request", "PR_BASE_SHA": "a" * 40},
++            )
++            == 1
++        )
++
++    # CI_LOCK_DIR env var and volumes_from override in trusted-push.
++    env_lock_dir = tmp_path / "env_locks"
++    assert (
++        run_trivy_gate(
++            TrivyGateConfig(
++                repo_root=ws,
++                openvex_path=ws / "security" / "openvex.json",
++                trivy_image=TRIVY_IMAGE,
++                sandbox_mode="trusted-push",
++                lockfiles=("uv.lock",),
++                images=(),
++                use_volumes_from=False,
++            ),
++            env={"CI_RUNNER_SANDBOX_MODE": "trusted-push", "CI_LOCK_DIR": str(env_lock_dir)},
++            runner=lambda cmd, **_kw: subprocess.CompletedProcess(list(cmd), 0, "", ""),
++        )
++        == 0
++    )
++    assert (env_lock_dir / "trivy-db.lock").is_file()
++
++    # build_trivy_image_cmd with tarball and volumes_from=True passes direct path.
++    tar_path = ws / ".ci-tmp" / "image-0.tar"
++    vf_img_cmd = build_trivy_image_cmd(
++        target_image="kanban:runtime-slim-abc",
++        ctx=TrivyScanContext(
++            repo_root=ws,
++            trivy_image=TRIVY_IMAGE,
++            cache_source=TRIVY_CACHE_VOLUME,
++            use_volumes_from=True,
++        ),
++        input_tar_path=tar_path,
++    )
++    assert "--input" in vf_img_cmd
++    assert str(tar_path) in vf_img_cmd
++    assert "/var/run/docker.sock" not in " ".join(vf_img_cmd)
++
++    # _container_openvex_flag rejects escaped openvex_path inside run_trivy_gate.
++    outside_vex = tmp_path / "escaped.json"
++    outside_vex.write_text((ws / "security" / "openvex.json").read_text(), encoding="utf-8")
++    with pytest.raises((OpenVexValidationError, TrivyGateError), match="inside repo"):
++        run_trivy_gate(
++            TrivyGateConfig(
++                repo_root=ws,
++                openvex_path=outside_vex,
++                trivy_image=TRIVY_IMAGE,
++                sandbox_mode="ephemeral-pr",
++                lockfiles=(),
++                images=(),
++            ),
++            env={},
++            runner=lambda cmd, **_kw: subprocess.CompletedProcess(list(cmd), 0, "", ""),
++        )
 diff --git a/scripts/tests/test_with_ci_base.py b/scripts/tests/test_with_ci_base.py
 new file mode 100644
-index 000000000..2735547ba
+index 000000000..2cf240ed8
 --- /dev/null
 +++ b/scripts/tests/test_with_ci_base.py
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,326 @@
 +# Copyright 2026 Kanban Platform Contributors
 +# Apache-2.0 License. See LICENSE for details.
 +"""Security and hardening regression tests for scripts/ci/with_ci_base.sh (KAN-972)."""
@@ -1293,12 +2133,15 @@ index 000000000..2735547ba
 +        "--read-only",
 +        "--cap-drop=ALL",
 +        "--cap-add=DAC_OVERRIDE",
++        "--cap-add=CHOWN",
++        "--cap-add=FOWNER",
 +        "--security-opt=no-new-privileges:true",
 +        "--pids-limit=2048",
-+        "--tmpfs /tmp:rw,exec,nosuid,size=1g",
++        "--tmpfs /tmp:rw,exec,nosuid,size=2g",
 +        "--tmpfs /run:rw,nosuid,size=64m",
-+        "--tmpfs /root:rw,nosuid,size=256m",
++        "--tmpfs /root:rw,nosuid,size=1g",
 +        "--tmpfs /var/tmp:rw,nosuid,size=128m",
++        "--tmpfs /var/lib/kanban:rw,nosuid,size=512m",
 +        "-v /opt/ci-venv",
 +        "-v /opt/ci-cache/pnpm-store",
 +        "-e GITHUB_RUN_ID=42",
