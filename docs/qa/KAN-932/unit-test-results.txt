@@ -1,9 +1,9 @@
-=== pnpm exec vitest run (KAN-932 focused + coverage) ===
+=== pnpm --dir kanban/web exec vitest run (KAN-932 focused + coverage) ===
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan932-56ae8c0f/kanban/web
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan932-r3-cfdb3753/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/drawer-rail/StatePriorityRows.test.tsx (7 tests) 357ms
+ ✓ src/features/drawer-rail/StatePriorityRows.test.tsx (7 tests) 289ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -106,11 +106,7 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2467ms
-   ✓ AssigneesRow (18)
-     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 493ms
-     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 431ms
- ✓ src/features/drawer-rail/PropertiesRail.test.tsx (33 tests) 2104ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx (36 tests) 1841ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
@@ -121,6 +117,10 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
+ ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2281ms
+   ✓ AssigneesRow (18)
+     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 466ms
+     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 363ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
@@ -481,27 +481,54 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > security: cached issues list placeholderData without capabilities fails closed until full payload loads
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer/IssueSurface.test.tsx (68 tests) 6146ms
-   ✓ IssueSurface (68)
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > dismisses idempotently on primary pointerdown + click outside with <6px movement
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > switches ?peek= to a second .board-card without calling onClose or leaving the old drawer stuck
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > switches ?peek= to a second .board-card without calling onClose or leaving the old drawer stuck
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > respects unsaved description edit guard on outside click
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > stays open on whitespace click in mode="full" and mode="split"
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > stays open on whitespace click in mode="full" and mode="split"
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Peek Drawer Outside-Click Dismiss (KAN-985) > resets hasOutsideDismissedRef when reopening peek for the same issueKey after whitespace dismiss
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+ ✓ src/features/drawer/IssueSurface.test.tsx (77 tests) 5319ms
+   ✓ IssueSurface (77)
      ✓ Live Persistence & Backend Normalization (KANBA-165) (20)
-       ✓ handles Reload Latest and Overwrite actions on conflict banner 367ms
-       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 475ms
-       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 373ms
+       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 410ms
+       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 335ms
      ✓ getIssueAttachments helper and split-section-attachments (12)
-       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 664ms
+       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 577ms
 
  Test Files  4 passed (4)
-      Tests  126 passed (126)
-   Start at  19:19:24
-   Duration  8.08s (tests 68%, environment 20%, import 9%, transform 2%, worker 1%)
+      Tests  138 passed (138)
+   Start at  04:26:50
+   Duration  7.02s (tests 68%, environment 20%, import 9%, transform 3%, worker 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |   99.12 |    95.71 |    98.9 |   99.37 |                   
- AssigneesRow.tsx  |     100 |    98.26 |     100 |     100 | 109,215           
- ...ertiesRail.tsx |   98.61 |    94.05 |   98.27 |   98.97 | 462,731           
+All files          |   99.42 |    97.16 |    98.9 |   99.37 |                   
+ AssigneesRow.tsx  |     100 |    98.31 |     100 |     100 | 109,218           
+ ...ertiesRail.tsx |   99.07 |    96.26 |   98.27 |   98.97 | 462,731           
  ...iorityRows.tsx |     100 |      100 |     100 |     100 |                   
 -------------------|---------|----------|---------|---------|-------------------
 EXIT=0

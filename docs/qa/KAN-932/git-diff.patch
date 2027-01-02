@@ -1,39 +1,39 @@
-diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.css b/kanban/web/src/features/drawer-rail/PropertiesRail.css
-index d855c8f4a..13cf05e2d 100644
---- a/kanban/web/src/features/drawer-rail/PropertiesRail.css
-+++ b/kanban/web/src/features/drawer-rail/PropertiesRail.css
-@@ -108,6 +108,18 @@
-   text-overflow: ellipsis;
- }
- 
-+/* Give long cycle labels and assignee chips full rail width on narrow 320px rail */
-+.prop-row[data-prop="cycle"],
-+.prop-row[data-prop="assignees"] {
-+  grid-template-columns: minmax(0, 1fr);
-+  row-gap: 4px;
-+}
-+
-+.prop-row[data-prop="cycle"] .prop-row__value,
-+.prop-row[data-prop="assignees"] .prop-row__value {
-+  min-height: 30px;
-+}
-+
- .prop-row[data-prop="priority"] .prop-row__select {
-   width: auto;
-   flex: 1 1 0;
 diff --git a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
-index 58330dd26..d28571937 100644
+index 51e1f24a4..4f2c421e7 100644
 --- a/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
 +++ b/kanban/web/src/features/drawer-rail/PropertiesRail.test.tsx
-@@ -1269,6 +1269,11 @@ describe('PropertiesRail', () => {
- 
-       const pillIconBlock = /\.assignee-pill\s*>\s*:not\(\.assignee-pill__text\)\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
-       expect(pillIconBlock).toContain('flex-shrink: 0;');
-+
-+      const fullWidthRowBlock =
-+        /\.prop-row\[data-prop="cycle"\],\s*\.prop-row\[data-prop="assignees"\]\s*\{[^}]*\}/s.exec(css)?.[0] ?? '';
-+      expect(fullWidthRowBlock).toContain('grid-template-columns: minmax(0, 1fr);');
-+      expect(fullWidthRowBlock).toContain('row-gap: 4px;');
+@@ -1337,4 +1337,34 @@ describe('PropertiesRail', () => {
+       expect(parentRow?.textContent).toContain('None');
      });
- 
-     it('renders long email-as-handle assignee and State cell without duplicate badge inside PropertiesRail', async () => {
+   });
++
++  describe('PropertiesRail fallback branches (KAN-932 r3)', () => {
++    it('formats read-only priority slug, cycle zero completed count, and dev link variants safely', async () => {
++      vi.mocked(railApi.fetchProjectPriorities).mockResolvedValue([]);
++      vi.mocked(railApi.fetchProjectCycles).mockResolvedValue([
++        { id: 'c-zero', name: 'Sprint Zero', status: 'active', issue_count: 5 },
++      ]);
++      const fallbackIssue = {
++        ...mockIssue,
++        capabilities: ['VIEW'],
++        editable_fields: [],
++        priority: { slug: 'custom-slug', sort_order: 1 },
++        cycle_id: 'c-zero',
++        cycle: { id: 'c-zero', name: 'Sprint Zero', status: 'active', issue_count: 5 },
++        links: [
++          null,
++          { id: 'l-pr', link_type: 'pr', link_state: 'active', label: 'PR #12' },
++          { id: 'l-dev', link_type: 'development', link_state: 'active', label: 'commit abc' },
++        ],
++      } as unknown as IssueDetail;
++
++      render(<PropertiesRail issue={fallbackIssue} projectMetadata={mockMetadata} />);
++
++      await waitFor(() => {
++        expect(screen.getByTestId('prop-cycle-readonly').textContent).toContain('(0/5)');
++      });
++      expect(screen.getByTestId('prop-priority-readonly').textContent).toBe('custom-slug');
++      expect(screen.getByTestId('advanced-active-badge').textContent).toBe('2 custom settings active');
++    });
++  });
+ });
