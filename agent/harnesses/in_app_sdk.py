@@ -717,15 +717,20 @@ def _normalize_and_validate_verdict(
 
 
 _LINE_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r":L?\d+(?:-L?\d+)?$")
+_DOD_STATUS_WORDS: Final[str] = r"(?:FAIL(?:ED)?|UNVERIFIED|NEEDS[ _]WORK|MISSING)"
 _DOD_FAIL_MARKER_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?i)(?:"
-    r"(?:^|[\s:\(\[])(?:FAIL(?:ED)?|UNVERIFIED|NEEDS[ _]WORK)(?![A-Za-z0-9_-])(?:$|[\s:\)\],.!;-])"
-    r"|(?:^\s*MISSING\s*(?:$|[:|\-]))"
-    r"|(?:\[\s*MISSING\s*\])"
-    r"|(?:\(\s*MISSING\s*\))"
-    r"|(?:\bSTATUS\s*:\s*MISSING\s*(?:$|[:|\-\(\.\!;]))"
-    r"|(?:(?:[:|]|->|=>|\s-\s)\s*MISSING(?:\s*[.!]*\s*$|\s+-\s))"
-    r")"
+    rf"(?:"
+    rf"(?i:^\s*{_DOD_STATUS_WORDS}(?![A-Za-z0-9_-])\s*(?:$|[:|\-\(]))"
+    rf"|(?i:\[\s*{_DOD_STATUS_WORDS}\s*\])"
+    rf"|(?i:\(\s*{_DOD_STATUS_WORDS}\s*\))"
+    rf"|(?i:\bSTATUS\s*:\s*{_DOD_STATUS_WORDS}(?![A-Za-z0-9_-])\s*(?:$|[:|\-\(\.\!;]))"
+    rf"|(?i:(?:[:|]|->|=>|\s-\s)\s*{_DOD_STATUS_WORDS}(?![A-Za-z0-9_-])(?:\s+-\s|\s*(?:$|[.!|;:\(])))"
+    rf"|(?:^|[\s:\(\[])(?<!\b0\s)(?<!\b[Zz][Ee][Rr][Oo]\s)"
+    rf"(?:FAIL(?:ED)?|UNVERIFIED|NEEDS[ _]WORK)(?![A-Za-z0-9_-])(?:$|[\s:\)\],.!;-])"
+    rf"|(?i:\b[1-9]\d*\s+fail(?:ed)?(?![A-Za-z0-9_-])"
+    rf"(?:\s+-\s|\s*(?:$|[.,;:()\]])"
+    rf"|\s+(?:in|tests?|checks?|cases?|specs?|assertions?|files?|suites?|runs?|screenshots?|migrations?|builds?|jobs?|probes?|endpoints?)\b))"
+    rf")"
 )
 _RASTER_SCREENSHOT_RE: Final[re.Pattern[str]] = re.compile(
     r"(?i)^docs/qa/[^/]+/screenshots/.+\.(?:png|jpe?g|webp)$"
