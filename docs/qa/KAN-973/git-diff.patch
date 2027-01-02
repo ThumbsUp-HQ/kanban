@@ -508,6 +508,122 @@ index 7d03ebfbb..476b25f64 100644
                --json-out .release-plan.json
  
        - name: Build deterministic SBOM, OpenAPI, Compose bundle, and SHA256SUMS.txt
+diff --git a/kanban/tests/ci/test_github_workflows.py b/kanban/tests/ci/test_github_workflows.py
+index 998dc0dad..a782c12ae 100644
+--- a/kanban/tests/ci/test_github_workflows.py
++++ b/kanban/tests/ci/test_github_workflows.py
+@@ -18,7 +18,10 @@ from __future__ import annotations
+ 
+ import os
+ import re
++import signal
++import stat
+ import subprocess
++import time
+ from pathlib import Path
+ from typing import Any, cast
+ 
+@@ -235,11 +238,98 @@ def test_dash_upload_graceful_fallback(
+         f"upload_dash_log.sh must exit 0 on missing/empty tokens, got {result.returncode}.\n"
+         f"stdout: {result.stdout}\nstderr: {result.stderr}"
+     )
+-    assert expected_notice in result.stdout, (
+-        f"Expected notice '{expected_notice}' in stdout, got:\n{result.stdout}"
++    assert result.stdout.strip() == expected_notice, (
++        f"Expected exact notice '{expected_notice}' in stdout, got:\n{result.stdout!r}"
+     )
+ 
+ 
++def test_dash_upload_sigterm_cleans_up_tmpdir(tmp_path: Path) -> None:
++    """Behavioral: SIGTERM during an in-flight curl removes all temp files from TMPDIR."""
++    assert UPLOAD_DASH_SCRIPT.is_file(), f"Script not found at {UPLOAD_DASH_SCRIPT}"
++
++    iso_tmp = tmp_path / "tmpdir"
++    iso_tmp.mkdir(mode=0o700)
++    marker_dir = tmp_path / "marker"
++    marker_dir.mkdir(mode=0o700)
++    ready_file = marker_dir / "curl-ready"
++    log_dir = tmp_path / "logs"
++    log_dir.mkdir(mode=0o700)
++    (log_dir / "step.log").write_text("sample log line\n", encoding="utf-8")
++    (log_dir / "step.exit").write_text("0\n", encoding="utf-8")
++    lock_dir = tmp_path / "locks"
++    lock_dir.mkdir(mode=0o700)
++    bin_dir = tmp_path / "bin"
++    bin_dir.mkdir(mode=0o700)
++
++    stub_curl = bin_dir / "curl"
++    stub_curl.write_text(
++        "#!/usr/bin/env bash\n"
++        "trap 'exit 143' TERM\n"
++        f": > {str(ready_file)!r}\n"
++        "while true; do sleep 0.2; done\n",
++        encoding="utf-8",
++    )
++    stub_curl.chmod(stub_curl.stat().st_mode | stat.S_IXUSR)
++
++    runtime_token = "tok-" + "sigterm-test-value"
++    env = {
++        "PATH": f"{bin_dir}:/usr/bin:/bin:/usr/local/bin",
++        "TMPDIR": str(iso_tmp),
++        "CI_LOG_DIR": str(log_dir),
++        "CI_LOCK_DIR": str(lock_dir),
++        "CI_IGNORE_DEFAULT_LOCKS": "1",
++        "DASH_TOKEN": runtime_token,
++        "DASH_ENDPOINT": "http://127.0.0.1:19999",
++    }
++
++    proc = subprocess.Popen(
++        ["bash", str(UPLOAD_DASH_SCRIPT), "lint-type"],
++        env=env,
++        stdout=subprocess.PIPE,
++        stderr=subprocess.PIPE,
++        text=True,
++        start_new_session=True,
++    )
++    try:
++        deadline = time.monotonic() + 10.0
++        while not ready_file.exists():
++            if proc.poll() is not None:
++                stdout, stderr = proc.communicate(timeout=2)
++                pytest.fail(
++                    f"upload_dash_log.sh exited early ({proc.returncode}): "
++                    f"stdout={stdout!r} stderr={stderr!r}"
++                )
++            if time.monotonic() > deadline:
++                pytest.fail("Timed out waiting for stubbed curl ready marker")
++            time.sleep(0.05)
++
++        inflight_entries = list(iso_tmp.iterdir())
++        assert len(inflight_entries) >= 4, (
++            f"Expected body, get, curl_cfg, and http_code temp files in TMPDIR while curl blocked, "
++            f"found: {inflight_entries}"
++        )
++        bearer_cfg_files = [
++            p
++            for p in inflight_entries
++            if p.is_file() and f"Authorization: Bearer {runtime_token}" in p.read_text("utf-8")
++        ]
++        assert len(bearer_cfg_files) == 1, (
++            f"Expected curl_cfg containing Bearer token in TMPDIR, found: {bearer_cfg_files}"
++        )
++
++        # Send SIGTERM solely to the shell PID (not killpg) to verify immediate trap delivery.
++        proc.terminate()
++        proc.communicate(timeout=10)
++    finally:
++        if proc.poll() is None:
++            os.killpg(proc.pid, signal.SIGKILL)
++            proc.communicate(timeout=5)
++
++    assert proc.returncode == 143, f"Expected exit 143 from TERM trap, got {proc.returncode}"
++    residual = list(iso_tmp.iterdir())
++    assert residual == [], f"Residual temp files left in TMPDIR after SIGTERM: {residual}"
++
++
+ def test_zero_private_network_leaks() -> None:
+     """Scans all files under .github/ and asserts zero occurrences of RFC 1918 private IPs."""
+     assert GITHUB_DIR.is_dir(), f".github directory not found at {GITHUB_DIR}"
 diff --git a/scripts/ci/run_and_log.sh b/scripts/ci/run_and_log.sh
 index 8b2a66636..188bfd4c0 100755
 --- a/scripts/ci/run_and_log.sh
@@ -692,10 +808,10 @@ index 8b2a66636..188bfd4c0 100755
 +fi
  exit "$rc"
 diff --git a/scripts/ci/upload_dash_log.sh b/scripts/ci/upload_dash_log.sh
-index 0c3a35c24..2fad0d3d7 100755
+index 0c3a35c24..bfd277875 100755
 --- a/scripts/ci/upload_dash_log.sh
 +++ b/scripts/ci/upload_dash_log.sh
-@@ -12,15 +12,104 @@
+@@ -12,15 +12,126 @@
  #   CI_LOG_DIR      Log dir to read (default ci-logs/<job-name>).
  #   CI_LOCK_DIR     Optional lock directory override (defaults to /locks if present,
  #                   else docker volume `-v kanban-ci-locks:/locks` in CI, else TMPDIR).
@@ -718,14 +834,32 @@ index 0c3a35c24..2fad0d3d7 100755
 +_DASH_BODY_FILE=""
 +_DASH_GET_FILE=""
 +_DASH_CURL_CFG=""
++_DASH_HTTP_CODE_FILE=""
 +_DASH_TMP_FIFO=""
++_DASH_CURL_PID=""
++_DASH_LOCK_PID=""
 +_DASH_LOCK_FD_OPEN=0
++_DASH_LOCK_FD9_OPEN=0
 +_DASH_MAX_EXISTING_BYTES=16777216
 +
 +_cleanup_dash_temp() {
++  if [[ -n "${_DASH_CURL_PID}" ]]; then
++    kill -TERM "${_DASH_CURL_PID}" 2>/dev/null || true
++    wait "${_DASH_CURL_PID}" 2>/dev/null || true
++    _DASH_CURL_PID=""
++  fi
++  if [[ -n "${_DASH_LOCK_PID}" ]]; then
++    kill -TERM "${_DASH_LOCK_PID}" 2>/dev/null || true
++    wait "${_DASH_LOCK_PID}" 2>/dev/null || true
++    _DASH_LOCK_PID=""
++  fi
 +  if [[ "${_DASH_LOCK_FD_OPEN}" -eq 1 ]]; then
 +    exec 8>&- 2>/dev/null || true
 +    _DASH_LOCK_FD_OPEN=0
++  fi
++  if [[ "${_DASH_LOCK_FD9_OPEN}" -eq 1 ]]; then
++    exec 9>&- 2>/dev/null || true
++    _DASH_LOCK_FD9_OPEN=0
 +  fi
 +  if [[ -n "${_DASH_BODY_FILE}" ]]; then
 +    rm -f -- "${_DASH_BODY_FILE}"
@@ -738,6 +872,10 @@ index 0c3a35c24..2fad0d3d7 100755
 +  if [[ -n "${_DASH_CURL_CFG}" ]]; then
 +    rm -f -- "${_DASH_CURL_CFG}"
 +    _DASH_CURL_CFG=""
++  fi
++  if [[ -n "${_DASH_HTTP_CODE_FILE}" ]]; then
++    rm -f -- "${_DASH_HTTP_CODE_FILE}"
++    _DASH_HTTP_CODE_FILE=""
 +  fi
 +  if [[ -n "${_DASH_TMP_FIFO}" ]]; then
 +    rm -rf -- "${_DASH_TMP_FIFO}"
@@ -801,7 +939,16 @@ index 0c3a35c24..2fad0d3d7 100755
  job="${1:-}"
  if ! [[ "$job" =~ ^[a-z0-9-]+$ ]]; then
    echo "upload_dash_log.sh: invalid job name (must match ^[a-z0-9-]+\$)" >&2
-@@ -52,8 +141,21 @@ if ! [[ "$workflow_id" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+@@ -30,7 +141,7 @@ fi
+ DASH_ENDPOINT="${DASH_ENDPOINT:-${DASH_URL:-https://dash.hackedyour.info}}"
+ 
+ if [[ -z "${DASH_TOKEN:-}" ]] || [[ -z "${DASH_ENDPOINT:-}" ]]; then
+-  echo "Notice: DASH_TOKEN missing - Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload"
++  echo "Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload"
+   exit 0
+ fi
+ 
+@@ -52,8 +163,21 @@ if ! [[ "$workflow_id" =~ ^[a-zA-Z0-9._-]+$ ]]; then
  fi
  
  log_dir="${CI_LOG_DIR:-ci-logs/$job}"
@@ -824,7 +971,7 @@ index 0c3a35c24..2fad0d3d7 100755
  if [[ "${#logs[@]}" -eq 0 ]]; then
    echo "Notice: no $log_dir/*.log files to upload"
    exit 0
-@@ -68,16 +170,83 @@ fi
+@@ -68,16 +192,83 @@ fi
  
  lock_name="dash-upload-${safe_sha}.lock"
  lock_timeout="${CI_LOCK_TIMEOUT:-120}"
@@ -912,7 +1059,7 @@ index 0c3a35c24..2fad0d3d7 100755
  pem_begin = "-----BEGIN "
  pem_end = "-----END "
  pem_suffix = "PRIVATE KEY" + "-----"
-@@ -85,12 +254,12 @@ pem_re = re.compile(
+@@ -85,12 +276,12 @@ pem_re = re.compile(
      pem_begin + r"[A-Z0-9 ]*" + pem_suffix + r"[\s\S]*?" + pem_end + r"[A-Z0-9 ]*" + pem_suffix
  )
  text = pem_re.sub("[REDACTED]", text)
@@ -926,7 +1073,7 @@ index 0c3a35c24..2fad0d3d7 100755
      "SONAR_TOKEN",
      "GITHUB_RELEASE_TOKEN",
      "GITHUB_TOKEN",
-@@ -98,127 +267,290 @@ secret_vars = (
+@@ -98,127 +289,305 @@ secret_vars = (
      "MASTER_KEK",
      "KB_AUTH_PEPPER",
      "KB_OPS_TOKEN",
@@ -1022,7 +1169,8 @@ index 0c3a35c24..2fad0d3d7 100755
 +  _DASH_BODY_FILE="$(umask 077 && mktemp)"
 +  _DASH_GET_FILE="$(umask 077 && mktemp)"
 +  _DASH_CURL_CFG="$(umask 077 && mktemp)"
-+  chmod 0600 -- "${_DASH_BODY_FILE}" "${_DASH_GET_FILE}" "${_DASH_CURL_CFG}"
++  _DASH_HTTP_CODE_FILE="$(umask 077 && mktemp)"
++  chmod 0600 -- "${_DASH_BODY_FILE}" "${_DASH_GET_FILE}" "${_DASH_CURL_CFG}" "${_DASH_HTTP_CODE_FILE}"
    local escaped_token="${DASH_TOKEN//\\/\\\\}"
 -  printf 'header = "Authorization: Bearer %s"\n' "$escaped_token" > "$curl_cfg"
 +  escaped_token="${escaped_token//\"/\\\"}"
@@ -1041,12 +1189,17 @@ index 0c3a35c24..2fad0d3d7 100755
 -  if [[ -n "$existing" ]]; then
 -    printf '%s\n' "$existing" > "$body"
 +  local http_code="" curl_rc=0
-+  http_code="$(curl -sS --max-time 20 --max-redirs 0 \
++  curl -sS --max-time 20 --max-redirs 0 \
 +    --max-filesize "${_DASH_MAX_EXISTING_BYTES}" \
 +    -K "${_DASH_CURL_CFG}" \
 +    -o "${_DASH_GET_FILE}" \
 +    -w '%{http_code}' \
-+    "${dash_url}/api/logs?${query}" 2>/dev/null)" || curl_rc=$?
++    "${dash_url}/api/logs?${query}" \
++    > "${_DASH_HTTP_CODE_FILE}" 2>/dev/null &
++  _DASH_CURL_PID=$!
++  wait "${_DASH_CURL_PID}" || curl_rc=$?
++  _DASH_CURL_PID=""
++  http_code="$(cat "${_DASH_HTTP_CODE_FILE}" 2>/dev/null || true)"
 +
 +  if [[ "$curl_rc" -ne 0 ]]; then
 +    echo "Notice: failed to fetch existing Dash log (curl exit ${curl_rc}); aborting upload to avoid overwriting" >&2
@@ -1109,13 +1262,20 @@ index 0c3a35c24..2fad0d3d7 100755
 +  } >> "${_DASH_BODY_FILE}"
  
    echo "Uploading $job logs to Dash..."
++  local post_rc=0
    curl -s --max-time 60 --max-redirs 0 -X POST "${dash_url}/api/logs?${query}" \
 -    -K "$curl_cfg" \
 +    -K "${_DASH_CURL_CFG}" \
      -H "Content-Type: text/plain" \
 -    --data-binary @"$body" >/dev/null || echo "Notice: Dash upload failed"
 -  rm -f -- "$body" "$curl_cfg"
-+    --data-binary @"${_DASH_BODY_FILE}" >/dev/null || echo "Notice: Dash upload failed"
++    --data-binary @"${_DASH_BODY_FILE}" >/dev/null &
++  _DASH_CURL_PID=$!
++  wait "${_DASH_CURL_PID}" || post_rc=$?
++  _DASH_CURL_PID=""
++  if [[ "$post_rc" -ne 0 ]]; then
++    echo "Notice: Dash upload failed"
++  fi
 +  _cleanup_dash_temp
 +}
 +
@@ -1197,7 +1357,7 @@ index 0c3a35c24..2fad0d3d7 100755
 +  local strict_mode="$2"
 +  if ! _verify_lock_dir "$lock_dir" "$strict_mode"; then
 +    return 0
-   fi
++  fi
 +  if ! command -v flock >/dev/null 2>&1; then
 +    echo "Notice: flock unavailable; aborting Dash upload to avoid overwriting" >&2
 +    return 0
@@ -1206,19 +1366,19 @@ index 0c3a35c24..2fad0d3d7 100755
 +  if [[ -L "$lock_file" ]] || { [[ -e "$lock_file" ]] && [[ ! -f "$lock_file" ]]; }; then
 +    echo "Notice: refusing symlink or non-regular lock file: $lock_file" >&2
 +    return 0
+   fi
++  umask 077
++  exec 9>"$lock_file"
++  _DASH_LOCK_FD9_OPEN=1
++  if ! flock -w "$lock_timeout" 9; then
++    echo "Notice: Dash upload lock timed out; aborting upload to avoid overwriting" >&2
++    exec 9>&- 2>/dev/null || true
++    _DASH_LOCK_FD9_OPEN=0
++    return 0
 +  fi
-+  (
-+    trap '_cleanup_dash_temp' EXIT
-+    trap '_cleanup_dash_temp; exit 130' INT
-+    trap '_cleanup_dash_temp; exit 143' TERM
-+    umask 077
-+    exec 9>"$lock_file"
-+    if ! flock -w "$lock_timeout" 9; then
-+      echo "Notice: Dash upload lock timed out; aborting upload to avoid overwriting" >&2
-+      exit 0
-+    fi
-+    _read_append_post
-+  )
++  _read_append_post
++  exec 9>&- 2>/dev/null || true
++  _DASH_LOCK_FD9_OPEN=0
  }
  
  _run_with_docker_flock() {
@@ -1238,9 +1398,10 @@ index 0c3a35c24..2fad0d3d7 100755
 +    bash -c '[[ ! -L "/locks/$1" ]] && exec 9>"/locks/$1" && flock -w "$2" 9 && printf "READY\n" && read -r _' \
      _ "${lock_name}" "${lock_timeout}" \
 -    < "${tmp_fifo}/in" > "${tmp_fifo}/out" 2>/dev/null &
-+    < "${_DASH_TMP_FIFO}/in" > "${_DASH_TMP_FIFO}/out" 2>/dev/null &
-   local lock_pid=$!
+-  local lock_pid=$!
 -  exec 8>"${tmp_fifo}/in"
++    < "${_DASH_TMP_FIFO}/in" > "${_DASH_TMP_FIFO}/out" 2>/dev/null &
++  _DASH_LOCK_PID=$!
 +  exec 8>"${_DASH_TMP_FIFO}/in"
 +  _DASH_LOCK_FD_OPEN=1
    local ready_line=""
@@ -1248,12 +1409,14 @@ index 0c3a35c24..2fad0d3d7 100755
 +  IFS= read -r ready_line < "${_DASH_TMP_FIFO}/out" || true
    if [[ "$ready_line" != "READY" ]]; then
 -    exec 8>&-
-+    exec 8>&- 2>/dev/null || true
-+    _DASH_LOCK_FD_OPEN=0
-     wait "$lock_pid" 2>/dev/null || true
+-    wait "$lock_pid" 2>/dev/null || true
 -    rm -rf -- "$tmp_fifo"
 -    echo "Notice: docker volume lock unavailable; uploading best-effort"
 -    _read_append_post
++    exec 8>&- 2>/dev/null || true
++    _DASH_LOCK_FD_OPEN=0
++    wait "${_DASH_LOCK_PID}" 2>/dev/null || true
++    _DASH_LOCK_PID=""
 +    _cleanup_dash_temp
 +    echo "Notice: docker volume lock unavailable or timed out; aborting upload to avoid overwriting" >&2
      return 0
@@ -1261,10 +1424,12 @@ index 0c3a35c24..2fad0d3d7 100755
    _read_append_post
    printf '\n' >&8 || true
 -  exec 8>&-
+-  wait "$lock_pid" 2>/dev/null || true
+-  rm -rf -- "$tmp_fifo"
 +  exec 8>&- 2>/dev/null || true
 +  _DASH_LOCK_FD_OPEN=0
-   wait "$lock_pid" 2>/dev/null || true
--  rm -rf -- "$tmp_fifo"
++  wait "${_DASH_LOCK_PID}" 2>/dev/null || true
++  _DASH_LOCK_PID=""
 +  _cleanup_dash_temp
  }
  
@@ -1402,7 +1567,7 @@ index 29ef5139a..88d45fbf6 100644
 +    os.mkfifo(logs / "fifo-log.log")
 +    assert _run(tmp_path, "fifo-log", "--", "true").returncode == 64
 diff --git a/scripts/tests/test_upload_dash_log.py b/scripts/tests/test_upload_dash_log.py
-index 637b26e7b..0d054bdf2 100644
+index 637b26e7b..7b613fb2f 100644
 --- a/scripts/tests/test_upload_dash_log.py
 +++ b/scripts/tests/test_upload_dash_log.py
 @@ -2,14 +2,21 @@
@@ -1479,7 +1644,18 @@ index 637b26e7b..0d054bdf2 100644
      }
      if token is not None:
          env["DASH_TOKEN"] = token
-@@ -174,6 +192,13 @@ def test_dash_endpoint_and_workflow_id_validation(tmp_path: Path, dash: _State)
+@@ -123,7 +141,9 @@ def test_missing_token_skips_without_failing(tmp_path: Path, dash: _State) -> No
+     _write_log(tmp_path, "x", "log\n", "0\n")
+     result = _run(tmp_path, "lint-type", token=None, url=dash.url)
+     assert result.returncode == 0
+-    assert "DASH_TOKEN missing" in result.stdout
++    assert (
++        result.stdout.strip() == "Notice: DASH_TOKEN or DASH_ENDPOINT missing; skipping Dash upload"
++    )
+     assert dash.posts == []
+ 
+ 
+@@ -174,6 +194,13 @@ def test_dash_endpoint_and_workflow_id_validation(tmp_path: Path, dash: _State)
      assert "workflow_id=release.yml" in dash.posts[0]["path"]
  
  
@@ -1493,7 +1669,7 @@ index 637b26e7b..0d054bdf2 100644
  def test_scrubs_all_seven_secrets_and_multiline_pem_before_upload(
      tmp_path: Path, dash: _State
  ) -> None:
-@@ -219,3 +244,268 @@ def test_scrubs_all_seven_secrets_and_multiline_pem_before_upload(
+@@ -219,3 +246,268 @@ def test_scrubs_all_seven_secrets_and_multiline_pem_before_upload(
      assert "MIIFLTBXBgkqhkiG9w0BBQ0wSjAp" not in uploaded
      assert ("ghp_" + "Z" * 36) not in uploaded
      assert "[REDACTED]" in uploaded

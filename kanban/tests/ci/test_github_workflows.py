@@ -304,19 +304,28 @@ def test_dash_upload_sigterm_cleans_up_tmpdir(tmp_path: Path) -> None:
             time.sleep(0.05)
 
         inflight_entries = list(iso_tmp.iterdir())
-        assert len(inflight_entries) >= 3, (
-            f"Expected body, get, and curl_cfg temp files in TMPDIR while curl blocked, "
+        assert len(inflight_entries) >= 4, (
+            f"Expected body, get, curl_cfg, and http_code temp files in TMPDIR while curl blocked, "
             f"found: {inflight_entries}"
         )
+        bearer_cfg_files = [
+            p
+            for p in inflight_entries
+            if p.is_file() and f"Authorization: Bearer {runtime_token}" in p.read_text("utf-8")
+        ]
+        assert len(bearer_cfg_files) == 1, (
+            f"Expected curl_cfg containing Bearer token in TMPDIR, found: {bearer_cfg_files}"
+        )
 
-        os.killpg(proc.pid, signal.SIGTERM)
+        # Send SIGTERM solely to the shell PID (not killpg) to verify immediate trap delivery.
+        proc.terminate()
         proc.communicate(timeout=10)
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.communicate(timeout=5)
 
-    assert proc.returncode != 0, "Expected non-zero exit after SIGTERM"
+    assert proc.returncode == 143, f"Expected exit 143 from TERM trap, got {proc.returncode}"
     residual = list(iso_tmp.iterdir())
     assert residual == [], f"Residual temp files left in TMPDIR after SIGTERM: {residual}"
 

@@ -47,5 +47,5 @@ kanban/tests/ci/test_github_workflows.py::test_dash_upload_graceful_fallback[env
 kanban/tests/ci/test_github_workflows.py::test_dash_upload_sigterm_cleans_up_tmpdir PASSED [ 97%]
 kanban/tests/ci/test_github_workflows.py::test_zero_private_network_leaks PASSED [100%]
 
-============================= 38 passed in 10.25s ==============================
+============================= 38 passed in 10.30s ==============================
 EXIT=0
