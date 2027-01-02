@@ -100,6 +100,7 @@ _SECRET_PATH_EXCLUDES: Final[tuple[str, ...]] = (
     ":(exclude,icase)*.env",
     ":(exclude,icase).direnv",
     ":(exclude,icase).direnv/*",
+    ":(exclude,icase)*/.direnv",
     ":(exclude,icase)*/.direnv/*",
     ":(exclude,icase)*.pem",
     ":(exclude,icase)*.key",

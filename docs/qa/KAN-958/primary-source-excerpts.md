@@ -1,8 +1,8 @@
 # KAN-958 Primary Source Excerpts
 
-Programmatically extracted verbatim 1-indexed excerpts from disk (HEAD `dc2af21eb0113e0df62b5039006bd247cb7df520`).
+Programmatically extracted verbatim 1-indexed excerpts from disk (base `dc2af21eb0113e0df62b5039006bd247cb7df520` + KAN-958-r3 hardening).
 
-## 1. Unified `SECRET_PATH_PATTERNS` & `repo_path_guard.py` (full L59-L176 verbatim)
+## 1. Unified `SECRET_PATH_PATTERNS` & `repo_path_guard.py` (full L59-L177 verbatim)
 `kanban/ops/qa_packet_verifier.py:L117, L120-L122, L124-L126` (single source of truth imported at repo_path_guard.py:L10):
 ```python
 L117: SECRET_PATH_PATTERNS: Final[tuple[str, ...]] = (
@@ -13,7 +13,7 @@ L124:     ".direnv",
 L125:     ".direnv/*",
 L126:     "*/.direnv/*",
 ```
-`agent/tools/repo_path_guard.py:L10, L59-L176` (_validate_raw_path, _strip_benign_prefix, normalize_repo_relpath, is_secret_repo_path):
+`agent/tools/repo_path_guard.py:L10, L59-L177` (_validate_raw_path, _strip_benign_prefix, normalize_repo_relpath, is_secret_repo_path):
 ```python
 L10: from kanban.ops.qa_packet_verifier import SECRET_PATH_PATTERNS
 L59: def _validate_raw_path(raw: str) -> None:
@@ -66,90 +66,95 @@ L105:     """Normalize and validate a repository-relative path.
 L106: 
 L107:     Strips benign root prefixes ('/', './', '/workspace/repo'), collapses '.' and
 L108:     empty segments, and strictly rejects '..', control chars, backslashes, leading
-L109:     '-' (before and after stripping), and paths over 512 UTF-8 bytes. Callers must
-L110:     still run is_secret_repo_path() on the result. Returns "" for the repo root.
-L111: 
-L112:     Raises:
-L113:         RepoToolPolicyError: with code "REPO_PATH_INVALID" on any violation.
-L114: 
-L115:     """
-L116:     raw_val: object = raw
-L117:     if not isinstance(raw_val, str):
-L118:         msg = f"Path must be a string, got {type(raw_val).__name__}"
-L119:         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
-L120: 
-L121:     _validate_raw_path(raw)
-L122:     stripped = _strip_benign_prefix(raw)
-L123:     if stripped.startswith((":", "^")):
-L124:         msg = "Path begins with ':' or '^' after prefix stripping (Git pathspec magic forbidden)"
-L125:         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
-L126:     if not stripped:
-L127:         return ""
-L128: 
-L129:     kept: list[str] = []
-L130:     for segment in stripped.split("/"):
-L131:         if segment == "..":
-L132:             msg = "Path traversal segment '..' is strictly forbidden"
-L133:             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
-L134:         if segment in ("", "."):
-L135:             continue
-L136:         kept.append(segment)
-L137:     norm = "/".join(kept)
-L138:     if norm.startswith("-"):
-L139:         msg = "Path begins with '-' after normalization"
-L140:         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
-L141:     if norm.startswith((":", "^")):
-L142:         msg = "Path begins with ':' or '^' after normalization (Git pathspec magic forbidden)"
-L143:         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
-L144:     return norm
-L145: 
+L109:     '-', ':' and '^' Git pathspec magic (before and after stripping and
+L110:     normalization), and paths over 512 UTF-8 bytes. Callers must still run
+L111:     is_secret_repo_path() on the result. Returns "" for the repo root.
+L112: 
+L113:     Raises:
+L114:         RepoToolPolicyError: with code "REPO_PATH_INVALID" on any violation.
+L115: 
+L116:     """
+L117:     raw_val: object = raw
+L118:     if not isinstance(raw_val, str):
+L119:         msg = f"Path must be a string, got {type(raw_val).__name__}"
+L120:         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+L121: 
+L122:     _validate_raw_path(raw)
+L123:     stripped = _strip_benign_prefix(raw)
+L124:     if stripped.startswith((":", "^")):
+L125:         msg = "Path begins with ':' or '^' after prefix stripping (Git pathspec magic forbidden)"
+L126:         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+L127:     if not stripped:
+L128:         return ""
+L129: 
+L130:     kept: list[str] = []
+L131:     for segment in stripped.split("/"):
+L132:         if segment == "..":
+L133:             msg = "Path traversal segment '..' is strictly forbidden"
+L134:             raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+L135:         if segment in ("", "."):
+L136:             continue
+L137:         kept.append(segment)
+L138:     norm = "/".join(kept)
+L139:     if norm.startswith("-"):
+L140:         msg = "Path begins with '-' after normalization"
+L141:         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+L142:     if norm.startswith((":", "^")):
+L143:         msg = "Path begins with ':' or '^' after normalization (Git pathspec magic forbidden)"
+L144:         raise RepoToolPolicyError(CODE_REPO_PATH_INVALID, msg)
+L145:     return norm
 L146: 
-L147: def is_secret_repo_path(relpath: str) -> bool:
-L148:     """Check whether a repository path references sensitive configuration or keys.
-L149: 
-L150:     Case-insensitively tests the full path, basename, and individual path segments
-L151:     against SECRET_PATH_PATTERNS.
-L152:     """
-L153:     if not relpath:
-L154:         return False
-L155: 
-L156:     lowered = relpath.strip().lower()
-L157:     if lowered == ".git" or lowered.startswith((".git/", ".git\\")):
-L158:         return True
-L159: 
-L160:     segments = lowered.replace("\\", "/").split("/")
-L161:     basename = segments[-1] if segments else ""
-L162: 
-L163:     for pattern in SECRET_PATH_PATTERNS:
-L164:         pat_lower = pattern.lower()
-L165:         # Test full relative path
-L166:         if fnmatch.fnmatchcase(lowered, pat_lower):
-L167:             return True
-L168:         # Test file basename
-L169:         if basename and fnmatch.fnmatchcase(basename, pat_lower):
-L170:             return True
-L171:         # Test each directory / file segment
-L172:         for segment in segments:
-L173:             if segment and fnmatch.fnmatchcase(segment, pat_lower):
-L174:                 return True
-L175: 
-L176:     return False
+L147: 
+L148: def is_secret_repo_path(relpath: str) -> bool:
+L149:     """Check whether a repository path references sensitive configuration or keys.
+L150: 
+L151:     Case-insensitively tests the full path, basename, and individual path segments
+L152:     against SECRET_PATH_PATTERNS.
+L153:     """
+L154:     if not relpath:
+L155:         return False
+L156: 
+L157:     lowered = relpath.strip().lower()
+L158:     if lowered == ".git" or lowered.startswith((".git/", ".git\\")):
+L159:         return True
+L160: 
+L161:     segments = lowered.replace("\\", "/").split("/")
+L162:     basename = segments[-1] if segments else ""
+L163: 
+L164:     for pattern in SECRET_PATH_PATTERNS:
+L165:         pat_lower = pattern.lower()
+L166:         # Test full relative path
+L167:         if fnmatch.fnmatchcase(lowered, pat_lower):
+L168:             return True
+L169:         # Test file basename
+L170:         if basename and fnmatch.fnmatchcase(basename, pat_lower):
+L171:             return True
+L172:         # Test each directory / file segment
+L173:         for segment in segments:
+L174:             if segment and fnmatch.fnmatchcase(segment, pat_lower):
+L175:                 return True
+L176: 
+L177:     return False
 ```
 
 ## 2. `repo_tools.py`, `repo_snapshot.py`, `cli_pipe.py`, `in_app_sdk.py`, `storage_contracts.py`
-`agent/tools/repo_tools.py:L139, L142, L145-L146, L666, L900, L903, L957, L960, L1008, L1014` (GIT_LITERAL_PATHSPECS & :(literal)):
+`agent/tools/repo_tools.py:L101-L104, L140, L143, L146-L147, L667, L901, L904, L958, L961, L1009, L1015` (.direnv excludes, GIT_LITERAL_PATHSPECS & :(literal)):
 ```python
-L139: _CLEAN_GIT_ENV: Final[dict[str, str]] = {
-L142:     "GIT_LITERAL_PATHSPECS": "1",
-L145: _EXCLUDE_GIT_ENV: Final[dict[str, str]] = {
-L146:     k: v for k, v in _CLEAN_GIT_ENV.items() if k != "GIT_LITERAL_PATHSPECS"
-L666:         env = _CLEAN_GIT_ENV if literal_pathspecs else _EXCLUDE_GIT_ENV
-L900:         cmd_args.append(f":(literal){norm_path}" if norm_path else ".")
-L903:         rc, stdout, stderr = await self._exec_git(*cmd_args, literal_pathspecs=False)
-L957:         cmd_args.append(f":(literal){norm_path}" if norm_path else ".")
-L960:         rc, stdout, stderr = await self._exec_git(*cmd_args, literal_pathspecs=False)
-L1008:             cmd_args.extend(["--", f":(literal){norm_path}"])
-L1014:         rc, stdout, stderr = await self._exec_git(*cmd_args, literal_pathspecs=False)
+L101:     ":(exclude,icase).direnv",
+L102:     ":(exclude,icase).direnv/*",
+L103:     ":(exclude,icase)*/.direnv",
+L104:     ":(exclude,icase)*/.direnv/*",
+L140: _CLEAN_GIT_ENV: Final[dict[str, str]] = {
+L143:     "GIT_LITERAL_PATHSPECS": "1",
+L146: _EXCLUDE_GIT_ENV: Final[dict[str, str]] = {
+L147:     k: v for k, v in _CLEAN_GIT_ENV.items() if k != "GIT_LITERAL_PATHSPECS"
+L667:         env = _CLEAN_GIT_ENV if literal_pathspecs else _EXCLUDE_GIT_ENV
+L901:         cmd_args.append(f":(literal){norm_path}" if norm_path else ".")
+L904:         rc, stdout, stderr = await self._exec_git(*cmd_args, literal_pathspecs=False)
+L958:         cmd_args.append(f":(literal){norm_path}" if norm_path else ".")
+L961:         rc, stdout, stderr = await self._exec_git(*cmd_args, literal_pathspecs=False)
+L1009:             cmd_args.extend(["--", f":(literal){norm_path}"])
+L1015:         rc, stdout, stderr = await self._exec_git(*cmd_args, literal_pathspecs=False)
 ```
 `agent/runners/repo_snapshot.py:L226-L230, L255, L529-L530, L538-L539` (STOR-03 containment & whiteouts):
 ```python

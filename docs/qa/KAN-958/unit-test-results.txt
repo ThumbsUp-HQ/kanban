@@ -1,8 +1,8 @@
-# KAN-958 Unfiltered -W error Pytest + Branch Coverage + CLI Probes on dc2af21eb0113e0df62b5039006bd247cb7df520
-$ COVERAGE_CORE=ctrace KB_TEST_DB_PREFIX=kb_k958r2 uv run --no-sync coverage run --branch -m pytest -v -W error <41 test files>
+# KAN-958-r3 Unfiltered -W error Pytest + Branch Coverage + CLI Probes on 0167264981263fd554dea38f719120d73e8a4c29
+$ COVERAGE_CORE=ctrace KB_TEST_DB_PREFIX=kb_k958r3 uv run --no-sync coverage run --branch -m pytest -v -W error <41 test files>
 # Note: ZERO -W 'ignore:...' flags. Pre-compiled third-party .venv/lib/python3.12/site-packages/google/genai/types.py bytecode once (py_compile) before run so its compile-time docstring SyntaxWarning (invalid escape sequence '\/' at L18270/L18308) did not abort collection.
-# Note: Temp host pg_dump/pg_restore shims pinned to isolated container kan958r2-pg-test-1 passed via PATH to avoid _ensure_pg_client_bins selecting sibling containers; zero repository files modified.
-SUMMARY: ============================= 647 passed in 58.77s =============================
+# Note: Temp host pg_dump/pg_restore shims pinned to isolated container kan958r3-pg-test-1 passed via PATH to avoid _ensure_pg_client_bins selecting sibling containers; zero test-harness files modified.
+SUMMARY: ============================= 647 passed in 59.12s =============================
 PYTEST_EXIT=0
 COVERAGE_EXIT=0
 CLI_EXIT=0
@@ -15,7 +15,7 @@ agent/harnesses/in_app_sdk.py     1325     33    482     44    96%   274, 334, 5
 agent/runners/cli_pipe.py          399      6    144     10    97%   234, 345->exit, 418, 665->667, 739->741, 777->798, 785, 787, 789, 791
 agent/runners/repo_snapshot.py     360      9    148     11    96%   88, 105->exit, 108-109, 142, 147, 164, 331->exit, 337->exit, 344, 350->exit, 486->480, 488-489, 518->520
 agent/tools/repo_path_guard.py     111      2     54      1    98%   78-79
-agent/tools/repo_tools.py          610     19    258     22    95%   225-226, 257, 260->268, 286->284, 297->299, 299->301, 318->316, 399->426, 401, 405, 413, 513, 518, 533->536, 563, 572-574, 681, 683, 886-887, 918, 926, 931
+agent/tools/repo_tools.py          610     19    258     22    95%   226-227, 258, 261->269, 287->285, 298->300, 300->302, 319->317, 400->427, 402, 406, 414, 514, 519, 534->537, 564, 573-575, 682, 684, 887-888, 919, 927, 932
 kanban/runners/hub.py              502      2    114     14    97%   333->exit, 412->exit, 421->420, 426->exit, 428->431, 473->478, 515, 600, 625->621, 661->665, 706->728, 721->723, 729->exit, 772->exit
 ----------------------------------------------------------------------------
 TOTAL                             3307     71   1200    102    96%
@@ -848,4 +848,4 @@ tests/integration/test_ollama_transition_gate_replay.py::test_fixture_chat_turn_
 tests/integration/test_ollama_transition_gate_replay.py::test_fixture_chat_turn_without_verdict_errors PASSED [ 99%]
 tests/workflows/test_e2e_transition_gate_rework_loop.py::test_e2e_transition_gate_reject_rework_accept_loop PASSED [100%]
 
-============================= 647 passed in 58.77s =============================
+============================= 647 passed in 59.12s =============================

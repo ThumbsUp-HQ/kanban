@@ -18,6 +18,7 @@ from kanban.runners.hub import (
     _decode_b64_strict,
     _decode_validate_and_scrub_b64,
 )
+from kanban.security.scrubber import scrub_transcript_text
 
 
 class _MockWebSocket:
@@ -150,10 +151,14 @@ async def test_handle_job_result_scrubs_decoded_stdout_and_stderr() -> None:
 
 @pytest.mark.asyncio
 async def test_handle_job_result_does_not_corrupt_base64_matching_secret_prefix() -> None:
-    """Base64 strings containing regex-like prefixes are never corrupted before decoding."""
-    # Find a plain ASCII string whose base64 encoding contains "kb_agt_" or "sk-"
-    candidate = b"ok-verdict-payload-with-safe-content-1234567890"
-    b64_payload = base64.b64encode(candidate).decode("ascii")
+    """Base64 strings matching secret regexes are decoded before scrubbing, never corrupted."""
+    # Valid 20-char base64 matching _RE_AWS_ACCESS_KEY (ASIA...) that decodes to valid UTF-8.
+    b64_payload = "ASIA" + ("U" * 16)
+    candidate = base64.b64decode(b64_payload, validate=True)
+    expected_plaintext = scrub_transcript_text(candidate.decode("utf-8"))
+    expected_b64 = base64.b64encode(expected_plaintext.encode("utf-8")).decode("ascii")
+    # Prove the test is genuinely adversarial: scrubbing raw base64 would destroy it.
+    assert scrub_transcript_text(b64_payload) != b64_payload
 
     hub, runner_id, fut = _make_hub_with_job("job-b64-clean")
     hub.handle_frame(
@@ -168,8 +173,9 @@ async def test_handle_job_result_does_not_corrupt_base64_matching_secret_prefix(
         },
     )
     res = fut.result()
-    assert res["stdout_b64"] == b64_payload
-    assert base64.b64decode(res["stdout_b64"], validate=True) == candidate
+    assert res["stdout_b64"] == expected_b64
+    assert base64.b64decode(res["stdout_b64"], validate=True).decode("utf-8") == expected_plaintext
+    assert "REDACTED" not in expected_plaintext
     assert res["stderr_b64"] is None
 
 

@@ -6,8 +6,8 @@ Read-only QA gate environment: rely on the verbatim excerpts, raw logs, and mani
 
 Start Turn 1 with these exact bounded reads (exact disk line counts verified on `dc2af21eb0113e0df62b5039006bd247cb7df520`):
 
-1. `docs/qa/KAN-958/primary-source-excerpts.md` (`231` lines, `L1-L231`) - programmatically extracted verbatim 1-indexed excerpts from disk (`VERIFIED_LINES=192`, `EXCERPT_MISMATCHES=0`), including full `agent/tools/repo_path_guard.py:L59-L176` (`_validate_raw_path`, `_strip_benign_prefix`, `normalize_repo_relpath`, `is_secret_repo_path`) plus key snippets of `repo_tools.py`, `repo_snapshot.py`, `cli_pipe.py`, `in_app_sdk.py`, `kanban/storage_contracts.py`, `hub.py`, `remote_runners.py`, and `executor.py`.
-2. `docs/qa/KAN-958/unit-test-results.txt` (`851` lines; **summary, `EXIT=0`, and per-module branch coverage right at `L1-L21`**, CLI probes at `L23-L51`) - unfiltered `COVERAGE_CORE=ctrace uv run --no-sync coverage run --branch -m pytest -v -W error` (ZERO `-W 'ignore:...'` flags!) across 41 test files including all 4 mandated suites (`test_repo_tools.py`, `test_repo_snapshot.py`, `test_hub.py`, `test_storage_and_url_contracts.py`) plus `test_repo_path_guard.py`: `647 passed in 58.77s`, `PYTEST_EXIT=0`, `COVERAGE_EXIT=0`, `CLI_EXIT=0`, literal `EXIT=0`.
+1. `docs/qa/KAN-958/primary-source-excerpts.md` (`236` lines, `L1-L236`) - programmatically extracted verbatim 1-indexed excerpts from disk (`VERIFIED_LINES=197`, `EXCERPT_MISMATCHES=0`), including full `agent/tools/repo_path_guard.py:L59-L177` (`_validate_raw_path`, `_strip_benign_prefix`, `normalize_repo_relpath`, `is_secret_repo_path`) plus key snippets of `repo_tools.py`, `repo_snapshot.py`, `cli_pipe.py`, `in_app_sdk.py`, `kanban/storage_contracts.py`, `hub.py`, `remote_runners.py`, and `executor.py`.
+2. `docs/qa/KAN-958/unit-test-results.txt` (`851` lines; **summary, `EXIT=0`, and per-module branch coverage right at `L1-L21`**, CLI probes at `L23-L51`) - unfiltered `COVERAGE_CORE=ctrace uv run --no-sync coverage run --branch -m pytest -v -W error` (ZERO `-W 'ignore:...'` flags!) across 41 test files including all 4 mandated suites (`test_repo_tools.py`, `test_repo_snapshot.py`, `test_hub.py`, `test_storage_and_url_contracts.py`) plus `test_repo_path_guard.py`: `647 passed in 59.12s`, `PYTEST_EXIT=0`, `COVERAGE_EXIT=0`, `CLI_EXIT=0`, literal `EXIT=0`.
 3. `docs/qa/KAN-958/build-check.txt` (`53` lines, `L1-L53`) - full `7/7` `make check` on `dc2af21eb0113e0df62b5039006bd247cb7df520` (every `STEP_EXIT=0`, literal `EXIT=0`).
 4. `docs/qa/KAN-958/api-specialist-review.md` (`36` lines, `L1-L36`) - substantive `file:line` security audit of all 6 target modules + `kanban/storage_contracts.py` (with `<MERGED_SHA>` stamp placeholder for merge-time stamping).
 5. `docs/qa/KAN-958/manifest-verify.txt` - `sha256sum -c` verification output over all **`47`** entries in `docs/qa/KAN-958/changed-files-manifest.txt` (all `38` commit-scoped files in `git-diff.patch` + `2` `STOR-03` contract files + `7` `docs/qa/KAN-958/*` artifacts; `FAILED_COUNT=0`, `SHA256SUM_EXIT=0`).
@@ -17,10 +17,10 @@ For direct source verification on large files, always pass explicit `start_line`
 - `agent/harnesses/in_app_sdk.py` (`3,240` lines): `L2698-L2707` (`raw_allowed_root` / `allowed_mirror_root`)
 - `agent/runners/cli_pipe.py` (`868` lines): `L651-L655` (`allowed_mirror_root` / `resolve_git_mirrors_dir()`)
 - `kanban/runners/hub.py` (`885` lines): `L69`, `L289-L300`, `L708-L724`, `L859` (strict base64 decode-before-scrub)
-- `agent/tools/repo_tools.py` (`1,021` lines): `L139-L146`, `L666`, `L900-L903`, `L957-L960`, `L1008-L1014` (`GIT_LITERAL_PATHSPECS`, `:(literal)`)
+- `agent/tools/repo_tools.py` (`1,022` lines): `L101-L104`, `L140-L147`, `L667`, `L901-L904`, `L958-L961`, `L1009-L1015` (`.direnv` excludes, `GIT_LITERAL_PATHSPECS`, `:(literal)`)
 - `agent/runners/repo_snapshot.py` (`754` lines): `L226-L230`, `L255`, `L529-L539` (`STOR-03` containment and whiteouts)
 - `kanban/storage_contracts.py` (`600` lines): `L66`, `L177-L178`, `L507-L511` (`STOR-03` contract & `resolve_git_mirrors_dir`)
-- `agent/tools/repo_path_guard.py` (`176` lines): `L10`, `L59-L176` (full unified `SECRET_PATH_PATTERNS` & pathspec magic guard)
+- `agent/tools/repo_path_guard.py` (`177` lines): `L10`, `L59-L177` (full unified `SECRET_PATH_PATTERNS` & pathspec magic guard)
 
 ## Summary of Verified Implementation (Base `dc2af21eb0113e0df62b5039006bd247cb7df520`)
 
@@ -60,7 +60,7 @@ For direct source verification on large files, always pass explicit `start_line`
 | Boundary | Whiteout target limit exceeded | `agent/tests/runners/test_repo_snapshot.py::test_discover_whiteout_targets_boundary_limit_exceeded` | `L100-L113` |
 | Boundary | Strict base64 decode edge cases | `kanban/tests/runners/test_hub.py::test_decode_b64_strict_edge_cases` | `L59-L99` |
 | Positive | Scrub decoded plaintext and preserve valid UTF-8 | `kanban/tests/runners/test_hub.py::test_decode_validate_and_scrub_b64_secrets_and_unicode` | `L102-L120` |
-| Positive | Do not corrupt base64 matching secret prefix | `kanban/tests/runners/test_hub.py::test_handle_job_result_does_not_corrupt_base64_matching_secret_prefix` | `L152-L173` |
+| Positive | Adversarial base64 matching `_RE_AWS_ACCESS_KEY` (`ASIA...`) decoded before scrubbing | `kanban/tests/runners/test_hub.py::test_handle_job_result_does_not_corrupt_base64_matching_secret_prefix` | `L153-L179` |
 | Negative | Reject malformed and oversized base64 frames | `kanban/tests/runners/test_hub.py::test_handle_job_result_rejects_malformed_and_oversized_base64` | `L177-L230` |
 | Boundary | Allow post-scrub redaction expansion | `kanban/tests/runners/test_hub.py::test_dispatch_job_allows_post_scrub_redaction_expansion` | `L275-L318` |
 | Boundary | Canonical `STOR-03` registry completeness & zero `/tmp` defaults | `kanban/tests/contracts/test_storage_and_url_contracts.py::test_contract_registries_complete_and_zero_tmp_defaults` | `L247-L286` |
@@ -71,9 +71,9 @@ For direct source verification on large files, always pass explicit `start_line`
 
 ## Fresh Verification Results
 
-- **Pytest (41 files, unfiltered `-W error`, isolated `kan958r2` PG16):** `647 passed in 58.77s`, `PYTEST_EXIT=0`, `COVERAGE_EXIT=0`, `CLI_EXIT=0`, literal `EXIT=0` (`docs/qa/KAN-958/unit-test-results.txt:L1-L21`).
+- **Pytest (41 files, unfiltered `-W error`, isolated `kan958r3` PG16):** `647 passed in 59.12s`, `PYTEST_EXIT=0`, `COVERAGE_EXIT=0`, `CLI_EXIT=0`, literal `EXIT=0` (`docs/qa/KAN-958/unit-test-results.txt:L1-L21`).
   - Transparent disclosure: ZERO `-W 'ignore:...'` flags were passed. Third-party `.venv/lib/python3.12/site-packages/google/genai/types.py` bytecode was pre-compiled once via `py_compile` before pytest so its upstream docstring `SyntaxWarning` (`invalid escape sequence '\/'` at `L18270`/`L18308`) did not abort collection.
-  - Transparent disclosure: temporary host `pg_dump`/`pg_restore` shims pinned explicitly to `kan958r2-pg-test-1` were passed via `PATH` to avoid a cross-worker container-selection race in `test_storage_and_url_contracts.py::_ensure_pg_client_bins`; zero repository files were modified.
+  - Transparent disclosure: temporary host `pg_dump`/`pg_restore` shims pinned explicitly to `kan958r3-pg-test-1` were passed via `PATH` to avoid a cross-worker container-selection race in `test_storage_and_url_contracts.py::_ensure_pg_client_bins`; zero test-harness files were modified.
   - **Branch coverage (`TOTAL 96%`, all 6 target modules `>=95%`, `docs/qa/KAN-958/unit-test-results.txt:L11-L21`):**
     - `agent/tools/repo_path_guard.py`: `98%`
     - `agent/runners/cli_pipe.py`: `97%`
