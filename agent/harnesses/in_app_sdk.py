@@ -384,7 +384,13 @@ class StrictVerdictSchema(BaseModel):
     cited_files: list[str] = Field(default_factory=list)
     dod_checks: list[str] = Field(default_factory=list)
     adversarial_checks: list[str] = Field(default_factory=list)
-    reason_markdown: str = Field(min_length=1)
+    reason_markdown: str = Field(
+        min_length=1,
+        description=(
+            "Detailed evidence-backed rationale citing exact files, lines, and DoD clauses "
+            "(never empty or a stub like 'placeholder', 'TBD', or 'N/A')."
+        ),
+    )
     grade: VerdictGrade | None = None
     decision: Literal["approve", "reject"]
     add_labels: list[str] = Field(default_factory=list)
@@ -401,7 +407,13 @@ class StrictRcVerdictSchema(StrictVerdictSchema):
     cited_files: list[str]
     dod_checks: list[str] = Field(default_factory=list)
     adversarial_checks: list[str] = Field(default_factory=list)
-    reason_markdown: str = Field(min_length=1)
+    reason_markdown: str = Field(
+        min_length=1,
+        description=(
+            "Detailed evidence-backed rationale citing exact files, lines, and DoD clauses "
+            "(never empty or a stub like 'placeholder', 'TBD', or 'N/A')."
+        ),
+    )
     grade: VerdictGrade
     decision: Literal["approve", "reject"]
     add_labels: list[str] = Field(default_factory=list)
@@ -640,6 +652,130 @@ def _verify_verdict_nonce(
         raise ValueError(msg)
 
 
+class _DegenerateReasonError(ValueError):
+    """Raised when reason_markdown is empty, a placeholder stub, or non-substantive."""
+
+
+_REASON_WRAPPER_CHARS: Final[str] = "#*`>_~[]()!.,:;'\"-"
+_PLACEHOLDER_REASON_TOKENS: Final[frozenset[str]] = frozenset(
+    {
+        "placeholder",
+        "tbd",
+        "todo",
+        "fixme",
+        "none",
+        "null",
+        "nil",
+        "n/a",
+        "na",
+        "unknown",
+        "pending",
+        "reason",
+        "rationale",
+        "summary",
+        "string",
+        "text",
+        "test",
+        "pass",
+        "fail",
+        "failed",
+        "ok",
+        "yes",
+        "no",
+        "approve",
+        "approved",
+        "reject",
+        "rejected",
+        "needs work",
+        "needs_work",
+        "no rationale provided",
+        "see above",
+        "see below",
+        "same as above",
+        "lorem ipsum",
+        "example",
+        "draft",
+        "wip",
+    }
+)
+_STUB_REPEAT_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "placeholder",
+        "tbd",
+        "todo",
+        "fixme",
+        "lorem",
+        "ipsum",
+        "string",
+        "text",
+        "reason",
+        "rationale",
+        "none",
+        "null",
+        "na",
+    }
+)
+_RE_TEMPLATE_ONLY_REASON: Final[re.Pattern[str]] = re.compile(
+    r"^(?:<[^>]{1,40}>|\[[^\]]{1,40}\]|\{\{[^}]{1,40}\}\})$"
+)
+_RE_LEADING_STUB_REASON: Final[re.Pattern[str]] = re.compile(
+    r"(?i)^(?:placeholder\b|todo\s*:\s*(?:fill|tbd|todo|reason|rationale|later|here)\b)"
+)
+_RE_ALNUM_TOKEN: Final[re.Pattern[str]] = re.compile(r"[a-z0-9]+")
+_MIN_REJECT_REASON_CHARS: Final[int] = 16
+_MIN_REJECT_REASON_TOKENS: Final[int] = 3
+
+
+def _validate_substantive_reason(raw_reason: str, *, decision: str) -> str:
+    """Reject empty, placeholder, template-only, or under-substantive verdict rationales."""
+    stripped = raw_reason.strip()
+    if not stripped:
+        if decision == "approve":
+            msg = "Empty reason_markdown on approve"
+            raise _DegenerateReasonError(msg)
+        msg = (
+            "Empty reason_markdown on reject; provide concrete defects citing files and "
+            "DoD clauses."
+        )
+        raise _DegenerateReasonError(msg)
+
+    if _RE_TEMPLATE_ONLY_REASON.fullmatch(stripped):
+        msg = "reason_markdown is a template placeholder; provide concrete evidence."
+        raise _DegenerateReasonError(msg)
+
+    leading_check = stripped.lstrip(_REASON_WRAPPER_CHARS).strip()
+    if _RE_LEADING_STUB_REASON.match(leading_check):
+        msg = "reason_markdown starts with a placeholder stub; provide concrete evidence."
+        raise _DegenerateReasonError(msg)
+
+    norm = " ".join(stripped.strip(_REASON_WRAPPER_CHARS).lower().split())
+    if not norm or norm in _PLACEHOLDER_REASON_TOKENS:
+        msg = f"reason_markdown is a non-substantive stub ({norm!r})."
+        raise _DegenerateReasonError(msg)
+
+    tokens = _RE_ALNUM_TOKEN.findall(norm)
+    if not tokens:
+        msg = "reason_markdown contains no alphanumeric content."
+        raise _DegenerateReasonError(msg)
+    if all(tok in _STUB_REPEAT_WORDS for tok in tokens):
+        msg = "reason_markdown contains only placeholder words."
+        raise _DegenerateReasonError(msg)
+    if len(tokens) >= 1 and len(set(tokens)) == 1:
+        msg = "reason_markdown repeats a single token and lacks substantive rationale."
+        raise _DegenerateReasonError(msg)
+
+    if decision == "reject" and (
+        len(stripped) < _MIN_REJECT_REASON_CHARS or len(tokens) < _MIN_REJECT_REASON_TOKENS
+    ):
+        msg = (
+            "reason_markdown on reject is under-substantive; cite concrete defects, "
+            "files/lines, and failed DoD clauses."
+        )
+        raise _DegenerateReasonError(msg)
+
+    return stripped
+
+
 def _normalize_and_validate_verdict(
     raw_text: str,
     ctx: RenderedContext,
@@ -678,11 +814,7 @@ def _normalize_and_validate_verdict(
         normalized["field_updates"] = {}
 
     raw_reason = str(normalized.get("reason_markdown", "")).strip()[:16_384]
-    if not raw_reason:
-        if raw_dec == "approve":
-            msg = "Empty reason_markdown on approve"
-            raise ValueError(msg)
-        raw_reason = "No rationale provided."
+    raw_reason = _validate_substantive_reason(raw_reason, decision=raw_dec)
     normalized["reason_markdown"] = raw_reason
 
     normalized["add_links"] = _normalize_add_links(normalized.get("add_links"))
@@ -2321,14 +2453,25 @@ class InAppSdkHarness:
                 ):
                     raise
                 rem_ms = cutoff_ms - ((time.perf_counter() - t_loop_start) * 1000.0)
+                is_degenerate_first = isinstance(first_exc, _DegenerateReasonError)
                 if rem_ms >= _VERDICT_REPAIR_MIN_REMAINING_MS:
                     repair_turn_idx = final_turn_idx + 1
-                    repair_prompt = (
-                        "Your final verdict failed schema validation "
-                        f"({type(first_exc).__name__}). Output ONLY a single valid JSON "
-                        "object matching kb-transition-verdict/v1 with decision ('approve' or "
-                        "'reject'), grade, and reason_markdown."
-                    )
+                    if is_degenerate_first:
+                        repair_prompt = (
+                            "Your final verdict reason_markdown was empty, a placeholder stub, "
+                            f"or non-substantive ({first_exc}). Output ONLY a single valid JSON "
+                            "object matching kb-transition-verdict/v1 with concrete evidence in "
+                            "reason_markdown citing exact files, lines, and DoD clauses "
+                            "(defaulting to 'reject' unless overwhelming primary-source evidence "
+                            "proves every DoD clause)."
+                        )
+                    else:
+                        repair_prompt = (
+                            "Your final verdict failed schema validation "
+                            f"({type(first_exc).__name__}). Output ONLY a single valid JSON "
+                            "object matching kb-transition-verdict/v1 with decision ('approve' or "
+                            "'reject'), grade, and reason_markdown."
+                        )
                     repair_messages = [
                         *messages,
                         ChatMessage(role="user", content=repair_prompt),
@@ -2397,12 +2540,30 @@ class InAppSdkHarness:
                             and repair_exc.code in _HARD_PROTOCOL_ERROR_CODES
                         ):
                             raise
+                        if isinstance(repair_exc, _DegenerateReasonError):
+                            repair_msg = (
+                                "Final verdict repair still returned non-substantive "
+                                f"reason_markdown: {repair_exc}"
+                            )
+                            raise ProviderSchemaError(
+                                repair_msg,
+                                code="VERDICT_NON_SUBSTANTIVE_REASON",
+                            ) from repair_exc
                         fail_closed_flag = True
                         parsed, norm_raw = _build_fail_closed_verdict(
                             ctx,
                             f"Fail-closed gate rejection: final verdict repair failed "
                             f"({type(repair_exc).__name__}: {repair_exc}).",
                         )
+                elif is_degenerate_first:
+                    degen_msg = (
+                        "Final verdict returned non-substantive reason_markdown with "
+                        f"insufficient time for repair: {first_exc}"
+                    )
+                    raise ProviderSchemaError(
+                        degen_msg,
+                        code="VERDICT_NON_SUBSTANTIVE_REASON",
+                    ) from first_exc
                 else:
                     fail_closed_flag = True
                     parsed, norm_raw = _build_fail_closed_verdict(
@@ -2937,6 +3098,15 @@ class InAppSdkHarness:
                         and struct_exc.code in _HARD_PROTOCOL_ERROR_CODES
                     ):
                         raise
+                    if isinstance(struct_exc, _DegenerateReasonError):
+                        degen_msg = (
+                            "Structured verdict returned non-substantive reason_markdown: "
+                            f"{struct_exc}"
+                        )
+                        raise ProviderSchemaError(
+                            degen_msg,
+                            code="VERDICT_NON_SUBSTANTIVE_REASON",
+                        ) from struct_exc
                     p_tok = c_tok = 0
                     parsed_obj, raw_json_s = _build_fail_closed_verdict(
                         ctx,

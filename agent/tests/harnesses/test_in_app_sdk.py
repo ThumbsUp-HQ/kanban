@@ -351,7 +351,7 @@ async def test_in_app_sdk_generic_provider_and_arg_redaction() -> None:
 
     # Test nested argument redaction
     args = {
-        "nested": {"token": "ghp_111122223333444455556666777788889999", "num": 42},
+        "nested": {"token": "ghp_" + "111122223333444455556666777788889999", "num": 42},
         "clean": "hello",
     }
     redacted = _redact_args(args)
@@ -1219,14 +1219,14 @@ async def test_in_app_sdk_normalization_edge_cases_and_low_time_malformed_break(
     payload = json.dumps(
         {
             "decision": "REJECTED",
-            "reason_markdown": "",
+            "reason_markdown": "Missing unit tests in handler.",
             "add_labels": [123, "!!!", *[f"lbl-{i}" for i in range(12)]],
             "add_links": [{"link_type": "RELATES_TO", "target": f"KAN-{i}"} for i in range(1, 13)],
         }
     )
     strict, norm_s = _normalize_and_validate_verdict(payload, ctx)
     assert strict.decision == "reject"
-    assert strict.reason_markdown == "No rationale provided."
+    assert strict.reason_markdown == "Missing unit tests in handler."
     assert len(strict.add_labels) == 10
     assert len(json.loads(norm_s)["add_links"]) == 10
 
@@ -1529,3 +1529,287 @@ async def test_in_app_sdk_orm_agent_def_enforces_mirror_root(
     harness = InAppSdkHarness(provider=object())  # type: ignore[arg-type]
     with pytest.raises(RepoToolPolicyError, match="escapes allowed mirror root"):
         await harness.run(ctx, OrmAgentDef())
+
+
+@pytest.mark.parametrize(
+    "stub_reason",
+    [
+        "",
+        "   ",
+        "placeholder",
+        "PLACEHOLDER",
+        "**Placeholder:**",
+        "placeholder " * 10,
+        "placeholder reason here for ticket",
+        "TODO: fill later",
+        "TODO: tbd",
+        "needs work",
+        "needs_work",
+        "No rationale provided.",
+        "<reason>",
+        "[insert rationale]",
+        "{{reason}}",
+        "TBD",
+        "N/A",
+        "lorem ipsum",
+        "see above",
+        "x " * 60,
+        "!!! --- ...",
+    ],
+)
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+def test_normalize_verdict_rejects_stub_and_degenerate_reasons(
+    stub_reason: str,
+    decision: str,
+) -> None:
+    """Reject placeholder, template-only, repeated-token, and empty reason_markdown."""
+    import json
+
+    from agent.harnesses.in_app_sdk import _DegenerateReasonError, _normalize_and_validate_verdict
+
+    ctx = build_transition_context(
+        {"id": "exec-stub", "project_key": "KAN"},
+        {"key": "KAN-932", "summary": "Stub reason check"},
+        {"slug": "reality-checker", "repo_access_mode": "none"},
+    )
+    payload = json.dumps(
+        {
+            "decision": decision,
+            "grade": "B-",
+            "reason_markdown": stub_reason,
+            "cited_files": ["agent/harnesses/in_app_sdk.py"],
+        }
+    )
+    # Must raise BEFORE _apply_rc_grade_policy appends [Gate policy: ...] text
+    with pytest.raises(_DegenerateReasonError):
+        _normalize_and_validate_verdict(payload, ctx, require_passing_grade=True)
+
+
+@pytest.mark.parametrize(
+    "valid_reason",
+    [
+        "Missing unit tests.",
+        "Auth bypass on /admin.",
+        "Build failed: exit 1.",
+        "TODO: remove debug bypass in auth.py",
+    ],
+)
+def test_normalize_verdict_accepts_concise_real_rejections(valid_reason: str) -> None:
+    """Concise concrete rejection rationales with >=16 chars and >=3 tokens remain accepted."""
+    import json
+
+    from agent.harnesses.in_app_sdk import _normalize_and_validate_verdict
+
+    ctx = build_transition_context(
+        {"id": "exec-concise-rej", "project_key": "KAN"},
+        {"key": "KAN-932", "summary": "Concise rejection"},
+        {"slug": "norm-edges", "repo_access_mode": "none"},
+    )
+    payload = json.dumps(
+        {
+            "decision": "reject",
+            "grade": "D",
+            "reason_markdown": valid_reason,
+        }
+    )
+    strict, _norm = _normalize_and_validate_verdict(payload, ctx)
+    assert strict.decision == "reject"
+    assert strict.reason_markdown == valid_reason
+
+
+@pytest.mark.asyncio
+async def test_tool_loop_degenerate_reason_repairs_and_succeeds(
+    bare_repo: tuple[Path, str],
+) -> None:
+    """Tool-loop 1st stub reason triggers targeted repair notice and accepts repaired verdict."""
+    from agent.providers.base import ChatMessage, ChatTurnRequest, ChatTurnResponse
+    from kanban.workflows.transcript_collector import TranscriptCollector
+
+    bare_path, head_sha = bare_repo
+    collector = TranscriptCollector(
+        harness_kind="in_app_sdk",
+        harness_label="in_app_sdk (test)",
+        provider_kind="test",
+        model_id="test-model",
+    )
+    ctx = build_transition_context(
+        {"id": "exec-stub-repair-ok", "project_key": "KAN"},
+        {"key": "KAN-932", "summary": "Repair stub reason"},
+        {"slug": "norm-edges", "repo_access_mode": "read-only"},
+        repo_context=RepoContext(
+            mount_path=str(bare_path),
+            access="read-only",
+            head_commit=head_sha,
+            mirror_path=bare_path,
+        ),
+    )
+    ctx.transcript_collector = collector
+
+    verdict_calls = 0
+
+    class RepairingStubProvider:
+        async def chat_turn(self, request: ChatTurnRequest) -> ChatTurnResponse:
+            nonlocal verdict_calls
+            if request.tools:
+                return ChatTurnResponse(
+                    message=ChatMessage(role="assistant", content="Ready for verdict."),
+                    raw_content="Ready for verdict.",
+                    done_reason="stop",
+                    ttft_ms=1.0,
+                    total_latency_ms=2.0,
+                    prompt_tokens=10,
+                    completion_tokens=10,
+                )
+            verdict_calls += 1
+            if verdict_calls == 1:
+                raw = (
+                    '{"decision": "reject", "grade": "B-", '
+                    '"reason_markdown": "placeholder", "cited_files": []}'
+                )
+            else:
+                raw = (
+                    '{"decision": "reject", "grade": "C", '
+                    '"reason_markdown": "Missing unit test coverage for auth.py:42.", '
+                    '"cited_files": ["auth.py"]}'
+                )
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content=raw),
+                raw_content=raw,
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=2.0,
+                prompt_tokens=10,
+                completion_tokens=10,
+            )
+
+        async def generate_structured(self, request: Any) -> Any:
+            msg = "Should use tool loop"
+            raise AssertionError(msg)
+
+    harness = InAppSdkHarness()
+    out_bytes = await harness.run(
+        ctx,
+        {"slug": "norm-edges", "provider": RepairingStubProvider(), "timeout_ms": 60_000},
+    )
+    parsed = parse_verdict_output(out_bytes, ctx)
+    assert parsed.verdict.decision == "reject"
+    assert "auth.py:42" in parsed.verdict.reason_markdown
+    assert collector.harness_metadata["final_verdict"]["repaired"] is True
+    assert collector.harness_metadata["llm_turn_count"] == 3
+    assert any(
+        (m.get("metadata") or {}).get("synthetic") == "verdict_repair_notice"
+        and "placeholder" in m.get("content", "").lower()
+        for m in collector.messages
+    )
+
+
+@pytest.mark.asyncio
+async def test_tool_loop_double_stub_raises_non_substantive_error(
+    bare_repo: tuple[Path, str],
+) -> None:
+    """Double stub in tool loop raises ProviderSchemaError(VERDICT_NON_SUBSTANTIVE_REASON)."""
+    from agent.providers.base import ChatMessage, ChatTurnRequest, ChatTurnResponse
+    from agent.providers.errors import ProviderSchemaError
+    from kanban.workflows.transcript_collector import TranscriptCollector
+
+    bare_path, head_sha = bare_repo
+    collector = TranscriptCollector(
+        harness_kind="in_app_sdk",
+        harness_label="in_app_sdk (test)",
+        provider_kind="test",
+        model_id="test-model",
+    )
+    ctx = build_transition_context(
+        {"id": "exec-stub-double", "project_key": "KAN"},
+        {"key": "KAN-932", "summary": "Double stub error"},
+        {"slug": "norm-edges", "repo_access_mode": "read-only"},
+        repo_context=RepoContext(
+            mount_path=str(bare_path),
+            access="read-only",
+            head_commit=head_sha,
+            mirror_path=bare_path,
+        ),
+    )
+    ctx.transcript_collector = collector
+
+    class AlwaysStubProvider:
+        async def chat_turn(self, request: ChatTurnRequest) -> ChatTurnResponse:
+            raw = (
+                '{"decision": "reject", "grade": "B-", '
+                '"reason_markdown": "placeholder", "cited_files": []}'
+            )
+            return ChatTurnResponse(
+                message=ChatMessage(role="assistant", content=raw),
+                raw_content=raw,
+                done_reason="stop",
+                ttft_ms=1.0,
+                total_latency_ms=2.0,
+                prompt_tokens=10,
+                completion_tokens=10,
+            )
+
+        async def generate_structured(self, request: Any) -> Any:
+            msg = "Should use tool loop"
+            raise AssertionError(msg)
+
+    harness = InAppSdkHarness()
+    with pytest.raises(ProviderSchemaError) as exc_info:
+        await harness.run(
+            ctx,
+            {"slug": "norm-edges", "provider": AlwaysStubProvider(), "timeout_ms": 60_000},
+        )
+    assert exc_info.value.code == "VERDICT_NON_SUBSTANTIVE_REASON"
+    assert collector.harness_metadata["llm_turn_count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_structured_path_stub_raises_non_substantive_error() -> None:
+    """Non-tool structured path raises ProviderSchemaError(VERDICT_NON_SUBSTANTIVE_REASON)."""
+    import json
+    from types import SimpleNamespace
+
+    from agent.providers.errors import ProviderSchemaError
+
+    ctx = build_transition_context(
+        {"id": "exec-struct-stub", "project_key": "KAN"},
+        {"key": "KAN-932", "summary": "Structured stub error"},
+        {"slug": "refinement-auditor", "repo_access_mode": "none"},
+    )
+
+    class StubStructuredProvider:
+        async def generate_structured(self, request: Any) -> Any:
+            raw = json.dumps(
+                {
+                    "decision": "reject",
+                    "grade": "B-",
+                    "reason_markdown": "placeholder",
+                    "cited_files": [],
+                }
+            )
+            return SimpleNamespace(
+                raw_json=raw,
+                parsed=None,
+                prompt_tokens=5,
+                completion_tokens=5,
+            )
+
+    harness = InAppSdkHarness()
+    with pytest.raises(ProviderSchemaError) as exc_info:
+        await harness.run(
+            ctx,
+            {
+                "slug": "refinement-auditor",
+                "repo_access_mode": "none",
+                "provider": StubStructuredProvider(),
+            },
+        )
+    assert exc_info.value.code == "VERDICT_NON_SUBSTANTIVE_REASON"
+
+
+def test_non_substantive_code_preserved_and_fail_closed() -> None:
+    """VERDICT_NON_SUBSTANTIVE_REASON is in worker preserved & async_gate fail-closed sets."""
+    from agent.gates.worker import _PRESERVED_FAILURE_CODES
+    from kanban.workflows.async_gate import _FAIL_CLOSED_SECURITY_CODES
+
+    assert "VERDICT_NON_SUBSTANTIVE_REASON" in _PRESERVED_FAILURE_CODES
+    assert "VERDICT_NON_SUBSTANTIVE_REASON" in _FAIL_CLOSED_SECURITY_CODES
