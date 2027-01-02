@@ -252,10 +252,10 @@ def markdown_to_html(md: str) -> str:
 
 
 def load_all_tickets() -> tuple[
-    dict[str, tuple[dict, str]], dict[str, tuple[dict, str]], list[list[str]]
+    dict[str, tuple[dict[str, Any], str]], dict[str, tuple[dict[str, Any], str]], list[list[str]]
 ]:
-    epics: dict[str, tuple[dict, str]] = {}
-    tickets: dict[str, tuple[dict, str]] = {}
+    epics: dict[str, tuple[dict[str, Any], str]] = {}
+    tickets: dict[str, tuple[dict[str, Any], str]] = {}
     for path in sorted(TICKETS_DIR.glob("KB-*.md")):
         raw = _read_text_nofollow(path, label=path.name)
         m = re.match(r"^---\n(.*?)\n---\n(.*)$", raw, re.S)
@@ -296,7 +296,9 @@ def load_all_tickets() -> tuple[
     return epics, tickets, waves
 
 
-def render_final_markdown(local_id: str, real_key: str, body: str, mapping: dict[str, dict]) -> str:
+def render_final_markdown(
+    local_id: str, real_key: str, body: str, mapping: dict[str, dict[str, Any]]
+) -> str:
     rendered = body.replace("<TICKET_ID>", real_key)
 
     def repl_kb(match: re.Match[str]) -> str:
@@ -317,7 +319,7 @@ def render_final_markdown(local_id: str, real_key: str, body: str, mapping: dict
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Refuse all HTTP redirects so x-api-key headers are never forwarded cross-origin."""
 
-    def redirect_request(  # type: ignore[override]
+    def redirect_request(
         self,
         req: urllib.request.Request,
         fp: Any,
