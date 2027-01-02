@@ -48,6 +48,7 @@ _PRESERVED_FAILURE_CODES: frozenset[str] = frozenset(
         "REDIRECT_REFUSED",
         "DELEGATION_ATTENUATION_VIOLATION",
         "DELEGATION_CHAIN_REVOKED",
+        "VERDICT_NON_SUBSTANTIVE_REASON",
     }
 )
 _RC_AGENT_SLUGS: Final[frozenset[str]] = frozenset(
