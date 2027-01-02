@@ -381,7 +381,13 @@ class StrictVerdictSchema(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    cited_files: list[str] = Field(default_factory=list)
+    cited_files: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Bare repo-relative paths only (no trailing line notes or parentheticals), "
+            "e.g. 'src/app.py'."
+        ),
+    )
     dod_checks: list[str] = Field(default_factory=list)
     adversarial_checks: list[str] = Field(default_factory=list)
     reason_markdown: str = Field(
@@ -404,7 +410,12 @@ class StrictRcVerdictSchema(StrictVerdictSchema):
     and decision to prevent premature rubber-stamp approvals.
     """
 
-    cited_files: list[str]
+    cited_files: list[str] = Field(
+        description=(
+            "Bare repo-relative paths only (no trailing line notes or parentheticals), "
+            "e.g. 'src/app.py'."
+        ),
+    )
     dod_checks: list[str] = Field(default_factory=list)
     adversarial_checks: list[str] = Field(default_factory=list)
     reason_markdown: str = Field(
@@ -863,7 +874,8 @@ def _normalize_and_validate_verdict(
     return parsed, json.dumps(normalized)
 
 
-_LINE_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r":L?\d+(?:-L?\d+)?$")
+_TRAILING_PAREN_NOTE_RE: Final[re.Pattern[str]] = re.compile(r"\s+\([^()]{1,160}\)$")
+_LINE_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"(?:[:#]L?\d+(?:[-,]L?\d+)*)$")
 _DOD_STATUS_WORDS: Final[str] = r"(?:FAIL(?:ED)?|UNVERIFIED|NEEDS[ _]WORK|MISSING)"
 _DOD_FAIL_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     rf"(?:"
@@ -892,7 +904,14 @@ _RC_MIN_APPROVE_REASON_CHARS: Final[int] = 100
 def _normalize_repo_path_ref(raw_path: str) -> str:
     """Normalize a repository path or file:line reference for grounded comparison."""
     cleaned = raw_path.strip().replace("\\", "/")
-    cleaned = _LINE_SUFFIX_RE.sub("", cleaned)
+    for _ in range(2):
+        updated = _TRAILING_PAREN_NOTE_RE.sub("", cleaned).strip()
+        updated = updated.strip("`'\"")
+        updated = updated.strip()
+        updated = _LINE_SUFFIX_RE.sub("", updated).strip()
+        if updated == cleaned:
+            break
+        cleaned = updated
     while cleaned.startswith("./"):
         cleaned = cleaned[2:]
     return cleaned.lstrip("/")

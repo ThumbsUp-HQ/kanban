@@ -26,9 +26,13 @@ from agent.harnesses.in_app_sdk import (
     PASSING_PROOF_GRADES,
     REALITY_CHECKER_SLUGS,
     InAppSdkHarness,
+    StrictRcVerdictSchema,
     StrictVerdictSchema,
+    ToolCallTrace,
     VerdictGrade,
+    _evaluate_rc_evidence_gate,
     _normalize_and_validate_verdict,
+    _normalize_repo_path_ref,
     load_reality_checker_guidance,
 )
 from agent.providers.base import (
@@ -555,3 +559,121 @@ async def test_canonical_prompt_sandwich_in_structured_branch_and_runner_flag(sl
     )
     assert isinstance(loaded_agent_dict, dict)
     assert loaded_agent_dict["reality_checker"] is True
+
+
+def _rc_trace(
+    tool_name: str,
+    path: str,
+    *,
+    image_delivery_status: str | None = None,
+) -> ToolCallTrace:
+    return ToolCallTrace(
+        tool_name=tool_name,
+        args_redacted={"path": path},
+        status="ok",
+        output_bytes=256,
+        duration_ms=5,
+        image_delivery_status=image_delivery_status,  # type: ignore[arg-type]
+    )
+
+
+def test_rc_cited_path_normalization_kan942_passes_gate() -> None:
+    """KAN-942 annotated cited_files normalize cleanly and pass when backed by real traces."""
+    verdict = StrictRcVerdictSchema.model_validate(
+        {
+            "cited_files": [
+                "kanban/web/src/app/AppShell.test.tsx (lines 840-875, read directly)",
+                "`kanban/web/src/app/AppShell.tsx:259` (grep-verified)",
+                "kanban/web/src/app/routes.tsx#L2214-L2219",
+                "docs/qa/KAN-942/screenshots/admin-lemmas-desktop-1440x900-light.png (visually inspected)",
+            ],
+            "dod_checks": [
+                "PASS: Admin lemma route renders correctly and tests cover lines 840-875."
+            ],
+            "adversarial_checks": [
+                "Probed missing auth and malformed lemma slug; both fail closed with 401/400."
+            ],
+            "reason_markdown": (
+                "Verified AppShell.test.tsx, AppShell.tsx, routes.tsx, and the desktop "
+                "light screenshot directly via repo_read_file and repo_view_image with "
+                "all DoD clauses satisfied."
+            ),
+            "grade": "A",
+            "decision": "approve",
+        }
+    )
+    traces = [
+        _rc_trace("repo_read_file", "kanban/web/src/app/AppShell.test.tsx"),
+        _rc_trace("repo_read_file", "kanban/web/src/app/AppShell.tsx"),
+        _rc_trace("repo_read_file", "kanban/web/src/app/routes.tsx"),
+        _rc_trace(
+            "repo_view_image",
+            "docs/qa/KAN-942/screenshots/admin-lemmas-desktop-1440x900-light.png",
+            image_delivery_status="attached",
+        ),
+    ]
+    assert _evaluate_rc_evidence_gate(verdict, traces) == []
+
+
+def test_rc_cited_path_uninspected_fake_with_note_still_fails() -> None:
+    """Uninspected fake path with a trailing note must still trigger INV-RC-CITED-01."""
+    verdict = StrictRcVerdictSchema.model_validate(
+        {
+            "cited_files": ["kanban/web/src/app/fake.tsx (read directly)"],
+            "dod_checks": ["PASS: Claimed inspection of fake.tsx for DoD verification."],
+            "adversarial_checks": [
+                "Probed missing auth and malformed payload; both fail closed with 401/400."
+            ],
+            "reason_markdown": (
+                "Claimed to inspect fake.tsx directly for DoD compliance, but no tool "
+                "trace ever read that file from the repository."
+            ),
+            "grade": "A",
+            "decision": "approve",
+        }
+    )
+    traces = [_rc_trace("repo_read_file", "kanban/web/src/app/AppShell.tsx")]
+    violations = _evaluate_rc_evidence_gate(verdict, traces)
+    assert any("INV-RC-CITED-01" in v for v in violations)
+
+
+def test_rc_cited_screenshot_with_note_triggers_vision_gate() -> None:
+    """Unattached screenshot with trailing parenthetical note must trigger INV-RC-VISION-01."""
+    verdict = StrictRcVerdictSchema.model_validate(
+        {
+            "cited_files": [
+                "kanban/web/src/app/AppShell.tsx",
+                "docs/qa/KAN-942/screenshots/foo.png (visually inspected)",
+            ],
+            "dod_checks": ["PASS: AppShell renders as expected in desktop view."],
+            "adversarial_checks": [
+                "Probed missing auth and invalid route params; both fail closed cleanly."
+            ],
+            "reason_markdown": (
+                "Verified AppShell.tsx directly via repo_read_file and claimed visual "
+                "inspection of foo.png without an attached repo_view_image trace."
+            ),
+            "grade": "A",
+            "decision": "approve",
+        }
+    )
+    traces = [_rc_trace("repo_read_file", "kanban/web/src/app/AppShell.tsx")]
+    violations = _evaluate_rc_evidence_gate(verdict, traces)
+    assert any("INV-RC-VISION-01" in v for v in violations)
+
+
+def test_normalize_repo_path_preserves_internal_parentheses() -> None:
+    """Real filenames with internal parentheses must remain intact."""
+    assert _normalize_repo_path_ref("docs/notes (copy).md") == "docs/notes (copy).md"
+    assert (
+        _normalize_repo_path_ref("`kanban/web/src/app/AppShell.tsx:259` (grep-verified)")
+        == "kanban/web/src/app/AppShell.tsx"
+    )
+    assert (
+        _normalize_repo_path_ref("kanban/web/src/app/routes.tsx#L2214-L2219")
+        == "kanban/web/src/app/routes.tsx"
+    )
+    assert (
+        _normalize_repo_path_ref("docs/qa/KAN-942/screenshots/foo.png (visually inspected)")
+        == "docs/qa/KAN-942/screenshots/foo.png"
+    )
