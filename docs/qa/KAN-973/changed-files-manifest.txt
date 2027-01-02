@@ -1,8 +1,8 @@
 03a6d9136590bca53342b01951f3661d3a7c5adc7d526d667257556375426553  .forgejo/workflows/release.yml
-4b75f918b8ae36a2dd280f6cc32df441e5b3e87623013eb86d2111dbe4e16e5e  docs/qa/KAN-973/api-specialist-review.md
+65d9f396853a53eb5373a2478582e9a4052f4d9094ae0e82fcc69684661ca411  docs/qa/KAN-973/api-specialist-review.md
 84cd499f9d82c27b831292f86c04989e409a4baf4dc0cc8173fe6acb60ce8d33  docs/qa/KAN-973/build-check.txt
 ae001cc6c9dc1b3448f3c1f232a5e2ec693ef7f7dec5752dd4f8321c06693230  docs/qa/KAN-973/git-diff.patch
-f76abd96e1d57cc62f622afc86a4c21442809596a56b8e0571610464d5c2cd53  docs/qa/KAN-973/message-to-reality-checker.md
+51c117bc295d1e7a205c8cff8d445eb1f07494e920835d32670c537139518541  docs/qa/KAN-973/message-to-reality-checker.md
 cf241a20b675364609a554c6efb69347367057696f5dacf58f1261b0dbffe56e  docs/qa/KAN-973/primary-source-excerpts.md
 776a582d06bd15aa84e9af9e6c3f8ac5f8a7f38d330aa7ed4099fa5bf1eaa46a  docs/qa/KAN-973/ui-specialist-review.md
 91d7e0bba4af2ea16951f86a48b34e82496642ea54b2820602ffcca410982073  docs/qa/KAN-973/unit-test-results.txt
