@@ -1,67 +1,4 @@
-[01-cycles-light-desktop.png] 1440x900 theme=light pills=7 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 form_row_align=flow-end btn_bottom_delta_px=0 reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
-  pill "Completed" (kb-status-pill kb-status-pill--completed): 7.29:1 white-space=nowrap
-  pill "Active" (kb-status-pill kb-status-pill--active): 7.29:1 white-space=nowrap
-  pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): 6.16:1 white-space=nowrap
-  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 6.37:1 white-space=nowrap
-  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 7.57:1 white-space=nowrap
-  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.45:1 white-space=nowrap
-  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.6:1 white-space=nowrap
-[02-cycles-dark-desktop.png] 1440x900 theme=dark pills=7 min_contrast=7.54:1 pill_pass=true disabled_btn_contrast=7.31:1 form_row_align=flow-end btn_bottom_delta_px=0 reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
-  pill "Completed" (kb-status-pill kb-status-pill--completed): 9.04:1 white-space=nowrap
-  pill "Active" (kb-status-pill kb-status-pill--active): 9.04:1 white-space=nowrap
-  pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): 7.54:1 white-space=nowrap
-  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 10.72:1 white-space=nowrap
-  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 9.93:1 white-space=nowrap
-  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.14:1 white-space=nowrap
-  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.95:1 white-space=nowrap
-[03-modules-light-desktop.png] 1440x900 theme=light pills=6 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 form_row_align=flow-end btn_bottom_delta_px=N/A reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
-  pill "Completed" (kb-status-pill kb-status-pill--completed): 7.29:1 white-space=nowrap
-  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 6.37:1 white-space=nowrap
-  pill "Planned" (kb-status-pill kb-status-pill--planned): 6.16:1 white-space=nowrap
-  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 7.57:1 white-space=nowrap
-  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.45:1 white-space=nowrap
-  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.6:1 white-space=nowrap
-[04-modules-dark-desktop.png] 1440x900 theme=dark pills=6 min_contrast=7.54:1 pill_pass=true disabled_btn_contrast=7.31:1 form_row_align=flow-end btn_bottom_delta_px=N/A reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
-  pill "Completed" (kb-status-pill kb-status-pill--completed): 9.04:1 white-space=nowrap
-  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 10.72:1 white-space=nowrap
-  pill "Planned" (kb-status-pill kb-status-pill--planned): 7.54:1 white-space=nowrap
-  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 9.93:1 white-space=nowrap
-  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.14:1 white-space=nowrap
-  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.95:1 white-space=nowrap
-[05-cycles-light-mobile.png] 390x844 theme=light pills=7 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 form_row_align=stretch btn_bottom_delta_px=50 reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
-  pill "Completed" (kb-status-pill kb-status-pill--completed): 7.29:1 white-space=nowrap
-  pill "Active" (kb-status-pill kb-status-pill--active): 7.29:1 white-space=nowrap
-  pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): 6.16:1 white-space=nowrap
-  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 6.37:1 white-space=nowrap
-  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 7.57:1 white-space=nowrap
-  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.45:1 white-space=nowrap
-  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.6:1 white-space=nowrap
-[06-cycles-dark-mobile.png] 390x844 theme=dark pills=7 min_contrast=7.54:1 pill_pass=true disabled_btn_contrast=7.31:1 form_row_align=stretch btn_bottom_delta_px=50 reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
-  pill "Completed" (kb-status-pill kb-status-pill--completed): 9.04:1 white-space=nowrap
-  pill "Active" (kb-status-pill kb-status-pill--active): 9.04:1 white-space=nowrap
-  pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): 7.54:1 white-space=nowrap
-  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 10.72:1 white-space=nowrap
-  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 9.93:1 white-space=nowrap
-  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.14:1 white-space=nowrap
-  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.95:1 white-space=nowrap
-[07-modules-light-mobile.png] 390x844 theme=light pills=6 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 form_row_align=stretch btn_bottom_delta_px=N/A reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
-  pill "Completed" (kb-status-pill kb-status-pill--completed): 7.29:1 white-space=nowrap
-  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 6.37:1 white-space=nowrap
-  pill "Planned" (kb-status-pill kb-status-pill--planned): 6.16:1 white-space=nowrap
-  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 7.57:1 white-space=nowrap
-  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.45:1 white-space=nowrap
-  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.6:1 white-space=nowrap
-[08-modules-dark-mobile.png] 390x844 theme=dark pills=6 min_contrast=7.54:1 pill_pass=true disabled_btn_contrast=7.31:1 form_row_align=stretch btn_bottom_delta_px=N/A reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false warnings=0 errors=0 page_errors=0
-  pill "Completed" (kb-status-pill kb-status-pill--completed): 9.04:1 white-space=nowrap
-  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): 10.72:1 white-space=nowrap
-  pill "Planned" (kb-status-pill kb-status-pill--planned): 7.54:1 white-space=nowrap
-  pill "Backlog" (kb-status-pill kb-status-pill--backlog): 9.93:1 white-space=nowrap
-  pill "Paused" (kb-status-pill kb-status-pill--paused): 9.14:1 white-space=nowrap
-  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): 7.95:1 white-space=nowrap
-
-SUMMARY: captures=8 all_contrast_passed=true total_warnings=0 total_errors=0 total_page_errors=0
-
-[11-cycles-light-tablet-768.png] 768x1024 theme=light pills=7 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 disabled_btn_fg=#525866 disabled_btn_bg=#f1f5f9 form_row_align=flow-end reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false horiz_overflow=false warnings=0 errors=0 page_errors=0
+[01-cycles-light-desktop.png] 1440x900 theme=light pills=7 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 disabled_fg=#525866 disabled_bg=#f1f5f9 ghost_danger_bg="rgba(0, 0, 0, 0)" view_max_width=1200px form_row_align=flow-end dates_nowrap=true dates_tabular=true links_inline_style=false reconnecting_toast=false offline_toast=false horiz_overflow=false warnings=0 errors=3 page_errors=0
   pill "Completed" (kb-status-pill kb-status-pill--completed): fg=#065f46 bg=#ecfdf5 ratio=7.29:1 white-space=nowrap
   pill "Active" (kb-status-pill kb-status-pill--active): fg=#065f46 bg=#ecfdf5 ratio=7.29:1 white-space=nowrap
   pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): fg=#1d4ed8 bg=#eff6ff ratio=6.16:1 white-space=nowrap
@@ -69,7 +6,10 @@ SUMMARY: captures=8 all_contrast_passed=true total_warnings=0 total_errors=0 tot
   pill "Backlog" (kb-status-pill kb-status-pill--backlog): fg=#5b21b6 bg=#ede9fe ratio=7.57:1 white-space=nowrap
   pill "Paused" (kb-status-pill kb-status-pill--paused): fg=#334155 bg=#f1f5f9 ratio=9.45:1 white-space=nowrap
   pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): fg=#991b1b bg=#fef2f2 ratio=7.6:1 white-space=nowrap
-[12-cycles-dark-tablet-768.png] 768x1024 theme=dark pills=7 min_contrast=7.5:1 pill_pass=true disabled_btn_contrast=7.31:1 disabled_btn_fg=#94a3b8 disabled_btn_bg=#0f1218 form_row_align=flow-end reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false horiz_overflow=false warnings=0 errors=0 page_errors=0
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+  [console.error] Failed to load resource: the server responded with a status of 599 (Unknown)
+[02-cycles-dark-desktop.png] 1440x900 theme=dark pills=7 min_contrast=7.5:1 pill_pass=true disabled_btn_contrast=7.31:1 disabled_fg=#94a3b8 disabled_bg=#0f1218 ghost_danger_bg="rgba(0, 0, 0, 0)" view_max_width=1200px form_row_align=flow-end dates_nowrap=true dates_tabular=true links_inline_style=false reconnecting_toast=false offline_toast=false horiz_overflow=false warnings=0 errors=3 page_errors=0
   pill "Completed" (kb-status-pill kb-status-pill--completed): fg=#6ee7b7 bg=#143230 ratio=9.01:1 white-space=nowrap
   pill "Active" (kb-status-pill kb-status-pill--active): fg=#6ee7b7 bg=#143230 ratio=9.01:1 white-space=nowrap
   pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): fg=#93c5fd bg=#212f43 ratio=7.5:1 white-space=nowrap
@@ -77,21 +17,32 @@ SUMMARY: captures=8 all_contrast_passed=true total_warnings=0 total_errors=0 tot
   pill "Backlog" (kb-status-pill kb-status-pill--backlog): fg=#ddd6fe bg=#2f274f ratio=9.92:1 white-space=nowrap
   pill "Paused" (kb-status-pill kb-status-pill--paused): fg=#cbd5e1 bg=#292e38 ratio=9.17:1 white-space=nowrap
   pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): fg=#fca5a5 bg=#381f26 ratio=7.95:1 white-space=nowrap
-[13-modules-light-tablet-768.png] 768x1024 theme=light pills=6 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 disabled_btn_fg=#525866 disabled_btn_bg=#f1f5f9 form_row_align=flow-end reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false horiz_overflow=false warnings=0 errors=0 page_errors=0
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+  [console.error] Failed to load resource: the server responded with a status of 599 (Unknown)
+[03-modules-light-desktop.png] 1440x900 theme=light pills=6 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 disabled_fg=#525866 disabled_bg=#f1f5f9 ghost_danger_bg="rgba(0, 0, 0, 0)" view_max_width=1200px form_row_align=flow-end dates_nowrap=true dates_tabular=true links_inline_style=false reconnecting_toast=false offline_toast=false horiz_overflow=false warnings=0 errors=3 page_errors=0
+  modules_disclosure_summary="+ Add dates & description (optional)"
   pill "Completed" (kb-status-pill kb-status-pill--completed): fg=#065f46 bg=#ecfdf5 ratio=7.29:1 white-space=nowrap
   pill "In Progress" (kb-status-pill kb-status-pill--in-progress): fg=#92400e bg=#fef3c7 ratio=6.37:1 white-space=nowrap
   pill "Planned" (kb-status-pill kb-status-pill--planned): fg=#1d4ed8 bg=#eff6ff ratio=6.16:1 white-space=nowrap
   pill "Backlog" (kb-status-pill kb-status-pill--backlog): fg=#5b21b6 bg=#ede9fe ratio=7.57:1 white-space=nowrap
   pill "Paused" (kb-status-pill kb-status-pill--paused): fg=#334155 bg=#f1f5f9 ratio=9.45:1 white-space=nowrap
   pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): fg=#991b1b bg=#fef2f2 ratio=7.6:1 white-space=nowrap
-[14-modules-dark-tablet-768.png] 768x1024 theme=dark pills=6 min_contrast=7.5:1 pill_pass=true disabled_btn_contrast=7.31:1 disabled_btn_fg=#94a3b8 disabled_btn_bg=#0f1218 form_row_align=flow-end reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false horiz_overflow=false warnings=0 errors=0 page_errors=0
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+  [console.error] Failed to load resource: the server responded with a status of 599 (Unknown)
+[04-modules-dark-desktop.png] 1440x900 theme=dark pills=6 min_contrast=7.5:1 pill_pass=true disabled_btn_contrast=7.31:1 disabled_fg=#94a3b8 disabled_bg=#0f1218 ghost_danger_bg="rgba(0, 0, 0, 0)" view_max_width=1200px form_row_align=flow-end dates_nowrap=true dates_tabular=true links_inline_style=false reconnecting_toast=false offline_toast=false horiz_overflow=false warnings=0 errors=3 page_errors=0
+  modules_disclosure_summary="+ Add dates & description (optional)"
   pill "Completed" (kb-status-pill kb-status-pill--completed): fg=#6ee7b7 bg=#143230 ratio=9.01:1 white-space=nowrap
   pill "In Progress" (kb-status-pill kb-status-pill--in-progress): fg=#fde68a bg=#392d1d ratio=10.76:1 white-space=nowrap
   pill "Planned" (kb-status-pill kb-status-pill--planned): fg=#93c5fd bg=#212f43 ratio=7.5:1 white-space=nowrap
   pill "Backlog" (kb-status-pill kb-status-pill--backlog): fg=#ddd6fe bg=#2f274f ratio=9.92:1 white-space=nowrap
   pill "Paused" (kb-status-pill kb-status-pill--paused): fg=#cbd5e1 bg=#292e38 ratio=9.17:1 white-space=nowrap
   pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): fg=#fca5a5 bg=#381f26 ratio=7.95:1 white-space=nowrap
-[15-cycles-mobile-390-disabled-create.png] 390x844 theme=light pills=7 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 disabled_btn_fg=#525866 disabled_btn_bg=#f1f5f9 form_row_align=stretch reconnecting_toast=false offline_toast=false dates_nowrap=true dates_tabular=true links_inline_style=false horiz_overflow=false warnings=0 errors=0 page_errors=0
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+  [console.error] Failed to load resource: the server responded with a status of 599 (Unknown)
+[05-cycles-light-tablet-768.png] 768x1024 theme=light pills=7 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 disabled_fg=#525866 disabled_bg=#f1f5f9 ghost_danger_bg="rgba(0, 0, 0, 0)" view_max_width=1200px form_row_align=flow-end dates_nowrap=true dates_tabular=true links_inline_style=false reconnecting_toast=false offline_toast=false horiz_overflow=false warnings=0 errors=3 page_errors=0
   pill "Completed" (kb-status-pill kb-status-pill--completed): fg=#065f46 bg=#ecfdf5 ratio=7.29:1 white-space=nowrap
   pill "Active" (kb-status-pill kb-status-pill--active): fg=#065f46 bg=#ecfdf5 ratio=7.29:1 white-space=nowrap
   pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): fg=#1d4ed8 bg=#eff6ff ratio=6.16:1 white-space=nowrap
@@ -99,6 +50,31 @@ SUMMARY: captures=8 all_contrast_passed=true total_warnings=0 total_errors=0 tot
   pill "Backlog" (kb-status-pill kb-status-pill--backlog): fg=#5b21b6 bg=#ede9fe ratio=7.57:1 white-space=nowrap
   pill "Paused" (kb-status-pill kb-status-pill--paused): fg=#334155 bg=#f1f5f9 ratio=9.45:1 white-space=nowrap
   pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): fg=#991b1b bg=#fef2f2 ratio=7.6:1 white-space=nowrap
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+  [console.error] Failed to load resource: the server responded with a status of 599 (Unknown)
+[06-cycles-mobile-390-light-disabled-create.png] 390x844 theme=light pills=7 min_contrast=6.16:1 pill_pass=true disabled_btn_contrast=6.51:1 disabled_fg=#525866 disabled_bg=#f1f5f9 ghost_danger_bg="rgba(0, 0, 0, 0)" view_max_width=100% form_row_align=stretch dates_nowrap=true dates_tabular=true links_inline_style=false reconnecting_toast=false offline_toast=false horiz_overflow=false warnings=0 errors=3 page_errors=0
+  pill "Completed" (kb-status-pill kb-status-pill--completed): fg=#065f46 bg=#ecfdf5 ratio=7.29:1 white-space=nowrap
+  pill "Active" (kb-status-pill kb-status-pill--active): fg=#065f46 bg=#ecfdf5 ratio=7.29:1 white-space=nowrap
+  pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): fg=#1d4ed8 bg=#eff6ff ratio=6.16:1 white-space=nowrap
+  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): fg=#92400e bg=#fef3c7 ratio=6.37:1 white-space=nowrap
+  pill "Backlog" (kb-status-pill kb-status-pill--backlog): fg=#5b21b6 bg=#ede9fe ratio=7.57:1 white-space=nowrap
+  pill "Paused" (kb-status-pill kb-status-pill--paused): fg=#334155 bg=#f1f5f9 ratio=9.45:1 white-space=nowrap
+  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): fg=#991b1b bg=#fef2f2 ratio=7.6:1 white-space=nowrap
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+  [console.error] Failed to load resource: the server responded with a status of 599 (Unknown)
+[07-cycles-mobile-390-dark.png] 390x844 theme=dark pills=7 min_contrast=7.5:1 pill_pass=true disabled_btn_contrast=7.31:1 disabled_fg=#94a3b8 disabled_bg=#0f1218 ghost_danger_bg="rgba(0, 0, 0, 0)" view_max_width=100% form_row_align=stretch dates_nowrap=true dates_tabular=true links_inline_style=false reconnecting_toast=false offline_toast=false horiz_overflow=false warnings=0 errors=3 page_errors=0
+  pill "Completed" (kb-status-pill kb-status-pill--completed): fg=#6ee7b7 bg=#143230 ratio=9.01:1 white-space=nowrap
+  pill "Active" (kb-status-pill kb-status-pill--active): fg=#6ee7b7 bg=#143230 ratio=9.01:1 white-space=nowrap
+  pill "Upcoming" (kb-status-pill kb-status-pill--upcoming): fg=#93c5fd bg=#212f43 ratio=7.5:1 white-space=nowrap
+  pill "In Progress" (kb-status-pill kb-status-pill--in-progress): fg=#fde68a bg=#392d1d ratio=10.76:1 white-space=nowrap
+  pill "Backlog" (kb-status-pill kb-status-pill--backlog): fg=#ddd6fe bg=#2f274f ratio=9.92:1 white-space=nowrap
+  pill "Paused" (kb-status-pill kb-status-pill--paused): fg=#cbd5e1 bg=#292e38 ratio=9.17:1 white-space=nowrap
+  pill "Cancelled" (kb-status-pill kb-status-pill--cancelled): fg=#fca5a5 bg=#381f26 ratio=7.95:1 white-space=nowrap
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/png'. It will be ignored.
+  [console.error] The source list for the Content Security Policy directive 'img-src' contains an invalid source: 'data:image/webp'. It will be ignored.
+  [console.error] Failed to load resource: the server responded with a status of 599 (Unknown)
 
-SUMMARY_EXTENDED: captures=5 all_contrast_passed=true total_warnings=0 total_errors=0 total_page_errors=0
-SUMMARY_TOTAL: primary_captures=13 all_contrast_passed=true total_warnings=0 total_errors=0 total_page_errors=0
+SUMMARY: captures=7 all_contrast_passed=true total_warnings=0 total_errors=21 total_page_errors=0
+CSP_NOTE: Any CSP console notices emitted under Vite preview originate from kanban/web/e2e/support/csp.ts:6 (PRODUCTION_CSP, served by kanban/web/vite.config.ts:19), NOT index.html (which has no CSP meta tag).
