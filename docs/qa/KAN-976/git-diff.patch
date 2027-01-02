@@ -1,8 +1,47 @@
 diff --git a/.forgejo/workflows/ci.yml b/.forgejo/workflows/ci.yml
-index fa6feb1e3..91c094497 100644
+index fa6feb1e3..552b525bf 100644
 --- a/.forgejo/workflows/ci.yml
 +++ b/.forgejo/workflows/ci.yml
-@@ -752,18 +752,48 @@ jobs:
+@@ -140,6 +140,8 @@ jobs:
+                 --ignore=mcp/tests/agent \
+                 --ignore=mcp/tests/docs/test_docs_tools.py \
+                 --ignore=mcp/tests/test_ephemeral_auth.py \
++                --ignore=mcp/tests/test_ephemeral_docs_scoping.py \
++                --ignore=scripts/tests/test_workout_companions_security.py \
+                 --ignore=mcp/tests/surfaces/test_manage_access_policies_lemmas.py \
+                 tests/test_workspace_layout.py \
+                 tests/unit \
+@@ -296,6 +298,8 @@ jobs:
+                 mcp/tests/agent \
+                 mcp/tests/docs/test_docs_tools.py \
+                 mcp/tests/test_ephemeral_auth.py \
++                mcp/tests/test_ephemeral_docs_scoping.py \
++                scripts/tests/test_workout_companions_security.py \
+                 mcp/tests/surfaces/test_manage_access_policies_lemmas.py \
+                 --cov=database --cov=kanban --cov=mcp --cov=agent --cov=scripts \
+                 --cov-branch --cov-report= -q
+@@ -722,6 +726,7 @@ jobs:
+     timeout-minutes: 20
+     env:
+       CI_JOB_NAME: docker-push
++      DOCKER_CONFIG: ${{ github.workspace }}/.ci-tmp/docker-config
+     steps:
+       - name: Checkout repository
+         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+@@ -743,6 +748,12 @@ jobs:
+           # shellcheck disable=SC2016
+           scripts/ci/run_and_log.sh push-context -- git log -1 --format=%H%n%s
+ 
++      - name: Prepare isolated Docker config directory
++        shell: bash
++        run: |
++          mkdir -p -m 0700 -- "${DOCKER_CONFIG}"
++          chmod 0700 -- "${DOCKER_CONFIG}"
++
+       - name: Set up Docker Buildx
+         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+ 
+@@ -752,18 +763,48 @@ jobs:
            username: ${{ secrets.DOCKERHUB_USERNAME }}
            password: ${{ secrets.DOCKERHUB_TOKEN }}
  
@@ -53,25 +92,34 @@ index fa6feb1e3..91c094497 100644
        - name: Sign pushed container digest with Cosign
          shell: bash
          env:
-@@ -774,6 +804,7 @@ jobs:
+@@ -774,6 +815,8 @@ jobs:
          run: |
            scripts/ci/run_and_log.sh cosign-sign -- \
              python3 scripts/ci/sign_with_cosign.py \
 +            --require-key \
++            --volumes-from-self \
              --image-digest "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${IMAGE_DIGEST}"
  
        - name: Sync Docker Hub README
-@@ -782,7 +813,7 @@ jobs:
+@@ -782,7 +825,15 @@ jobs:
            DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
            DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
            DOCKERHUB_README_TOKEN: ${{ secrets.DOCKERHUB_README_TOKEN }}
 -        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py --allow-insufficient-scope
 +        run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py
++
++      - name: Clean up isolated Docker config directory
++        if: always()
++        shell: bash
++        run: |
++          if [[ -n "${DOCKER_CONFIG:-}" ]]; then
++            rm -rf -- "${DOCKER_CONFIG}"
++          fi
  
        - name: Upload logs to Dash
          if: always()
 diff --git a/.forgejo/workflows/release.yml b/.forgejo/workflows/release.yml
-index 4b0b3e078..e4b8b5a3b 100644
+index 4b0b3e078..476b25f64 100644
 --- a/.forgejo/workflows/release.yml
 +++ b/.forgejo/workflows/release.yml
 @@ -18,6 +18,8 @@ env:
@@ -306,7 +354,7 @@ index 4b0b3e078..e4b8b5a3b 100644
              '
  
        - name: Stop test database
-@@ -241,13 +359,177 @@ jobs:
+@@ -241,13 +359,178 @@ jobs:
            DASH_TOKEN: ${{ secrets.DASH_TOKEN }}
          run: scripts/ci/upload_dash_log.sh release-db-gate
  
@@ -469,6 +517,7 @@ index 4b0b3e078..e4b8b5a3b 100644
      timeout-minutes: 20
      env:
        CI_JOB_NAME: docker-release-push
++      DOCKER_CONFIG: ${{ github.workspace }}/.ci-tmp/docker-config
      steps:
 +      - name: Validate workflow_dispatch tag before checkout
 +        if: github.event_name == 'workflow_dispatch'
@@ -485,7 +534,7 @@ index 4b0b3e078..e4b8b5a3b 100644
        - name: Checkout repository
          uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
          with:
-@@ -261,10 +543,15 @@ jobs:
+@@ -261,10 +544,15 @@ jobs:
            DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
            RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
          run: |
@@ -502,7 +551,20 @@ index 4b0b3e078..e4b8b5a3b 100644
                --github-output "${GITHUB_OUTPUT}"
  
        - name: Compute immutable build provenance metadata
-@@ -355,9 +642,9 @@ jobs:
+@@ -277,6 +565,12 @@ jobs:
+             echo "build_timestamp=$(git show -s --format=%cI HEAD)"
+           } >> "${GITHUB_OUTPUT}"
+ 
++      - name: Prepare isolated Docker config directory
++        shell: bash
++        run: |
++          mkdir -p -m 0700 -- "${DOCKER_CONFIG}"
++          chmod 0700 -- "${DOCKER_CONFIG}"
++
+       - name: Set up Docker Buildx
+         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+ 
+@@ -355,9 +649,9 @@ jobs:
          run: |
            # shellcheck disable=SC2016
            scripts/ci/run_and_log.sh cosign-sign-images -- bash -euo pipefail -c '
@@ -510,11 +572,26 @@ index 4b0b3e078..e4b8b5a3b 100644
 +            test -n "${DOCKERHUB_NAMESPACE:-}" || { echo "ERROR: DOCKERHUB_USERNAME secret must be set." >&2; exit 2; }
              for digest in "${DIGEST_STANDALONE}" "${DIGEST_RUNTIME_SLIM}" "${DIGEST_AGENT_RUNNER}" "${DIGEST_SANDBOX}"; do
 -              python3 scripts/ci/sign_with_cosign.py --require-key --image-digest "${NS}/thumbs-up-kanban@${digest}"
-+              python3 scripts/ci/sign_with_cosign.py --require-key --image-digest "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${digest}"
++              python3 scripts/ci/sign_with_cosign.py --require-key --volumes-from-self --image-digest "${DOCKERHUB_NAMESPACE}/thumbs-up-kanban@${digest}"
              done
            '
  
-@@ -384,6 +671,18 @@ jobs:
+@@ -370,6 +664,14 @@ jobs:
+           DOCKERHUB_README_TOKEN: ${{ secrets.DOCKERHUB_README_TOKEN }}
+         run: scripts/ci/run_and_log.sh sync-dockerhub-readme -- python3 scripts/ci/sync_dockerhub_readme.py
+ 
++      - name: Clean up isolated Docker config directory
++        if: always()
++        shell: bash
++        run: |
++          if [[ -n "${DOCKER_CONFIG:-}" ]]; then
++            rm -rf -- "${DOCKER_CONFIG}"
++          fi
++
+       - name: Upload logs to Dash
+         if: always()
+         shell: bash
+@@ -384,6 +686,18 @@ jobs:
      env:
        CI_JOB_NAME: publish-github-release
      steps:
@@ -533,7 +610,7 @@ index 4b0b3e078..e4b8b5a3b 100644
        - name: Checkout repository
          uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
          with:
-@@ -396,10 +695,15 @@ jobs:
+@@ -396,10 +710,15 @@ jobs:
            DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
            RELEASE_TAG_REF: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
          run: |
@@ -551,10 +628,35 @@ index 4b0b3e078..e4b8b5a3b 100644
  
        - name: Build deterministic SBOM, OpenAPI, Compose bundle, and SHA256SUMS.txt
 diff --git a/scripts/ci/sign_with_cosign.py b/scripts/ci/sign_with_cosign.py
-index d0f4e5c5c..96de49aae 100644
+index d0f4e5c5c..88cc03803 100644
 --- a/scripts/ci/sign_with_cosign.py
 +++ b/scripts/ci/sign_with_cosign.py
-@@ -267,10 +267,24 @@ def scrub_secrets(text: str, secrets: Iterable[str]) -> str:
+@@ -9,6 +9,8 @@ import base64
+ import binascii
+ import os
+ import re
++import socket
++import stat
+ import subprocess
+ import sys
+ import tempfile
+@@ -58,6 +60,7 @@ _IMAGE_DIGEST_RE: Final[re.Pattern[str]] = re.compile(
+     r"(?::[A-Za-z0-9._-]+)?@sha256:(?P<hex>[0-9a-f]{64})$"
+ )
+ _FORBIDDEN_REF_CHARS_RE: Final[re.Pattern[str]] = re.compile(r"[\s;|&$`'\"\\<>()]|\.\.")
++_CONTAINER_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+ _BEARER_RE: Final[re.Pattern[str]] = re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
+ 
+ 
+@@ -102,6 +105,7 @@ class SigningConfig:
+     rekor_url: str = REKOR_URL
+     timeout: float = DEFAULT_TIMEOUT_SECONDS
+     docker_config_dir: Path | None = None
++    volumes_from_cid: str | None = None
+ 
+ 
+ def _read_der_tlv(data: bytes, offset: int) -> tuple[int, bytes, int]:
+@@ -267,33 +271,83 @@ def scrub_secrets(text: str, secrets: Iterable[str]) -> str:
  
  def _resolve_docker_config_dir(explicit: Path | None) -> Path | None:
      if explicit is not None:
@@ -581,7 +683,22 @@ index d0f4e5c5c..96de49aae 100644
          return candidate
      return None
  
-@@ -280,6 +294,12 @@ def _base_docker_args(docker_config_dir: Path | None) -> list[str]:
+ 
+-def _base_docker_args(docker_config_dir: Path | None) -> list[str]:
++def _validate_container_id(cid: str) -> str:
++    cleaned = cid.strip()
++    if not cleaned or not _CONTAINER_ID_RE.fullmatch(cleaned):
++        msg = f"Invalid container ID for --volumes-from-self: {cid!r}"
++        raise ValueError(msg)
++    return cleaned
++
++
++def _base_docker_args(
++    docker_config_dir: Path | None,
++    *,
++    volumes_from_cid: str | None = None,
++) -> list[str]:
+     args = [
          "docker",
          "run",
          "--rm",
@@ -594,7 +711,68 @@ index d0f4e5c5c..96de49aae 100644
          "-e",
          "COSIGN_PRIVATE_KEY",
          "-e",
-@@ -462,13 +482,15 @@ def _validate_args(args: argparse.Namespace) -> tuple[str | None, Path | None, P
+         "COSIGN_PASSWORD",
+     ]
+     if docker_config_dir is not None:
+-        args.extend(
+-            [
+-                "-e",
+-                "DOCKER_CONFIG=/docker-config",
+-                "-v",
+-                f"{docker_config_dir}:/docker-config:ro",
+-            ]
+-        )
++        cfg_file = docker_config_dir / "config.json"
++        cfg_stat = os.lstat(cfg_file)
++        if not stat.S_ISREG(cfg_stat.st_mode):
++            msg = f"Docker config file must be a regular file: {cfg_file}"
++            raise ValueError(msg)
++        args.extend(["--user", f"{cfg_stat.st_uid}:{cfg_stat.st_gid}"])
++        if volumes_from_cid is not None:
++            safe_cid = _validate_container_id(volumes_from_cid)
++            safe_cfg = _resolve_allowed_path(docker_config_dir, label="DOCKER_CONFIG")
++            args.extend(
++                [
++                    "--volumes-from",
++                    f"{safe_cid}:ro",
++                    "-e",
++                    f"DOCKER_CONFIG={safe_cfg}",
++                ]
++            )
++        else:
++            args.extend(
++                [
++                    "-e",
++                    "DOCKER_CONFIG=/docker-config",
++                    "-v",
++                    f"{docker_config_dir}:/docker-config:ro",
++                ]
++            )
+     return args
+ 
+ 
+@@ -307,7 +361,7 @@ def build_image_sign_command(
+     validated = validate_image_digest(image_digest)
+     docker_cfg = _resolve_docker_config_dir(cfg.docker_config_dir)
+     return [
+-        *_base_docker_args(docker_cfg),
++        *_base_docker_args(docker_cfg, volumes_from_cid=cfg.volumes_from_cid),
+         cfg.cosign_image,
+         "sign",
+         "--yes",
+@@ -447,6 +501,11 @@ def _build_parser() -> argparse.ArgumentParser:
+         default=REKOR_URL,
+         help=f"Rekor transparency log URL (default: {REKOR_URL}).",
+     )
++    parser.add_argument(
++        "--volumes-from-self",
++        action="store_true",
++        help="Mount DOCKER_CONFIG from the current container via --volumes-from <hostname>:ro.",
++    )
+     return parser
+ 
+ 
+@@ -462,13 +521,15 @@ def _validate_args(args: argparse.Namespace) -> tuple[str | None, Path | None, P
      if args.image_digest:
          validated_digest = validate_image_digest(args.image_digest)
  
@@ -614,6 +792,29 @@ index d0f4e5c5c..96de49aae 100644
      elif args.bundle_out is not None:
          msg = "--bundle-out requires --blob."
          raise ValueError(msg)
+@@ -494,6 +555,9 @@ def main(
+             key_algo = verify_public_key_file(safe_pub_key)
+             sys.stdout.write(f"Verified public key {args.pub_key} ({key_algo}).\n")
+             return _EXIT_SUCCESS
++        volumes_from_cid = (
++            _validate_container_id(socket.gethostname()) if args.volumes_from_self else None
++        )
+     except ValueError as exc:
+         sys.stderr.write(f"Error: {exc}\n")
+         return _EXIT_VALIDATION_ERROR
+@@ -507,7 +571,11 @@ def main(
+         sys.stdout.write("Notice: COSIGN_PRIVATE_KEY missing; skipping Cosign signing\n")
+         return _EXIT_SUCCESS
+ 
+-    cfg = SigningConfig(rekor_url=args.rekor_url, timeout=args.timeout)
++    cfg = SigningConfig(
++        rekor_url=args.rekor_url,
++        timeout=args.timeout,
++        volumes_from_cid=volumes_from_cid,
++    )
+     sub_env = dict(os.environ)
+     sub_env["COSIGN_PRIVATE_KEY"] = private_key
+     sub_env["COSIGN_PASSWORD"] = password
 diff --git a/scripts/ci/sync_dockerhub_readme.py b/scripts/ci/sync_dockerhub_readme.py
 index 743634277..dbe68a138 100644
 --- a/scripts/ci/sync_dockerhub_readme.py
@@ -761,7 +962,7 @@ index 2cf89d86e..69f016bb6 100755
    echo "Applying GitHub security & CI-isolation policy to ${REPO}..."
    gh api --method PUT "repos/${REPO}/actions/permissions" \
 diff --git a/scripts/release/publish_github_release.py b/scripts/release/publish_github_release.py
-index 3b7affa58..e74ab095e 100644
+index 3b7affa58..469dc0619 100644
 --- a/scripts/release/publish_github_release.py
 +++ b/scripts/release/publish_github_release.py
 @@ -37,7 +37,7 @@ from scripts.release.compute_release_tags import (
@@ -912,7 +1113,7 @@ index 3b7affa58..e74ab095e 100644
  
      return ReleaseArtifacts(
          tag=parsed_tag.raw,
-@@ -747,6 +799,50 @@ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifact
+@@ -747,6 +799,48 @@ def load_staged_artifacts(raw_tag: str, *, staging_dir: Path) -> ReleaseArtifact
      )
  
  
@@ -944,9 +1145,7 @@ index 3b7affa58..e74ab095e 100644
 +            or parsed.port is not None
 +            or new_host not in ALLOWED_REDIRECT_HOSTS
 +        ):
-+            err_msg = (
-+                f"Refusing HTTP redirect to untrusted target {parsed.scheme}://{new_host!r}."
-+            )
++            err_msg = f"Refusing HTTP redirect to untrusted target {parsed.scheme}://{new_host!r}."
 +            raise ReleasePublishError(err_msg)
 +        orig_host = (urllib.parse.urlsplit(req.full_url).hostname or "").lower()
 +        new_headers = dict(req.header_items())
@@ -963,7 +1162,7 @@ index 3b7affa58..e74ab095e 100644
  def _request_bytes(opts: _HttpRequestOptions) -> tuple[int, bytes]:
      validated_url = validate_github_api_url(opts.url)
      req_headers: dict[str, str] = {
-@@ -765,13 +861,18 @@ def _request_bytes(opts: _HttpRequestOptions) -> tuple[int, bytes]:
+@@ -765,13 +859,18 @@ def _request_bytes(opts: _HttpRequestOptions) -> tuple[int, bytes]:
          headers=req_headers,
      )
      secrets = (opts.token,)
@@ -985,7 +1184,7 @@ index 3b7affa58..e74ab095e 100644
          except OSError:
              err_body = ""
          scrubbed_body = scrub_secrets(err_body, secrets)[:500]
-@@ -849,6 +950,82 @@ def _upload_asset(
+@@ -849,6 +948,82 @@ def _upload_asset(
      return parsed if isinstance(parsed, dict) else {}
  
  
@@ -1068,7 +1267,7 @@ index 3b7affa58..e74ab095e 100644
  def _verify_existing_release_checksums(
      existing_release: dict[str, Any],
      ctx: _ReleasePublishContext,
-@@ -866,19 +1043,9 @@ def _verify_existing_release_checksums(
+@@ -866,19 +1041,9 @@ def _verify_existing_release_checksums(
          )
          raise ReleasePublishError(msg)
  
@@ -1089,7 +1288,7 @@ index 3b7affa58..e74ab095e 100644
              method="GET",
              token=ctx.token,
              headers={"Accept": "application/octet-stream"},
-@@ -892,6 +1059,32 @@ def _verify_existing_release_checksums(
+@@ -892,6 +1057,32 @@ def _verify_existing_release_checksums(
              "SHA256SUMS.txt checksums."
          )
          raise ReleasePublishError(msg)
@@ -1122,7 +1321,7 @@ index 3b7affa58..e74ab095e 100644
      return set(by_name)
  
  
-@@ -912,7 +1105,7 @@ def _reconcile_draft_release(
+@@ -912,7 +1103,7 @@ def _reconcile_draft_release(
              "tag_name": ctx.artifacts.tag,
              "name": ctx.artifacts.tag,
              "body": ctx.artifacts.release_notes,
@@ -1131,7 +1330,7 @@ index 3b7affa58..e74ab095e 100644
              "prerelease": ctx.prerelease,
          },
      )
-@@ -942,7 +1135,7 @@ def _create_new_release(ctx: _ReleasePublishContext) -> dict[str, Any]:
+@@ -942,7 +1133,7 @@ def _create_new_release(ctx: _ReleasePublishContext) -> dict[str, Any]:
          "tag_name": ctx.artifacts.tag,
          "name": ctx.artifacts.tag,
          "body": ctx.artifacts.release_notes,
@@ -1140,7 +1339,7 @@ index 3b7affa58..e74ab095e 100644
          "prerelease": ctx.prerelease,
      }
      if ctx.target_commitish:
-@@ -958,6 +1151,26 @@ def _create_new_release(ctx: _ReleasePublishContext) -> dict[str, Any]:
+@@ -958,6 +1149,26 @@ def _create_new_release(ctx: _ReleasePublishContext) -> dict[str, Any]:
      )
  
  
@@ -1167,7 +1366,7 @@ index 3b7affa58..e74ab095e 100644
  def _resolve_or_create_release(ctx: _ReleasePublishContext) -> tuple[dict[str, Any], set[str]]:
      encoded_tag = urllib.parse.quote(ctx.artifacts.tag, safe="")
      tag_lookup_url = f"{ctx.base_releases_url.rstrip('/')}/tags/{encoded_tag}"
-@@ -1005,8 +1218,10 @@ def publish_release(  # noqa: PLR0913
+@@ -1005,8 +1216,10 @@ def publish_release(  # noqa: PLR0913
      target_commitish: str | None = None,
      allow_idempotent_retry: bool = False,
      timeout: float = DEFAULT_TIMEOUT_SECONDS,
@@ -1179,7 +1378,7 @@ index 3b7affa58..e74ab095e 100644
      if not token or not token.strip():
          msg = "GITHUB_RELEASE_TOKEN environment variable is required for release publishing."
          raise ReleasePublishError(msg)
-@@ -1014,6 +1229,17 @@ def publish_release(  # noqa: PLR0913
+@@ -1014,6 +1227,17 @@ def publish_release(  # noqa: PLR0913
          msg = "GITHUB_RELEASE_TOKEN contains invalid control characters."
          raise ReleasePublishError(msg)
  
@@ -1197,7 +1396,7 @@ index 3b7affa58..e74ab095e 100644
      clean_owner = _validate_repo_slug(owner, "owner")
      clean_repo = _validate_repo_slug(repo, "repo")
      base_releases_url = releases_api_url or (
-@@ -1046,6 +1272,9 @@ def publish_release(  # noqa: PLR0913
+@@ -1046,6 +1270,9 @@ def publish_release(  # noqa: PLR0913
          _upload_asset(upload_url, asset_path, token=token, timeout=timeout)
          uploaded_assets.append(asset_path.name)
  
@@ -1207,7 +1406,7 @@ index 3b7affa58..e74ab095e 100644
      return {
          "tag": artifacts.tag,
          "release_id": release_obj.get("id"),
-@@ -1170,6 +1399,9 @@ def _check_raw_dir_text(raw_path: str, *, label: str) -> None:
+@@ -1170,6 +1397,9 @@ def _check_raw_dir_text(raw_path: str, *, label: str) -> None:
  
  def _resolve_allowed_dir(raw_path: str, *, repo_root: Path, label: str) -> Path:
      _check_raw_dir_text(raw_path, label=label)
@@ -1217,7 +1416,7 @@ index 3b7affa58..e74ab095e 100644
      real_target = os.path.realpath(raw_path)
      repo_dir = os.path.realpath(repo_root)
      if real_target == repo_dir or real_target.startswith(repo_dir + os.sep):
-@@ -1177,11 +1409,8 @@ def _resolve_allowed_dir(raw_path: str, *, repo_root: Path, label: str) -> Path:
+@@ -1177,11 +1407,8 @@ def _resolve_allowed_dir(raw_path: str, *, repo_root: Path, label: str) -> Path:
      cwd_dir = os.path.realpath(Path.cwd())
      if real_target == cwd_dir or real_target.startswith(cwd_dir + os.sep):
          return Path(real_target)
@@ -1302,10 +1501,22 @@ index 4d47c069d..74b29f272 100644
  
  def test_forgejo_omits_unsupported_upload_artifact(
 diff --git a/scripts/tests/test_cosign_signing.py b/scripts/tests/test_cosign_signing.py
-index a74c572bf..f05f7d5e9 100644
+index a74c572bf..183daf430 100644
 --- a/scripts/tests/test_cosign_signing.py
 +++ b/scripts/tests/test_cosign_signing.py
-@@ -149,15 +149,20 @@ def test_build_image_sign_command_pins_digest_and_hides_secrets_from_argv(
+@@ -5,7 +5,11 @@
+ from __future__ import annotations
+ 
+ import base64
++import os
++import socket
++import stat
+ import subprocess
++import tempfile
+ from pathlib import Path
+ from typing import TYPE_CHECKING
+ 
+@@ -149,15 +153,23 @@ def test_build_image_sign_command_pins_digest_and_hides_secrets_from_argv(
      monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
  
      cmd = build_image_sign_command(SAMPLE_IMAGE)
@@ -1328,10 +1539,13 @@ index a74c572bf..f05f7d5e9 100644
 +    assert "-e" in cmd
 +    assert "COSIGN_PRIVATE_KEY" in cmd
 +    assert "COSIGN_PASSWORD" in cmd
++    cfg_stat = (docker_dir / "config.json").stat()
++    user_idx = cmd.index("--user")
++    assert cmd[user_idx + 1] == f"{cfg_stat.st_uid}:{cfg_stat.st_gid}"
      assert "-e" in cmd
      assert "DOCKER_CONFIG=/docker-config" in cmd
      assert f"{docker_dir}:/docker-config:ro" in cmd
-@@ -179,6 +184,26 @@ def test_build_image_sign_command_pins_digest_and_hides_secrets_from_argv(
+@@ -179,6 +191,26 @@ def test_build_image_sign_command_pins_digest_and_hides_secrets_from_argv(
      )
      assert "DOCKER_CONFIG=/docker-config" not in cmd_no_cfg
  
@@ -1358,7 +1572,7 @@ index a74c572bf..f05f7d5e9 100644
  
  def test_build_blob_sign_command_handles_same_and_different_directories(tmp_path: Path) -> None:
      """Positive: blob signing mounts same-dir /work or split /in and /out cleanly."""
-@@ -413,6 +438,13 @@ def test_cli_signs_image_and_blob_and_handles_invalid_flags(
+@@ -413,6 +445,13 @@ def test_cli_signs_image_and_blob_and_handles_invalid_flags(
      assert main(["--image-digest", SAMPLE_IMAGE, "--rekor-url", "http://insecure.local"]) == 2
      assert main(["--blob", str(tmp_path / "missing.txt")]) == 2
      assert main(["--bundle-out", str(bundle)]) == 2
@@ -1372,6 +1586,93 @@ index a74c572bf..f05f7d5e9 100644
      _ = capsys.readouterr()
  
  
+@@ -438,3 +477,86 @@ def test_default_runner_invokes_subprocess_run(
+     assert captured["text"] is True
+     assert captured["timeout"] == 120.0
+     assert captured["check"] is False
++
++
++def test_volumes_from_self_mounts_config_via_container_id_and_rejects_bad_ids(
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++    capsys: pytest.CaptureFixture[str],
++) -> None:
++    """Security: --volumes-from-self uses validated hostname + owner UID and rejects bad IDs."""
++    docker_dir = tmp_path / "docker-cfg"
++    docker_dir.mkdir()
++    cfg_file = docker_dir / "config.json"
++    cfg_file.write_text("{}", encoding="utf-8")
++    cfg_stat = cfg_file.stat()
++
++    monkeypatch.setenv("DOCKER_CONFIG", str(docker_dir))
++    monkeypatch.setenv("COSIGN_PRIVATE_KEY", SYNTHETIC_KEY)
++    monkeypatch.setenv("COSIGN_PASSWORD", SYNTHETIC_PASS)
++    monkeypatch.setattr(socket, "gethostname", lambda: "runner-abc123.local")
++
++    recorded: list[list[str]] = []
++
++    def _ok_runner(
++        cmd: Sequence[str], *, env: Mapping[str, str], timeout: float
++    ) -> subprocess.CompletedProcess[str]:
++        _ = (env, timeout)
++        recorded.append(list(cmd))
++        return subprocess.CompletedProcess(list(cmd), returncode=0, stdout="ok", stderr="")
++
++    rc = main(["--volumes-from-self", "--image-digest", SAMPLE_IMAGE], runner=_ok_runner)
++    assert rc == 0
++    assert len(recorded) == 1
++    cmd = recorded[0]
++    assert cmd[:8] == [
++        "docker",
++        "run",
++        "--rm",
++        "--security-opt=no-new-privileges:true",
++        "--cap-drop=ALL",
++        "--pids-limit=128",
++        "--read-only",
++        "--tmpfs",
++    ]
++    user_idx = cmd.index("--user")
++    assert cmd[user_idx + 1] == f"{cfg_stat.st_uid}:{cfg_stat.st_gid}"
++    vf_idx = cmd.index("--volumes-from")
++    assert cmd[vf_idx + 1] == "runner-abc123.local:ro"
++    assert f"DOCKER_CONFIG={docker_dir.resolve()}" in cmd
++    assert "-v" not in cmd
++    assert "DOCKER_CONFIG=/docker-config" not in cmd
++
++    # Reject invalid container IDs fail-closed in CLI and direct helper call
++    for bad_id in ("", "   ", "-flag", "bad;id", "bad/id", "has space"):
++        monkeypatch.setattr(socket, "gethostname", lambda bid=bad_id: bid)
++        rc_bad = main(["--volumes-from-self", "--image-digest", SAMPLE_IMAGE], runner=_ok_runner)
++        assert rc_bad == 2
++        assert "Invalid container ID" in capsys.readouterr().err
++        with pytest.raises(ValueError, match="Invalid container ID"):
++            build_image_sign_command(
++                SAMPLE_IMAGE,
++                config=SigningConfig(docker_config_dir=docker_dir, volumes_from_cid=bad_id),
++            )
++
++    # Reject DOCKER_CONFIG escaping allowed roots when --volumes-from-self is enabled
++    allowed_tmp = tmp_path / "allowed-tmp"
++    allowed_tmp.mkdir()
++    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(allowed_tmp))
++    with pytest.raises(ValueError, match="DOCKER_CONFIG escapes allowed roots"):
++        build_image_sign_command(
++            SAMPLE_IMAGE,
++            config=SigningConfig(docker_config_dir=docker_dir, volumes_from_cid="abc123"),
++        )
++
++    # Reject non-regular config.json swapped in after initial is_file() check (TOCTOU guard)
++    real_lstat = os.lstat
++
++    def _fake_symlink_lstat(path: str | Path) -> os.stat_result:
++        if Path(path) == cfg_file:
++            return os.stat_result((stat.S_IFLNK | 0o777, 0, 0, 1, 0, 0, 0, 0, 0, 0))
++        return real_lstat(path)
++
++    monkeypatch.setattr(os, "lstat", _fake_symlink_lstat)
++    with pytest.raises(ValueError, match="Docker config file must be a regular file"):
++        build_image_sign_command(SAMPLE_IMAGE, config=SigningConfig(docker_config_dir=docker_dir))
 diff --git a/scripts/tests/test_release_pipeline.py b/scripts/tests/test_release_pipeline.py
 index 7f050910b..2620ca3f0 100644
 --- a/scripts/tests/test_release_pipeline.py

@@ -1,30 +1,130 @@
-$ PATH="$PWD/.venv/bin:$PATH" KB_TEST_SKIP_PG_CHECK=1 .venv/bin/pytest -W error --cov=scripts.ci.sign_with_cosign --cov=scripts.ci.sync_dockerhub_readme --cov=scripts.release.publish_github_release --cov-report=term-missing scripts/tests/test_cosign_signing.py scripts/tests/test_sync_dockerhub_readme.py scripts/tests/test_release_pipeline.py scripts/tests/test_ci_workflow.py
+$ COVERAGE_CORE=ctrace KB_TEST_SKIP_PG_CHECK=1 uv run pytest -v -W error --cov=scripts.ci.sign_with_cosign --cov=scripts.ci.sync_dockerhub_readme --cov=scripts.release.publish_github_release --cov-branch --cov-report=term-missing scripts/tests/test_cosign_signing.py scripts/tests/test_sync_dockerhub_readme.py scripts/tests/test_release_pipeline.py scripts/tests/test_ci_workflow.py
+Using CPython 3.12.7
+Creating virtual environment at: .venv
+Installed 124 packages in 71ms
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan976-e2b0ab28
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan976-4e1cc459/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan976-4e1cc459
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collected 91 items
+collecting ... collected 92 items
 
-scripts/tests/test_cosign_signing.py ..........                          [ 10%]
-scripts/tests/test_sync_dockerhub_readme.py ...............              [ 27%]
-scripts/tests/test_release_pipeline.py ................................. [ 63%]
-.......                                                                  [ 71%]
-scripts/tests/test_ci_workflow.py ..........................             [100%]
+scripts/tests/test_cosign_signing.py::test_repo_cosign_pub_is_valid_ecdsa_p256_and_cli_verifies PASSED [  1%]
+scripts/tests/test_cosign_signing.py::test_validate_public_key_pem_accepts_ed25519_and_compressed_p256 PASSED [  2%]
+scripts/tests/test_cosign_signing.py::test_validate_public_key_pem_rejects_private_and_malformed_inputs PASSED [  3%]
+scripts/tests/test_cosign_signing.py::test_build_image_sign_command_pins_digest_and_hides_secrets_from_argv PASSED [  4%]
+scripts/tests/test_cosign_signing.py::test_build_blob_sign_command_handles_same_and_different_directories PASSED [  5%]
+scripts/tests/test_cosign_signing.py::test_validate_image_digest_rejects_mutable_tags_and_bad_refs PASSED [  6%]
+scripts/tests/test_cosign_signing.py::test_run_cosign_command_redacts_secrets_on_failure_and_timeout PASSED [  7%]
+scripts/tests/test_cosign_signing.py::test_cli_missing_key_fallback_and_require_key_gate PASSED [  8%]
+scripts/tests/test_cosign_signing.py::test_cli_signs_image_and_blob_and_handles_invalid_flags PASSED [  9%]
+scripts/tests/test_cosign_signing.py::test_default_runner_invokes_subprocess_run PASSED [ 10%]
+scripts/tests/test_cosign_signing.py::test_volumes_from_self_mounts_config_via_container_id_and_rejects_bad_ids PASSED [ 11%]
+scripts/tests/test_sync_dockerhub_readme.py::test_dockerhub_readme_size_and_links_contract PASSED [ 13%]
+scripts/tests/test_sync_dockerhub_readme.py::test_dockerhub_readme_embedded_compose_is_valid_yaml PASSED [ 14%]
+scripts/tests/test_sync_dockerhub_readme.py::test_root_readme_has_no_stale_dash_dev_image PASSED [ 15%]
+scripts/tests/test_sync_dockerhub_readme.py::test_ci_workflows_wire_sync_dockerhub_readme_safely PASSED [ 16%]
+scripts/tests/test_sync_dockerhub_readme.py::test_validate_payload_boundaries PASSED [ 17%]
+scripts/tests/test_sync_dockerhub_readme.py::test_scrub_secrets_redacts_tokens_and_bearer PASSED [ 18%]
+scripts/tests/test_sync_dockerhub_readme.py::test_dry_run_mode_skips_network PASSED [ 19%]
+scripts/tests/test_sync_dockerhub_readme.py::test_main_live_sync_success PASSED [ 20%]
+scripts/tests/test_sync_dockerhub_readme.py::test_http_error_and_url_error_scrub_secrets PASSED [ 21%]
+scripts/tests/test_sync_dockerhub_readme.py::test_cli_validation_and_edge_errors PASSED [ 22%]
+scripts/tests/test_sync_dockerhub_readme.py::test_allow_insufficient_scope_removed_and_403_fails_closed PASSED [ 23%]
+scripts/tests/test_sync_dockerhub_readme.py::test_both_readmes_getting_started_and_llms_txt_onboarding PASSED [ 25%]
+scripts/tests/test_sync_dockerhub_readme.py::test_dockerhub_readme_token_precedence_and_scrubbing_before_truncation PASSED [ 26%]
+scripts/tests/test_sync_dockerhub_readme.py::test_post_patch_readback_fails_closed_on_empty_or_mismatch PASSED [ 27%]
+scripts/tests/test_sync_dockerhub_readme.py::test_verify_remote_and_require_tags PASSED [ 28%]
+scripts/tests/test_release_pipeline.py::test_compute_release_tags_matrices_and_downgrade_protection PASSED [ 29%]
+scripts/tests/test_release_pipeline.py::test_semver_ordering_and_cli_outputs PASSED [ 30%]
+scripts/tests/test_release_pipeline.py::test_publish_github_release_dry_run_sbom_and_openapi PASSED [ 31%]
+scripts/tests/test_release_pipeline.py::test_compose_bundle_normalization_and_determinism PASSED [ 32%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[] PASSED [ 33%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v1.2] PASSED [ 34%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[1.2.3] PASSED [ 35%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v1.2.3;rm] PASSED [ 36%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[../v1.0.0] PASSED [ 38%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v01.2.0] PASSED [ 39%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v1.2.0-rc.0] PASSED [ 40%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v1.2.0\n] PASSED [ 41%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v1.2.0-alpha.1] PASSED [ 42%]
+scripts/tests/test_release_pipeline.py::test_rejects_malformed_and_injection_tags[v1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.0] PASSED [ 43%]
+scripts/tests/test_release_pipeline.py::test_rejects_invalid_dockerhub_namespace[] PASSED [ 44%]
+scripts/tests/test_release_pipeline.py::test_rejects_invalid_dockerhub_namespace[../evil] PASSED [ 45%]
+scripts/tests/test_release_pipeline.py::test_rejects_invalid_dockerhub_namespace[UPPER] PASSED [ 46%]
+scripts/tests/test_release_pipeline.py::test_rejects_invalid_dockerhub_namespace[ns;id] PASSED [ 47%]
+scripts/tests/test_release_pipeline.py::test_rejects_invalid_dockerhub_namespace[ns with space] PASSED [ 48%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[] PASSED [ 50%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[http://api.github.com/repos/ThumbsUp-HQ/kanban/releases] PASSED [ 51%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[https://evil.example.com/repos/ThumbsUp-HQ/kanban/releases] PASSED [ 52%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[https://api.github.com.evil.example/repos/ThumbsUp-HQ/kanban/releases] PASSED [ 53%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[https://user:pass@api.github.com/repos/ThumbsUp-HQ/kanban/releases] PASSED [ 54%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[https://api.github.com:8443/repos/ThumbsUp-HQ/kanban/releases] PASSED [ 55%]
+scripts/tests/test_release_pipeline.py::test_rejects_non_github_api_urls[https://api.github.com/repos/foo\nbar] PASSED [ 56%]
+scripts/tests/test_release_pipeline.py::test_compose_bundle_rejects_symlinks_and_secrets PASSED [ 57%]
+scripts/tests/test_release_pipeline.py::test_publish_release_scrubs_tokens_on_http_and_url_errors PASSED [ 58%]
+scripts/tests/test_release_pipeline.py::test_publish_release_creates_new_release PASSED [ 59%]
+scripts/tests/test_release_pipeline.py::test_publish_release_idempotency_guards PASSED [ 60%]
+scripts/tests/test_release_pipeline.py::test_forgejo_release_workflow_security_and_structure PASSED [ 61%]
+scripts/tests/test_release_pipeline.py::test_release_notes_categorize_commits_and_sanitize_dashes PASSED [ 63%]
+scripts/tests/test_release_pipeline.py::test_compute_release_tags_edge_and_error_paths PASSED [ 64%]
+scripts/tests/test_release_pipeline.py::test_compose_bundle_and_alembic_validation_errors PASSED [ 65%]
+scripts/tests/test_release_pipeline.py::test_staged_artifacts_and_token_validation PASSED [ 66%]
+scripts/tests/test_release_pipeline.py::test_draft_release_reconciliation_and_missing_upload_url PASSED [ 67%]
+scripts/tests/test_release_pipeline.py::test_git_error_fallbacks_and_temp_dry_run_cli PASSED [ 68%]
+scripts/tests/test_release_pipeline.py::test_release_package_lazy_exports_and_runpy_clean PASSED [ 69%]
+scripts/tests/test_release_pipeline.py::test_sigstore_bundle_upload_and_idempotent_backfill PASSED [ 70%]
+scripts/tests/test_release_pipeline.py::test_redirect_handler_dir_guard_and_sigstore_verify PASSED [ 71%]
+scripts/tests/test_ci_workflow.py::test_forgejo_jobs_t0_fanout_and_unique_job_names PASSED [ 72%]
+scripts/tests/test_ci_workflow.py::test_forgejo_enforces_minimal_read_permissions PASSED [ 73%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_job_has_bounded_timeout PASSED [ 75%]
+scripts/tests/test_ci_workflow.py::test_forgejo_concurrency_cancels_superseded_runs PASSED [ 76%]
+scripts/tests/test_ci_workflow.py::test_forgejo_triggers_exclude_pull_request_target PASSED [ 77%]
+scripts/tests/test_ci_workflow.py::test_forgejo_every_uses_is_pinned_to_a_full_commit_sha PASSED [ 78%]
+scripts/tests/test_ci_workflow.py::test_forgejo_secrets_are_scoped_to_their_jobs PASSED [ 79%]
+scripts/tests/test_ci_workflow.py::test_forgejo_coverage_gate_and_docker_push_fanin PASSED [ 80%]
+scripts/tests/test_ci_workflow.py::test_forgejo_release_workflow_cosign_and_security_contract PASSED [ 81%]
+scripts/tests/test_ci_workflow.py::test_forgejo_omits_unsupported_upload_artifact PASSED [ 82%]
+scripts/tests/test_ci_workflow.py::test_forgejo_dash_upload_runs_always_as_last_step PASSED [ 83%]
+scripts/tests/test_ci_workflow.py::test_forgejo_shard_worker_bounds_and_db_isolation PASSED [ 84%]
+scripts/tests/test_ci_workflow.py::test_all_repo_test_files_mapped_to_ci_shards PASSED [ 85%]
+scripts/tests/test_ci_workflow.py::test_negative_orphan_test_file_detected PASSED [ 86%]
+scripts/tests/test_ci_workflow.py::test_github_workflows_absent_and_local_tooling_gitignored PASSED [ 88%]
+scripts/tests/test_ci_workflow.py::test_ci_scripts_declare_shared_lock_and_cov_volumes PASSED [ 89%]
+scripts/tests/test_ci_workflow.py::test_upload_dash_log_flock_serializes_concurrent_uploads PASSED [ 90%]
+scripts/tests/test_ci_workflow.py::test_with_ci_base_flock_serializes_cold_image_build PASSED [ 91%]
+scripts/tests/test_ci_workflow.py::test_combine_and_check_coverage_fail_closed_cases PASSED [ 92%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_prewarms_once_and_fails_closed PASSED [ 93%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_cli_branches_and_hook_install PASSED [ 94%]
+scripts/tests/test_ci_workflow.py::test_pg_harness_identifier_validation_and_prewarm_guards PASSED [ 95%]
+scripts/tests/test_ci_workflow.py::test_ci_doc_has_required_sections PASSED [ 96%]
+scripts/tests/test_ci_workflow.py::test_forgejo_license_gate_wires_python_dep_audit_and_cleanup PASSED [ 97%]
+scripts/tests/test_ci_workflow.py::test_forgejo_kan972_main_only_sandbox_sha_approval_and_trusted_gates PASSED [ 98%]
+scripts/tests/test_ci_workflow.py::test_local_parallel_gate_syncs_py_unit_fast_ignores_with_ci PASSED [100%]
 
 ================================ tests coverage ================================
 _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                        Stmts   Miss Branch BrPart  Cover   Missing
 ---------------------------------------------------------------------------------------
-scripts/ci/sign_with_cosign.py                332      5    110      3    98%   196-197, 203-204, 218
+scripts/ci/sign_with_cosign.py                354      5    116      3    98%   200-201, 207-208, 222
 scripts/ci/sync_dockerhub_readme.py           271      2     62      1    99%   137->130, 201-202
-scripts/release/publish_github_release.py     731     15    238     21    96%   314->316, 317->321, 319->318, 322->326, 352-353, 360, 413->406, 438->441, 456->446, 501, 532->527, 719-720, 722-723, 836->838, 1021, 1024-1025, 1113->1130, 1116->1115, 1396-1397, 1408, 1483
+scripts/release/publish_github_release.py     731     15    238     21    96%   314->316, 317->321, 319->318, 322->326, 352-353, 360, 413->406, 438->441, 456->446, 501, 532->527, 719-720, 722-723, 834->836, 1019, 1022-1023, 1111->1128, 1114->1113, 1394-1395, 1406, 1481
 ---------------------------------------------------------------------------------------
-TOTAL                                        1334     22    410     25    97%
-============================= 91 passed in 58.04s ==============================
+TOTAL                                        1356     22    416     25    97%
+============================= 92 passed in 47.61s ==============================
 
-$ .venv/bin/python -m scripts.ci.sign_with_cosign --verify-pub-only
+$ uv run python -m scripts.ci.sign_with_cosign --verify-pub-only
 Verified public key cosign.pub (ECDSA-P256).
+
+$ bash -n scripts/ci/verify_github_security_policy.sh
+(exit 0)
+$ shellcheck scripts/ci/verify_github_security_policy.sh
+shellcheck not installed on host
+PYTEST_EXIT=0
+VERIFY_EXIT=0
+BASH_EXIT=0
+SHELLCHECK_EXIT=0
 EXIT=0
