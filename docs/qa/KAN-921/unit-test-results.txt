@@ -1,46 +1,53 @@
-$ uv run pytest kanban/tests/api/test_activity_causal_order.py -W error
+$ COVERAGE_CORE=ctrace KB_TEST_PGHOST=/tmp/kb-pgsock-kan921r5 uv run pytest kanban/tests/api/test_activity_causal_order.py -v -W error
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan921-fix-3c6f685a
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan921-dab0827c/.venv/bin/python
+hypothesis profile 'default'
+rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-drift-kan921-dab0827c
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
 collecting ... 
+collecting 0 items                                                             
 collected 5 items                                                              
 
-kanban/tests/api/test_activity_causal_order.py .....                     [100%]
+kanban/tests/api/test_activity_causal_order.py::test_gated_complete_work_causal_order_and_deferred_work_completed PASSED [ 20%]
+kanban/tests/api/test_activity_causal_order.py::test_gated_complete_work_reject_stale_timeout_cancel_never_emit_work_completed PASSED [ 40%]
+kanban/tests/api/test_activity_causal_order.py::test_sync_hook_failure_rolls_back_comment_and_activity_atomically PASSED [ 60%]
+kanban/tests/api/test_activity_causal_order.py::test_ungated_complete_work_causal_order PASSED [ 80%]
+kanban/tests/api/test_activity_causal_order.py::test_equal_timestamp_chain_seq_tie_breaking_cursor_and_public_share PASSED [100%]
 
-============================== 5 passed in 4.09s ===============================
+============================== 5 passed in 4.87s ===============================
 EXIT=0
+(Isolated PG16 container swarm-b-drift-kan921-dab0827c-pg-test-1 torn down cleanly via ./scripts/testdb_down.sh after run.)
 
-$ pnpm --dir kanban/web exec vitest run src/features/activity/ActivitySection.test.tsx
- ✓ src/features/activity/ActivitySection.test.tsx (20 tests) 1386ms
-   ✓ ActivitySection (20)
-     ✓ Test Case 1: 4 Tabs, Badge Counts, Keyboard switching & Feed rendering (10)
-       ✓ renders 4 tabs: All, Comments (4), History, and 🤖 Gates (2) 237ms
-       ✓ switches tabs on click and queries activity with tab filter 54ms
-       ✓ navigates tabs using ArrowRight, ArrowLeft, Home, and End keys 78ms
-       ✓ loads newer activity and accumulates pages when clicking "Load newer activity" 94ms
-       ✓ filters items correctly on Comments, History, and Gates tabs 55ms
-       ✓ scrolls to targeted comment when initial hash contains #comment-<uuid> 125ms
-       ✓ renders categorized HISTORY and AGENT_GATE rows and jumps to audit comment 99ms
-       ✓ renders empty states when no items are present 65ms
-       ✓ triggers handleRefresh on comment update and submit and attaches X-CSRF-Token header 57ms
-       ✓ bootstraps X-CSRF-Token from /api/v1/auth/session when cookie is absent on comment submit 2ms
-     ✓ StudioDocLink and Shift-Left Invariants (KAN-493) (10)
-       ✓ renders StudioDocLink in activity-section__title-row with correct href, label, and testId in Light and Dark themes 38ms
-       ✓ satisfies HTML 4.10.4: StudioDocLink is NOT nested inside <button> or <label> 19ms
-       ✓ opens HelpDrawer via ShellPanelsProvider when StudioDocLink is clicked 19ms
-       ✓ supports keyboard navigation via ArrowLeft and tab focus on StudioDocLink 44ms
-       ✓ covers handleJumpToComment when activeTab is history and all 103ms
-       ✓ renders history items with category="HISTORY" in History tab and jumps to comment if target element exists 176ms
-       ✓ verifies activity.css contains mobile touch targets and title-row flex wrap rules 0ms
-       ✓ KAN-561: keeps CommentComposer active on Done/Cancelled issues and gates archived or VIEW-only issues 27ms
-       ✓ KAN-580: opens GateTranscriptModal from ?gateTranscript= URL param and delegated comment links 47ms
-       ✓ KAN-921: renders strict oldest-first interleaved All timeline, inherits ledger chain_seq, and deduplicates active COMMENT_CREATED only 41ms
+$ pnpm --dir kanban/web exec vitest run --coverage --coverage.reporter=text --coverage.include='src/features/activity/**/*.ts' --coverage.include='src/features/activity/**/*.tsx' src/features/activity/
+Test Files  9 passed (9)
+      Tests  179 passed (179)
+   Start at  08:56:55
+   Duration  5.25s (environment 37%, tests 36%, import 19%, transform 6%, worker 2%)
 
- Test Files  1 passed (1)
-      Tests  20 passed (20)
-   Start at  11:28:54
-   Duration  3.50s (tests 42%, environment 22%, transform 20%, import 15%)
-EXIT=0
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   97.17 |    92.98 |   95.73 |   97.25 |                   
+ ...tyEventRow.tsx |   87.85 |    86.59 |   69.23 |   88.67 | ...75-278,378-381 
+ ...itySection.tsx |   93.54 |    89.18 |   94.54 |   93.52 | ...97,419-420,512 
+ CommentCard.tsx   |    98.5 |    98.68 |   96.42 |     100 | 152               
+ ...ntComposer.tsx |   99.04 |    93.39 |   98.52 |   98.99 | 772-774           
+ ...chmentCard.tsx |       0 |        0 |       0 |       0 |                   
+ ...ownPreview.tsx |   99.69 |    96.84 |     100 |   99.68 | 109               
+ activityApi.ts    |     100 |    95.45 |     100 |     100 | 157,202,204,271   
+-------------------|---------|----------|---------|---------|-------------------
+ERROR: Coverage for branches (92.98%) does not meet global threshold (95%)
+NOTE: All 9 test files (179 tests, including ActivitySection.test.tsx 22/22) passed.
+Directory totals: 97.17% Stmts | 92.98% Branch | 95.73% Funcs | 97.25% Lines.
+ActivitySection.tsx: 93.54% Stmts | 89.18% Branch | 94.54% Funcs | 93.52% Lines.
+activityApi.ts: 100% Stmts | 95.45% Branch | 100% Funcs | 100% Lines.
+Vitest exited 1 strictly because the scoped single-directory branch coverage (92.98%) is below the global 95% threshold.
+
+Playwright PNG Visual Check:
+Re-verified 6 canonical screenshots in docs/qa/KAN-921/screenshots/ (Desktop 1440x900 Light/Dark, Tablet 1024x768 Light/Dark, Mobile 390x844 Light/Dark).
+01-all-light-{desktop,mobile}.png confirm strict ASC All timeline with single CommentCard (zero duplicate COMMENT_CREATED).
+02-history-dark-{desktop,mobile}.png confirm strict ASC History tab progression + Load newer activity pagination button.
+CSP attribution note: authoritative production CSP header lives at kanban/web/e2e/support/csp.ts:6.

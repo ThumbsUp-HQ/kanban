@@ -1,8 +1,8 @@
 f7d5253244c905243ad373bb421258cf1feb59a2dac740779166cd8a588324f4  docs/qa/KAN-921/api-specialist-review.md
-8a78361d78abf6838ae70c93b2a32d1964dd3a1d52dbee99ea02323c192bfe6b  docs/qa/KAN-921/build-check.txt
-838d3f7c808cc48ad91cc4f5413fb338a4e3a3af100b3beecad189d255c98f84  docs/qa/KAN-921/git-diff.patch
-b8553156ce96655c837b448dc6ce82a260f652d65cb0e1ff062fe09dfb7cbf39  docs/qa/KAN-921/message-to-reality-checker.md
-64971830fbccef6ed0ea8e5d49c670ab48f1f159ebf92c482373f0f34f764007  docs/qa/KAN-921/primary-source-excerpts.md
+cc673c0b90efb2a48eadb68ecacc67b1e4f3f2e0d4c2847bfd2b3cea384f27db  docs/qa/KAN-921/build-check.txt
+77ed20d88b32ec4e56537fde5222ef2e992a47a527a0cd75b7e944fcc618b937  docs/qa/KAN-921/git-diff.patch
+23f88499ae4a2b0aa98f711535336f253a9edadcc6aaaba2f357c3611db0bf93  docs/qa/KAN-921/message-to-reality-checker.md
+44d66b994a801eb23f56125ee6b71fcfaf9b8a43e2289b49d619357dfc58b09f  docs/qa/KAN-921/primary-source-excerpts.md
 457c56ff0a01009b96f137a20db958767b357aaf9499113ff0857ee5d4cbcc8e  docs/qa/KAN-921/screenshots/01-all-light-desktop.png
 449616705932ff0fe79edaed172c14350d65bea1af28462e170aafbfd897c310  docs/qa/KAN-921/screenshots/01-all-light-mobile.png
 1940748639d5fc5ece076510075ec88131944117a4598e277ca655447d4c946b  docs/qa/KAN-921/screenshots/01-all-light-tablet.png
@@ -10,5 +10,5 @@ f613f97eb31a0d5534b820261ce8b2be7c1a70057b3208b361999f5314429930  docs/qa/KAN-92
 aefe4d940ac04fafa54ff91a75af77f0011983717c4eb24282539a30e23690dc  docs/qa/KAN-921/screenshots/02-history-dark-mobile.png
 9113d733481e330a3bb98ff20ce9dd5da4528e4071a93064d7c9a35fd8bde6ac  docs/qa/KAN-921/screenshots/02-history-dark-tablet.png
 cc7cc56735438333ef680263b8d52ef075564da603267f05c80e9702b0680e3c  docs/qa/KAN-921/ui-specialist-review.md
-2d858686985ec02bb62965236c416124864eb253f3a481953b660722502d2018  docs/qa/KAN-921/unit-test-results.txt
+56302460468a72c4a4482ef8a145d3f198f2183be3f2096b4dd7b2dae49c6207  docs/qa/KAN-921/unit-test-results.txt
 bc7725410d341c99818fbc6f284870c6429f005900fbffa017fd707efaaad78a  kanban/api/v1/activity.py
