@@ -3549,6 +3549,39 @@ describe('IssueSurface', () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
+    it('does NOT dismiss when pointerdown is followed by pointermove >= 6px and click', async () => {
+      vi.spyOn(apiClient, 'get').mockResolvedValue(validIssue);
+      const onClose = vi.fn();
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+      const { container } = render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/projects/KAN/issues?peek=KAN-142']}>
+            <div data-testid="canvas-whitespace">Whitespace</div>
+            <IssueSurfaceRoot mode="drawer" issueKey="KAN-142" projectKey="KAN" onClose={onClose} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('section.surface--drawer')).not.toBeNull();
+      });
+
+      const whitespace = screen.getByTestId('canvas-whitespace');
+      fireEvent.pointerDown(whitespace, { clientX: 100, clientY: 100, button: 0, isPrimary: true, pointerId: 1 });
+      fireEvent.pointerMove(whitespace, { clientX: 108, clientY: 100, button: 0, isPrimary: true, pointerId: 1 });
+      fireEvent.click(whitespace, { clientX: 108, clientY: 100, button: 0, pointerId: 1 });
+
+      expect(onClose).not.toHaveBeenCalled();
+
+      // Exact 6px boundary should also bail out
+      fireEvent.pointerDown(whitespace, { clientX: 100, clientY: 100, button: 0, isPrimary: true, pointerId: 2 });
+      fireEvent.pointerMove(whitespace, { clientX: 106, clientY: 100, button: 0, isPrimary: true, pointerId: 2 });
+      fireEvent.click(whitespace, { clientX: 106, clientY: 100, button: 0, pointerId: 2 });
+
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
     it('does NOT dismiss when clicking inside drawer, portals, alertdialog, toast, cards, or rows', async () => {
       vi.spyOn(apiClient, 'get').mockResolvedValue(validIssue);
       const onClose = vi.fn();
@@ -3563,7 +3596,7 @@ describe('IssueSurface', () => {
             <div role="menu"><span data-testid="guard-menu">Menu</span></div>
             <div role="listbox"><span data-testid="guard-listbox">Listbox</span></div>
             <div className="kb-modal-backdrop"><span data-testid="guard-modal">Modal</span></div>
-            <div className="veto-clear-modal-backdrop"><span data-testid="guard-veto">Veto</span></div>
+            <div className="clear-veto-modal-backdrop"><span data-testid="guard-veto">Veto</span></div>
             <div className="kb-command-palette"><span data-testid="guard-cmd">Cmd</span></div>
             <div className="kb-toast"><span data-testid="guard-toast">Toast</span></div>
             <div className="board-card"><span data-testid="guard-card">Card</span></div>
