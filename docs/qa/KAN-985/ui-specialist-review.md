@@ -1,3 +1,13 @@
+## Round-3 UI/UX Re-Audit (23aa08638): APPROVED
+
+- Real `.clear-veto-modal-backdrop` (`ClearVetoLockModal.tsx:185-188`, `gates.css:766-768`, `TYPO_GREP_CHECK=PASS` zero `.veto-clear-modal-backdrop` matches).
+- Pre-existing co-located `kanban/web/src/features/drawer/IssueSurface.test.tsx` convention (not `__tests__/`).
+- `!target.isConnected` (`:105`) and `hasOutsideDismissedRef` (`:654-659, 706, 755`, reset on `[mode, issueKey]`) safety rationale verified.
+- Positive second-card `?peek=` switch test (`KAN-142` -> `KAN-143`, `onClose` NOT called, summary updates to `Verify LDAPS certificate pinning`, subsequent whitespace click calls `onClose` once).
+- 9/9 visually inspected clean screenshots including `desktop-light-04-second-card-switch.png` and `desktop-light-05-full-mode-persists.png`, `playwright-run.log` (`console_errors=0 page_errors=0 realtime_chips=0`, `PLAYWRIGHT_EXIT=0`), `unit-test-results.txt` (7/7 files, 178/178 passed, `OVERALL_EXIT=0`), `build-check.txt` (`OVERALL_EXIT=0`).
+
+---
+
 # UI/UX Specialist Review: KAN-985 (Local main `efc5fe1cd343aed6d62568de348e923fd85b1149`)
 
 ## Source Verification

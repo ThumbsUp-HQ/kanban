@@ -17,4 +17,4 @@ fbdb75bcdbb59b9d8165b5e37f17e11a25354ebc755fbb3973ab569c2b04f6ff  docs/qa/KAN-98
 ac74c260a452e78f8a03f8383643e16b634af5f4fbbb46f0cf2a022066a83a51  docs/qa/KAN-985/screenshots/tablet-light-01-drawer-open.png
 8ab0db2b196b612190c207a4ff6d9348108413054176585c294f97738cf7ddb9  docs/qa/KAN-985/screenshots/mobile-light-01-drawer-open.png
 9fddbf647b68d4c142149fabf322014e3815984f503241c28492ce1006b48b4b  docs/qa/KAN-985/screenshots/mobile-light-02-drawer-dismissed.png
-3214a2a8b89de15dba3a9788e36c249153f86ee756a89010bdbdf44818283721  docs/qa/KAN-985/ui-specialist-review.md
+e51600fa2423bc6b7134f61bad25e3d9b23513f91716bed919d505d9173d29ae  docs/qa/KAN-985/ui-specialist-review.md
