@@ -252,10 +252,18 @@ index 02b703376..f75c5c147 100644
          return SparkleResult(
              status="ok",
 diff --git a/agent/sparkle/retrieval.py b/agent/sparkle/retrieval.py
-index 9c467d6cd..97a3dd869 100644
+index 9c467d6cd..de669930c 100644
 --- a/agent/sparkle/retrieval.py
 +++ b/agent/sparkle/retrieval.py
-@@ -149,7 +149,8 @@ async def retrieve_context(  # noqa: C901, PLR0912, PLR0915  # Database transact
+@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Any, Final, Literal
+ from uuid import UUID  # noqa: TC003  # Type annotation on project_id parameter
+ 
+ from sqlalchemy import text
+-from sqlalchemy.exc import DBAPIError
+ 
+ from agent.embeddings.indexer import chunk_markdown
+ from database.rls.context import RLSContext, _build_rls_bind_stmt_and_params, bind_rls_context
+@@ -149,7 +148,8 @@ async def retrieve_context(  # noqa: C901, PLR0912, PLR0915  # Database transact
      6. Resolves text content through RLS-protected base tables (issues, docs, stickies, pages).
      7. Catches query timeouts (statement_timeout / 57014), continuing gracefully
         with zero snippets and status 'timeout'.
@@ -265,7 +273,7 @@ index 9c467d6cd..97a3dd869 100644
         and wraps in per-request random delimiters <<<UNTRUSTED_CONTEXT_<16 hex>>>>.
  
      Returns:
-@@ -247,9 +248,8 @@ async def retrieve_context(  # noqa: C901, PLR0912, PLR0915  # Database transact
+@@ -247,16 +247,18 @@ async def retrieve_context(  # noqa: C901, PLR0912, PLR0915  # Database transact
                  chunks = chunk_markdown(raw_markdown)
                  if 0 <= chunk_idx < len(chunks):
                      raw_chunk = chunks[chunk_idx]
@@ -276,9 +284,21 @@ index 9c467d6cd..97a3dd869 100644
 +                    snippet_text = scrub_result.text[:_MAX_SNIPPET_CHARS]
                      snippets.append(f"{delimiter}\n{snippet_text}\n{delimiter}")
  
-     except (DBAPIError, Exception) as exc:  # noqa: BLE001  # Catching statement timeouts and driver cancellations
+-    except (DBAPIError, Exception) as exc:  # noqa: BLE001  # Catching statement timeouts and driver cancellations
++    # Fail closed with zero snippets on timeouts, driver cancellations, or RLS
++    # binding errors so Sparkle never queries without bound RLS context while
++    # preserving graceful empty degradation required by callers/tests.
++    except Exception as exc:  # noqa: BLE001
+         if _is_timeout_error(exc):
+             _logger.info("Sparkle context retrieval statement_timeout triggered (18ms budget)")
+             return [], "timeout"
+-        _logger.warning("Sparkle context retrieval error: %s", exc)
++        _logger.warning("Sparkle context retrieval error (%s): %s", type(exc).__name__, exc)
+         return [], "empty"
+ 
+     status: RetrievalStatus = "ok" if snippets else "empty"
 diff --git a/agent/sparkle/router.py b/agent/sparkle/router.py
-index 427786f4f..c1e5ed269 100644
+index 427786f4f..2bc9742bf 100644
 --- a/agent/sparkle/router.py
 +++ b/agent/sparkle/router.py
 @@ -22,8 +22,9 @@ import hmac
@@ -313,7 +333,7 @@ index 427786f4f..c1e5ed269 100644
  
  _logger = logging.getLogger(__name__)
  
-@@ -51,6 +61,91 @@ router = APIRouter(prefix="/api/v1/sparkle", tags=["sparkle"])
+@@ -51,6 +61,96 @@ router = APIRouter(prefix="/api/v1/sparkle", tags=["sparkle"])
  _MAX_BODY_BYTES: Final[int] = 16384  # 16 KiB
  _AAL_LEVEL_MFA: Final[int] = 2
  
@@ -339,7 +359,12 @@ index 427786f4f..c1e5ed269 100644
 +
 +
 +def _resolve_sparkle_client_ip(request: Request) -> str:
-+    """Resolve spoof-resistant client IP from ASGI scope for Sparkle rate limiting."""
++    """Resolve spoof-resistant client IP from ASGI scope for Sparkle rate limiting.
++
++    Matches kanban/security/client_ip.py fail-closed contract: non-mapping or
++    peerless scopes return "unknown" so callers share a single capped bucket
++    instead of bypassing per-IP limits via unique keys or forwarding headers.
++    """
 +    scope = getattr(request, "scope", None)
 +    if not isinstance(scope, Mapping):
 +        return "unknown"
@@ -405,7 +430,7 @@ index 427786f4f..c1e5ed269 100644
  
  def _to_rls_context(principal: PrincipalContext) -> RLSContext:
      """Build canonical RLSContext preserving all scoped credential and OBO attributes."""
-@@ -159,10 +254,14 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
+@@ -159,10 +259,14 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
      principal: PrincipalContext,
      session_factory: Any,  # noqa: ANN401
  ) -> UUID | None:
@@ -424,7 +449,7 @@ index 427786f4f..c1e5ed269 100644
      Returns the resolved canonical project UUID if identified.
      """
      if session_factory is None:
-@@ -174,6 +273,8 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
+@@ -174,6 +278,8 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
          )
  
      rls_ctx = _to_rls_context(principal)
@@ -433,7 +458,7 @@ index 427786f4f..c1e5ed269 100644
  
      async with timing_floor():
          if (
-@@ -181,9 +282,9 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
+@@ -181,9 +287,9 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
              and rls_ctx.workspace_id not in rls_ctx.credential_workspaces
          ):
              not_found()
@@ -446,7 +471,7 @@ index 427786f4f..c1e5ed269 100644
          ):
              not_found()
  
-@@ -276,48 +377,190 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
+@@ -276,48 +382,190 @@ async def verify_sparkle_access(  # noqa: C901, PLR0912, PLR0915
                  ):
                      not_found()
  
@@ -658,7 +683,7 @@ index 427786f4f..c1e5ed269 100644
  
  
  async def _mint_completion_nonce(
-@@ -343,6 +586,9 @@ async def complete_sparkle(
+@@ -343,6 +591,9 @@ async def complete_sparkle(
      _: Annotated[None, Depends(verify_csrf)],
  ) -> StreamingResponse:
      """Stream Sparkle FIM suggestion via Server-Sent Events."""
@@ -668,7 +693,7 @@ index 427786f4f..c1e5ed269 100644
      # Enforce streaming request payload size budget (16 KiB)
      raw_body = await _read_bounded_body(request, _MAX_BODY_BYTES)
  
-@@ -361,7 +607,12 @@ async def complete_sparkle(
+@@ -361,7 +612,12 @@ async def complete_sparkle(
      if resolved_proj_id is not None and req.project_id != resolved_proj_id:
          req = req.model_copy(update={"project_id": resolved_proj_id})
  
@@ -819,10 +844,10 @@ index 4df3d77ec..66cbf798a 100644
      mock_req_canc.app.state.sparkle_route_candidates = []
 diff --git a/agent/tests/sparkle/test_sparkle_security.py b/agent/tests/sparkle/test_sparkle_security.py
 new file mode 100644
-index 000000000..80206dd42
+index 000000000..0642be1e3
 --- /dev/null
 +++ b/agent/tests/sparkle/test_sparkle_security.py
-@@ -0,0 +1,1942 @@
+@@ -0,0 +1,1990 @@
 +# Copyright 2026 Kanban Platform Contributors
 +#
 +# Licensed under the Apache License, Version 2.0 (the "License");
@@ -2350,10 +2375,58 @@ index 000000000..80206dd42
 +    assert r_fail.status_code == 503
 +    assert r_fail.json()["code"] == "RATE_LIMIT_UNAVAILABLE"
 +
-+    # Non-mapping scope returns "unknown"
++    # Non-mapping scope returns "unknown" (matches client_ip.py fail-closed contract)
++    # and enforces the shared IP bucket rather than bypassing rate limits.
 +    no_scope_req = MagicMock(spec=Request)
 +    no_scope_req.scope = None
 +    assert _resolve_sparkle_client_ip(no_scope_req) == "unknown"
++    shared_unknown_limiter = _FakeRateLimiter(principal_limit=10, ip_limit=1)
++    no_scope_req.app = _make_mock_app(
++        ws_id,
++        session_factory=sf,
++        principal=principal,
++        router=router,
++        limiter=shared_unknown_limiter,
++    )
++    await _enforce_sparkle_rate_limits(no_scope_req, principal)
++    with pytest.raises(ProblemException) as exc_unknown:
++        await _enforce_sparkle_rate_limits(no_scope_req, p2)
++    assert exc_unknown.value.status == 429
++    assert exc_unknown.value.code == "RATE_LIMITED"
++
++
++@pytest.mark.asyncio
++async def test_retrieve_context_rls_bind_error_fails_closed_and_logs_type(
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    """RLS binding error returns ([], 'empty') with zero snippets and logs exception type."""
++    proj_id = uuid.uuid4()
++    ws_id = uuid.uuid4()
++    p_ctx = PrincipalContext(principal_id=uuid.uuid4(), workspace_id=ws_id)
++
++    async def _exec_ok(_s: object, _stmt: object, _params: object) -> object:
++        return MagicMock(fetchall=list, scalar_one_or_none=lambda: None)
++
++    class _FakeRLSBindingError(RuntimeError):
++        pass
++
++    with (
++        patch(
++            "agent.sparkle.retrieval.bind_rls_context",
++            new_callable=AsyncMock,
++            side_effect=_FakeRLSBindingError("rls bind denied"),
++        ),
++        caplog.at_level("WARNING", logger="agent.sparkle.retrieval"),
++    ):
++        snippets, status = await retrieve_context(
++            project_id=proj_id,
++            query_vector=[0.1],
++            principal_ctx=p_ctx,
++            session_factory=_make_session_cm(_exec_ok, with_in_transaction=True),
++        )
++    assert snippets == []
++    assert status == "empty"
++    assert "_FakeRLSBindingError" in caplog.text
 +
 +
 +@pytest.mark.asyncio

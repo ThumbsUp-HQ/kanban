@@ -1525,10 +1525,58 @@ async def test_sparkle_rate_limits_principal_ip_and_fail_closed() -> None:
     assert r_fail.status_code == 503
     assert r_fail.json()["code"] == "RATE_LIMIT_UNAVAILABLE"
 
-    # Non-mapping scope returns "unknown"
+    # Non-mapping scope returns "unknown" (matches client_ip.py fail-closed contract)
+    # and enforces the shared IP bucket rather than bypassing rate limits.
     no_scope_req = MagicMock(spec=Request)
     no_scope_req.scope = None
     assert _resolve_sparkle_client_ip(no_scope_req) == "unknown"
+    shared_unknown_limiter = _FakeRateLimiter(principal_limit=10, ip_limit=1)
+    no_scope_req.app = _make_mock_app(
+        ws_id,
+        session_factory=sf,
+        principal=principal,
+        router=router,
+        limiter=shared_unknown_limiter,
+    )
+    await _enforce_sparkle_rate_limits(no_scope_req, principal)
+    with pytest.raises(ProblemException) as exc_unknown:
+        await _enforce_sparkle_rate_limits(no_scope_req, p2)
+    assert exc_unknown.value.status == 429
+    assert exc_unknown.value.code == "RATE_LIMITED"
+
+
+@pytest.mark.asyncio
+async def test_retrieve_context_rls_bind_error_fails_closed_and_logs_type(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """RLS binding error returns ([], 'empty') with zero snippets and logs exception type."""
+    proj_id = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    p_ctx = PrincipalContext(principal_id=uuid.uuid4(), workspace_id=ws_id)
+
+    async def _exec_ok(_s: object, _stmt: object, _params: object) -> object:
+        return MagicMock(fetchall=list, scalar_one_or_none=lambda: None)
+
+    class _FakeRLSBindingError(RuntimeError):
+        pass
+
+    with (
+        patch(
+            "agent.sparkle.retrieval.bind_rls_context",
+            new_callable=AsyncMock,
+            side_effect=_FakeRLSBindingError("rls bind denied"),
+        ),
+        caplog.at_level("WARNING", logger="agent.sparkle.retrieval"),
+    ):
+        snippets, status = await retrieve_context(
+            project_id=proj_id,
+            query_vector=[0.1],
+            principal_ctx=p_ctx,
+            session_factory=_make_session_cm(_exec_ok, with_in_transaction=True),
+        )
+    assert snippets == []
+    assert status == "empty"
+    assert "_FakeRLSBindingError" in caplog.text
 
 
 @pytest.mark.asyncio

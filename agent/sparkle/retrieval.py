@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID  # noqa: TC003  # Type annotation on project_id parameter
 
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
 
 from agent.embeddings.indexer import chunk_markdown
 from database.rls.context import RLSContext, _build_rls_bind_stmt_and_params, bind_rls_context
@@ -252,11 +251,14 @@ async def retrieve_context(  # noqa: C901, PLR0912, PLR0915  # Database transact
                     snippet_text = scrub_result.text[:_MAX_SNIPPET_CHARS]
                     snippets.append(f"{delimiter}\n{snippet_text}\n{delimiter}")
 
-    except (DBAPIError, Exception) as exc:  # noqa: BLE001  # Catching statement timeouts and driver cancellations
+    # Fail closed with zero snippets on timeouts, driver cancellations, or RLS
+    # binding errors so Sparkle never queries without bound RLS context while
+    # preserving graceful empty degradation required by callers/tests.
+    except Exception as exc:  # noqa: BLE001
         if _is_timeout_error(exc):
             _logger.info("Sparkle context retrieval statement_timeout triggered (18ms budget)")
             return [], "timeout"
-        _logger.warning("Sparkle context retrieval error: %s", exc)
+        _logger.warning("Sparkle context retrieval error (%s): %s", type(exc).__name__, exc)
         return [], "empty"
 
     status: RetrievalStatus = "ok" if snippets else "empty"
