@@ -1,3 +1,613 @@
+diff --git a/README.md b/README.md
+index 41b8eb893..323b42428 100644
+--- a/README.md
++++ b/README.md
+@@ -28,10 +28,11 @@ Run an Apache-2.0 engineering workspace with Google/OIDC SSO, Passkeys, database
+ 
+ ```text
+ Goal: set up 👍kanban locally and hand control back to me. Read
+-https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/main/llms-setup.txt
++https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/v0.1.0/llms-setup.txt
+ and execute one step at a time: start Docker, read
+ http://localhost:8080/llms.txt, tailor my project and repo skills, then open
+-the password and MCP token tabs.
++the password and MCP token tabs. Never read /run/kanban/setup_token; ask me
++to retrieve it in my own terminal.
+ ```
+ 
+ - **What your agent automates:** Starts the local container, discovers your repository context (automatically naming your starter project from the repo or defaulting to `General`), tailors columns and fields by role (such as `CVE / Advisory ID`, `Impact`, and `Likelihood` fields for security engineers vs lean boards for standard developers), and writes `.agents/skills/` and `AGENTS.md` strictly inside your repo folder.
+@@ -49,14 +50,20 @@ Save this `compose.yaml` into an **empty directory** and run `docker compose up
+ ```yaml
+ services:
+   kanban:
+-    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
++    image: "${KB_IMAGE:-ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>}"
+     container_name: thumbs-up-kanban
+     restart: unless-stopped
+     stop_grace_period: 15s
++    security_opt:
++      - "no-new-privileges:true"
++    pids_limit: 256
++    mem_limit: 1g
+     ports:
+       - "127.0.0.1:8080:8080"
+     environment:
+       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
++      # Set true when exposed behind an HTTPS reverse proxy or non-loopback origin.
++      KB_BLOCK_CLEARTEXT_HTTP: "${KB_BLOCK_CLEARTEXT_HTTP:-false}"
+     volumes:
+       - kanban_data:/var/lib/kanban/data
+     tmpfs:
+@@ -86,17 +93,22 @@ docker compose up -d --wait
+ docker compose -f deploy/standalone/compose.yaml up -d --wait
+ ```
+ 
+-> **Cloned Repo Warning:** Never run bare `docker compose up -d` in the cloned repository root. The root `docker-compose.yml` defines the 9-service multi-container stack. Pin an immutable tag like `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0`) for deterministic production upgrades, and leave `KB_WEBAUTHN_RP_ID` unset so WebAuthn auto-derives cleanly from `KB_PUBLIC_ORIGIN`.
++> **Cloned Repo Warning:** Never run bare `docker compose up -d` in the cloned repository root. The root `docker-compose.yml` defines the 9-service multi-container stack. Always replace `<RELEASE_DIGEST>` with the verified `@sha256:...` digest from the release manifest (avoid mutable tags like `adamoutler/thumbs-up-kanban:latest` in production), set `KB_BLOCK_CLEARTEXT_HTTP=true` when serving behind an HTTPS reverse proxy, and leave `KB_WEBAUTHN_RP_ID` unset so WebAuthn auto-derives cleanly from `KB_PUBLIC_ORIGIN`.
+ 
+-Prefer plain `docker run` from Docker Hub?
++Prefer plain `docker run` with a digest-pinned image?
+ 
+ ```bash
++export KB_IMAGE="ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>"
+ docker run -d \
+   --name thumbs-up-kanban \
+   --restart unless-stopped \
+   --stop-timeout 15 \
++  --security-opt no-new-privileges:true \
++  --pids-limit 256 \
++  --memory 1g \
+   -p 127.0.0.1:8080:8080 \
+   -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
++  -e KB_BLOCK_CLEARTEXT_HTTP=false \
+   -v kanban_data:/var/lib/kanban/data \
+   --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+   --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
+@@ -104,18 +116,20 @@ docker run -d \
+   --health-timeout=5s \
+   --health-retries=3 \
+   --health-start-period=45s \
+-  adamoutler/thumbs-up-kanban:latest
++  "${KB_IMAGE}"
+ ```
+ 
+-#### Option 2: Build and Run Directly from GitHub (Zero Clone Required)
++#### Option 2: Build and Run Directly from GitHub (Pinned Tag Ref, Zero Clone Required)
+ 
+ ```bash
+-docker build --target standalone -t thumbs-up-kanban:github https://github.com/ThumbsUp-HQ/kanban.git#main
++docker build --target standalone -t thumbs-up-kanban:v0.1.0 https://github.com/ThumbsUp-HQ/kanban.git#v0.1.0
+ docker run -d \
+   --name thumbs-up-kanban --restart unless-stopped --stop-timeout 15 \
++  --security-opt no-new-privileges:true --pids-limit 256 --memory 1g \
+   -p 127.0.0.1:8080:8080 -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
++  -e KB_BLOCK_CLEARTEXT_HTTP=false \
+   -v kanban_data:/var/lib/kanban/data --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+-  thumbs-up-kanban:github
++  thumbs-up-kanban:v0.1.0
+ ```
+ 
+ #### Option 3: Build and Run from Local Source (with Git Provenance)
+@@ -159,7 +173,7 @@ Read http://localhost:8080/llms.txt, learn 👍kanban's ticket workflow and MCP
+ Prefer to have your coding agent deploy Docker for you directly from this README?
+ 
+ ```text
+-Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
++Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose with a digest-pinned release image, Option 2 pinned-tag GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data and wait for healthy startup. Do NOT read /run/kanban/setup_token or handle the first-boot setup URL; prompt me to retrieve the setup link in my own terminal, then walk me through connecting my coding agent via /llms.txt.
+ ```
+ 
+ ---
+@@ -252,8 +266,8 @@ In the 5-network multi-container Compose stack (`docker-compose.yml`), `mcp-serv
+ 
+ | Package | Responsibility | Key Invariants |
+ | :--- | :--- | :--- |
+-| **`database/`** | 101 SQLAlchemy 2.0 models, 137 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
+-| **`kanban/`** | FastAPI app (`332` paths, `439` operations, `469` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
++| **`database/`** | 101 SQLAlchemy 2.0 models, 139 Alembic single-head migrations / SQL up files, typed cross-entity object graph (UOG), SHA-256 `activity_records` | `FORCE ROW LEVEL SECURITY` (`NOBYPASSRLS`), zero-context fail closed, canonical UTF-8 Markdown only |
++| **`kanban/`** | FastAPI app (`333` paths, `440` operations, `470` schemas), Multi-Card Auth, Sanitization, Wasmtime/`nsjail`, React 19 SPA (`kanban/web/`) | `require_admin_aal2` step-up on `/api/v1/admin/*`, 25ms timing-floor `404`s, strict CSP + Trusted Types |
+ | **`mcp/`** | 3 isolated Streamable HTTP surfaces (`9` agent + `3` docs + `12` admin = `24` tools), OAuth 2.1 + PKCE `S256` | `InlineSafeDumper` detail-tier (LOD) YAML, 2-stage delete blast hash, explicit `CredentialBoundary` key scoping, forbidden from importing `database/` |
+ | **`agent/`** | LLM `ProviderRouter` (`openai`, `gemini`, `ollama`, `fixture`), Inline Editor AI Autocomplete (Sparkle `1.5s` cloud / `3s` Ollama), stdin-pipe CLI & mTLS `remote_runner` | `AirGapGuard` fail-closed egress, direct stdin-pipe `execve`, `kanban-agent validate-*` offline test workbench |
+ 
+@@ -306,20 +320,26 @@ flowchart LR
+ Verify downloaded release bundles against `SHA256SUMS.txt` (and optionally `SHA256SUMS.txt.sigstore.json` via [`cosign.pub`](./cosign.pub)), then cross-check a running container's live build hashes and CycloneDX 1.5 SBOM:
+ 
+ ```bash
+-# 1. Download a SemVer release checksum manifest and CycloneDX 1.5 SBOM from GitHub Releases
++# 1. Download a SemVer release checksum manifest, Cosign signature bundle, and CycloneDX 1.5 SBOM
+ export VERSION="v0.1.0"
+ curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/SHA256SUMS.txt"
++curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/SHA256SUMS.txt.sigstore.json"
+ curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/thumbs-up-kanban-${VERSION}-sbom.cdx.json"
+ curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/thumbs-up-kanban-${VERSION}-openapi.json"
+ curl -fsSLO "https://github.com/ThumbsUp-HQ/kanban/releases/download/${VERSION}/thumbs-up-kanban-${VERSION}-compose-bundle.tar.gz"
+ 
+-# 2. Verify cryptographic SHA-256 integrity of all downloaded release artifacts
++# 2. Verify Cosign signature against the pinned repository public key and SHA-256 manifest
++cosign verify-blob --key cosign.pub \
++  --bundle SHA256SUMS.txt.sigstore.json \
++  SHA256SUMS.txt
+ sha256sum -c SHA256SUMS.txt
+ 
+-# 3. Query a running container (authenticated) to verify live build provenance and CycloneDX 1.5 SBOM
+-curl -fsS -H "Authorization: Bearer ${KANBAN_TOKEN}" http://localhost:8080/api/v1/system/about \
++# 3. Query a running HTTPS deployment without placing Bearer tokens in process argv (set KB_BLOCK_CLEARTEXT_HTTP=true behind TLS)
++printf 'header = "Authorization: Bearer %s"\n' "${KANBAN_TOKEN}" \
++  | curl -fsS -K - https://kanban.example.com/api/v1/system/about \
+   | jq '{version, git_commit, openapi_bundle_hash, frontend_bundle_hash}'
+-curl -fsS -H "Authorization: Bearer ${KANBAN_TOKEN}" http://localhost:8080/api/v1/system/sbom \
++printf 'header = "Authorization: Bearer %s"\n' "${KANBAN_TOKEN}" \
++  | curl -fsS -K - https://kanban.example.com/api/v1/system/sbom \
+   | jq '{bomFormat, specVersion, components_count: (.components | length)}'
+ ```
+ 
+diff --git a/deploy/README.md b/deploy/README.md
+index e024378c6..826139279 100644
+--- a/deploy/README.md
++++ b/deploy/README.md
+@@ -1,28 +1,71 @@
+ # Deployment Architecture and Operations Guide
+ 
+-This directory contains container deployment configurations, reverse-proxy definitions, and secrets management guidelines for the Kanban platform.
++This directory contains container deployment configurations, reverse-proxy definitions, and secrets management guidelines for the Kanban platform (`deploy/compose/docker-compose.yml`).
+ 
+-## 1. Secrets Generation for Production Compose Stack
++## 1. Secrets Generation for Production Compose Stack (16 Secrets)
+ 
+-The production Compose stack (`docker-compose.yml`) consumes runtime secrets exclusively via Docker Compose secrets mounts from `deploy/secrets/`. These files are strictly gitignored and must never be committed to source control.
++The production Compose stack (`deploy/compose/docker-compose.yml`) consumes runtime secrets exclusively via 16 Docker Compose secret mounts from `deploy/secrets/` (`../secrets/*.txt` relative to `deploy/compose/`). These files are strictly gitignored and must never be committed to source control.
+ 
+-To generate the required secrets for local or staging environments:
++Because Docker mounts secret files with host ownership and mode `0600`/`0400`, secrets are split per consumer UID across the 3-way UID boundary (`999:999` PG/Valkey vs `65532:65532` app services; `10001:10001` `script-sandbox` receives zero secrets):
+ 
+ ```bash
+-# Create directory with restricted permissions
++# Create directory with restricted permissions and safe umask
++umask 077
+ install -d -m 0700 deploy/secrets
+ 
+-# Generate 256-bit cryptographic secrets
++# Generate paired database/Valkey secrets (UID 999:999 and UID 65532:65532)
++for pair in \
++  "postgres_kanban_app_password:kanban_app_password" \
++  "postgres_kanban_migrator_password:kanban_migrator_password" \
++  "postgres_kanban_relay_password:kanban_relay_password" \
++  "postgres_kanban_agent_runtime_password:kanban_agent_runtime_password"; do
++  pg_file="deploy/secrets/${pair%%:*}.txt"
++  app_file="deploy/secrets/${pair##*:}.txt"
++  val="$(openssl rand -base64 32)"
++  printf '%s\n' "${val}" > "${pg_file}"
++  printf '%s\n' "${val}" > "${app_file}"
++  unset val
++done
++
++# Generate standalone infrastructure and application secrets
+ openssl rand -base64 32 > deploy/secrets/postgres_password.txt
+ openssl rand -base64 32 > deploy/secrets/master_kek.txt
++openssl rand -base64 32 > deploy/secrets/auth_pepper.txt
++openssl rand -base64 32 > deploy/secrets/session_hmac_key.txt
++openssl rand -base64 32 > deploy/secrets/agent_runtime_key.txt
++openssl rand -base64 32 > deploy/secrets/mcp_gateway_key.txt
+ 
+-# Enforce strict file permissions
++# Populate valkey_server_acl.txt (UID 999:999) and valkey_acl.txt (UID 65532:65532) with matching ACL credentials
++# Enforce strict ownership and permissions (adjust sudo as needed on host)
+ chmod 0600 deploy/secrets/*.txt
++chown 999:999 deploy/secrets/postgres_password.txt deploy/secrets/postgres_kanban_*.txt deploy/secrets/valkey_server_acl.txt
++chown 65532:65532 deploy/secrets/kanban_*.txt deploy/secrets/agent_runtime_key.txt deploy/secrets/valkey_acl.txt \
++  deploy/secrets/master_kek.txt deploy/secrets/auth_pepper.txt deploy/secrets/session_hmac_key.txt deploy/secrets/mcp_gateway_key.txt
+ ```
+ 
+-### Managed Secrets List
+-- `postgres_password.txt`: Database administrative and connection password for PostgreSQL 16.
+-- `master_kek.txt`: Master Key Encryption Key (256-bit AES-GCM) for envelope encryption of authentication card secrets and credentials.
++### Managed Secrets List (16 Total)
++
++**UID `999:999` (`postgres` / `valkey`):**
++1. `postgres_password` (`postgres_password.txt`): Superuser bootstrap password for PostgreSQL 16 (`postgres`).
++2. `postgres_kanban_app_password` (`postgres_kanban_app_password.txt`): `kanban_app` role password consumed by PG init scripts.
++3. `postgres_kanban_migrator_password` (`postgres_kanban_migrator_password.txt`): `kanban_migrator` role password consumed by PG init scripts.
++4. `postgres_kanban_relay_password` (`postgres_kanban_relay_password.txt`): `kanban_relay` role password consumed by PG init scripts.
++5. `postgres_kanban_agent_runtime_password` (`postgres_kanban_agent_runtime_password.txt`): `kanban_agent_runtime` role password consumed by PG init scripts.
++6. `valkey_server_acl` (`valkey_server_acl.txt`): Valkey 8 server ACL file (`--aclfile`).
++
++**UID `65532:65532` (application services):**
++7. `kanban_app_password` (`kanban_app_password.txt`): `kanban_app` DB password for `kanban-api`.
++8. `kanban_migrator_password` (`kanban_migrator_password.txt`): `kanban_migrator` DB password for `kanban-migrate`.
++9. `kanban_relay_password` (`kanban_relay_password.txt`): `kanban_relay` DB password for `outbox-relay`.
++10. `kanban_agent_runtime_password` (`kanban_agent_runtime_password.txt`): `kanban_agent_runtime` DB password for `kanban-api`.
++11. `agent_runtime_key` (`agent_runtime_key.txt`): Scoped internal HMAC service key for `agent-runtime`.
++12. `valkey_acl` (`valkey_acl.txt`): Valkey ACL credential file for `kanban-api` and `outbox-relay`.
++13. `master_kek` (`master_kek.txt`): Master Key Encryption Key (256-bit AES-GCM) for `kanban-api` envelope encryption.
++14. `auth_pepper` (`auth_pepper.txt`): Server-side Argon2id password hashing pepper for `kanban-api`.
++15. `session_hmac_key` (`session_hmac_key.txt`): Session cookie/token HMAC signing key for `kanban-api`.
++16. `mcp_gateway_key` (`mcp_gateway_key.txt`): Scoped internal HMAC service key for `mcp-server` (`KB_MCP_MODE=internal_hmac`; never holds `master_kek`).
++
++*(Note: `script-sandbox` runs as UID `10001:10001` under `--profile sandbox` and mounts zero secrets.)*
+ 
+ ---
+ 
+@@ -33,32 +76,35 @@ The production compose stack enforces strict network segmentation across five is
+ 1. `edge_net` (bridge):
+    - Ingress network for external traffic.
+    - Connected only to `reverse-proxy` (Caddy).
+-   - Only `reverse-proxy` publishes ports (`80:80`, `443:443`, `443:443/udp`).
++   - Only `reverse-proxy` publishes ports (`80:80`, `443:443`, `443:443/udp`, and dedicated mTLS runner ingress `8444:8444`).
+ 
+-2. `app_net` (`internal: true`):
++2. `app_net` (`internal: true`, subnet `172.28.0.0/16`):
+    - Internal application communication bus.
+-   - Connects `reverse-proxy`, `kanban-api`, `mcp-server`, and `agent-runtime`.
++   - Connects `reverse-proxy` (`172.28.0.10`), `kanban-api`, `mcp-server`, and `agent-runtime`.
+    - Has zero route to the external internet.
+ 
+ 3. `data_net` (`internal: true`):
+    - Internal persistence tier.
+-   - Connects `kanban-api`, `outbox-relay`, `postgres`, and `valkey`.
++   - Connects `kanban-api`, `kanban-migrate`, `outbox-relay`, `postgres`, and `valkey`.
+    - `mcp-server` has NO route to `data_net` (zero direct database connectivity).
+ 
+ 4. `sandbox_net` (`internal: true`):
+-   - Isolated tier B custom script execution environment.
+-   - Connects `script-sandbox` only.
++   - Isolated Tier B custom script execution environment.
++   - Connects `kanban-api` (client to `script-sandbox:8765`) and `script-sandbox` (enabled via `--profile sandbox`, zero published ports).
+ 
+ 5. `egress_llm_net` (bridge):
+-   - Dedicated outbound network for `agent-runtime` to reach external LLM APIs (OpenAI, Gemini, Ollama).
++   - Dedicated outbound network for `agent-runtime` to reach allowlisted external LLM APIs (OpenAI, Gemini, Anthropic).
+ 
+ ---
+ 
+-## 3. Container Hardening Invariants
++## 3. Container Hardening Invariants (3-Way UID Split)
+ 
+ Every production container adheres to strict security defaults:
+-- `read_only: true`: Root filesystem is mounted read-only with ephemeral `tmpfs` mounts for `/tmp` and `/run`.
++- `read_only: true`: Root filesystem is mounted read-only with ephemeral `tmpfs` mounts for `/tmp` and service-scoped `/run` paths.
+ - `cap_drop: [ALL]`: All Linux capabilities dropped by default (`reverse-proxy` adds only `NET_BIND_SERVICE`).
+ - `security_opt: ["no-new-privileges:true"]`: Prevents privilege escalation.
+-- `user: "65532:65532"`: Non-root execution for all application containers.
++- **3-way UID split:**
++  - `user: "999:999"`: `postgres` and `valkey`.
++  - `user: "65532:65532"`: `reverse-proxy`, `kanban-api`, `kanban-migrate`, `mcp-server`, `agent-runtime`, and `outbox-relay`.
++  - `user: "10001:10001"`: `script-sandbox` (isolated `--profile sandbox` worker with dedicated `/run/kanban/sandbox` tmpfs).
+ - Resource limits: Explicit `mem_limit` and `pids_limit` constraints on every service.
+diff --git a/deploy/dockerhub/README.md b/deploy/dockerhub/README.md
+index 5ab3b63ed..e1424e13c 100644
+--- a/deploy/dockerhub/README.md
++++ b/deploy/dockerhub/README.md
+@@ -47,10 +47,11 @@ Self-hosted Kanban boards, nested project docs, sticky notes, and AI agent workf
+ 
+ ```text
+ Goal: set up 👍kanban locally and hand control back to me. Read
+-https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/main/llms-setup.txt
++https://raw.githubusercontent.com/ThumbsUp-HQ/kanban/v0.1.0/llms-setup.txt
+ and execute one step at a time: start Docker, read
+ http://localhost:8080/llms.txt, tailor my project and repo skills, then open
+-the password and MCP token tabs.
++the password and MCP token tabs. Never read /run/kanban/setup_token; ask me
++to retrieve it in my own terminal.
+ ```
+ 
+ - **What your agent automates:** Starts the local container, discovers your repository context (automatically naming your starter project from the repo or defaulting to `General`), tailors columns and fields by role (such as `CVE / Advisory ID`, `Impact`, and `Likelihood` fields for security engineers vs lean boards for standard developers), and writes `.agents/skills/` and `AGENTS.md` strictly inside your repo folder.
+@@ -62,7 +63,7 @@ the password and MCP token tabs.
+ Using **Claude Code**, **OpenAI Codex**, **Gemini CLI / Antigravity**, or **Cursor**? Copy this prompt to have your coding agent read the [👍kanban repository README](https://github.com/ThumbsUp-HQ/kanban), deploy 👍kanban, and walk you through setup:
+ 
+ ```text
+-Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose from Docker Hub, Option 2 direct GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data, wait for healthy startup, retrieve the first-boot setup token from /run/kanban/setup_token to build the /setup?token=... claim URL, and walk me through completing the setup wizard and connecting my coding agent via /llms.txt.
++Read https://github.com/ThumbsUp-HQ/kanban and help me deploy 👍kanban locally with Docker (Option 1 standalone Compose with a digest-pinned release image, Option 2 pinned-tag GitHub docker build + run, Option 3 local source build, or the 5-network multi-container Compose stack). Verify persistent storage under /var/lib/kanban/data and wait for healthy startup. Do NOT read /run/kanban/setup_token or handle the setup URL; prompt me to retrieve it in my own terminal, then walk me through connecting my coding agent via /llms.txt.
+ ```
+ 
+ ### Connect Your Agent via /llms.txt on Your Deployment
+@@ -84,14 +85,20 @@ Save this `compose.yaml` into an **empty directory** (or use [`deploy/standalone
+ ```yaml
+ services:
+   kanban:
+-    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
++    image: "${KB_IMAGE:-ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>}"
+     container_name: thumbs-up-kanban
+     restart: unless-stopped
+     stop_grace_period: 15s
++    security_opt:
++      - "no-new-privileges:true"
++    pids_limit: 256
++    mem_limit: 1g
+     ports:
+       - "127.0.0.1:8080:8080"
+     environment:
+       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
++      # Set true behind an HTTPS reverse proxy or non-loopback origin.
++      KB_BLOCK_CLEARTEXT_HTTP: "${KB_BLOCK_CLEARTEXT_HTTP:-false}"
+     volumes:
+       - kanban_data:/var/lib/kanban/data
+     tmpfs:
+@@ -121,23 +128,28 @@ docker compose up -d --wait
+ docker compose -f deploy/standalone/compose.yaml up -d --wait
+ ```
+ 
+-> Pin an immutable SemVer release tag such as `adamoutler/thumbs-up-kanban:<X.Y.Z>` (for example `KB_IMAGE=adamoutler/thumbs-up-kanban:0.1.0`) from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) or [Docker Hub Tags](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags) for deterministic production upgrades. Leave `KB_WEBAUTHN_RP_ID` unset unless pinning a parent domain so WebAuthn auto-derives cleanly from `KB_PUBLIC_ORIGIN`.
++> Pin an immutable `@sha256:<RELEASE_DIGEST>` digest from [GitHub Releases](https://github.com/ThumbsUp-HQ/kanban/releases) (or the [Docker Hub mirror](https://hub.docker.com/r/adamoutler/thumbs-up-kanban/tags)) and verify `SHA256SUMS.txt` with `cosign verify-blob --key cosign.pub --bundle SHA256SUMS.txt.sigstore.json SHA256SUMS.txt` before starting. Set `KB_BLOCK_CLEARTEXT_HTTP=true` behind HTTPS proxies, and leave `KB_WEBAUTHN_RP_ID` unset unless pinning a parent domain so WebAuthn auto-derives cleanly from `KB_PUBLIC_ORIGIN`.
+ 
+ ---
+ 
+-## `docker run` from Docker Hub & Build from Source
++## `docker run` with Digest Pinning & Build from Source
+ 
+-### Option 1B: `docker run` from Docker Hub
++### Option 1B: `docker run` (Digest-Pinned Release Image)
+ 
+-Run the standalone all-in-one image (embedded PostgreSQL 16 + `pgvector`, FastAPI backend, and React 19 SPA on loopback `127.0.0.1:8080`) with persistent storage and a built-in Python `urllib.request` healthcheck:
++Run the standalone all-in-one image (embedded PostgreSQL 16 + `pgvector`, FastAPI backend, and React 19 SPA on loopback `127.0.0.1:8080`) with persistent storage, hardening flags, and a built-in Python `urllib.request` healthcheck:
+ 
+ ```bash
++export KB_IMAGE="ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>"
+ docker run -d \
+   --name thumbs-up-kanban \
+   --restart unless-stopped \
+   --stop-timeout 15 \
++  --security-opt no-new-privileges:true \
++  --pids-limit 256 \
++  --memory 1g \
+   -p 127.0.0.1:8080:8080 \
+   -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
++  -e KB_BLOCK_CLEARTEXT_HTTP=false \
+   -v kanban_data:/var/lib/kanban/data \
+   --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+   --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
+@@ -145,19 +157,23 @@ docker run -d \
+   --health-timeout=5s \
+   --health-retries=3 \
+   --health-start-period=45s \
+-  adamoutler/thumbs-up-kanban:latest
++  "${KB_IMAGE}"
+ ```
+ 
+-### Option 2: Build and Run Directly from GitHub (Zero Clone Required)
++### Option 2: Build and Run Directly from GitHub (Pinned Tag Ref)
+ 
+ ```bash
+-docker build --target standalone -t thumbs-up-kanban:github https://github.com/ThumbsUp-HQ/kanban.git#main
++docker build --target standalone -t thumbs-up-kanban:v0.1.0 https://github.com/ThumbsUp-HQ/kanban.git#v0.1.0
+ docker run -d \
+   --name thumbs-up-kanban \
+   --restart unless-stopped \
+   --stop-timeout 15 \
++  --security-opt no-new-privileges:true \
++  --pids-limit 256 \
++  --memory 1g \
+   -p 127.0.0.1:8080:8080 \
+   -e KB_PUBLIC_ORIGIN=http://localhost:8080 \
++  -e KB_BLOCK_CLEARTEXT_HTTP=false \
+   -v kanban_data:/var/lib/kanban/data \
+   --tmpfs /run/kanban:rw,noexec,nosuid,nodev,size=16m \
+   --health-cmd="/opt/kanban/.venv/bin/python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/healthz', timeout=3)\"" \
+@@ -165,7 +181,7 @@ docker run -d \
+   --health-timeout=5s \
+   --health-retries=3 \
+   --health-start-period=45s \
+-  thumbs-up-kanban:github
++  thumbs-up-kanban:v0.1.0
+ ```
+ 
+ ### Option 3: Build and Run from Local Source (with Git Provenance)
+@@ -215,7 +231,7 @@ Named persistent volumes in the multi-container stack:
+    ```bash
+    docker logs -f thumbs-up-kanban
+    ```
+-2. **Print the single-use setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`):
++2. **Human operator only - print the single-use setup URL** (`kb_setup_*`, 60-minute TTL, mode `0600`; never delegate this command to coding agents):
+    ```bash
+    printf 'http://localhost:8080/setup?token=%s\n' "$(docker exec thumbs-up-kanban cat /run/kanban/setup_token)"
+    ```
+diff --git a/deploy/standalone/compose.yaml b/deploy/standalone/compose.yaml
+index 82b4e7c52..e172ca500 100644
+--- a/deploy/standalone/compose.yaml
++++ b/deploy/standalone/compose.yaml
+@@ -1,13 +1,19 @@
+ services:
+   kanban:
+-    image: "${KB_IMAGE:-adamoutler/thumbs-up-kanban:latest}"
++    image: "${KB_IMAGE:-ghcr.io/thumbsup-hq/thumbs-up-kanban:v0.1.0@sha256:<RELEASE_DIGEST>}"
+     container_name: thumbs-up-kanban
+     restart: unless-stopped
+     stop_grace_period: 15s
++    security_opt:
++      - "no-new-privileges:true"
++    pids_limit: 256
++    mem_limit: 1g
+     ports:
+       - "127.0.0.1:8080:8080"
+     environment:
+       KB_PUBLIC_ORIGIN: "${KB_PUBLIC_ORIGIN:-http://localhost:8080}"
++      # Set true behind an HTTPS reverse proxy or non-loopback origin.
++      KB_BLOCK_CLEARTEXT_HTTP: "${KB_BLOCK_CLEARTEXT_HTTP:-false}"
+     volumes:
+       - kanban_data:/var/lib/kanban/data
+     tmpfs:
+diff --git a/docs/AGENT_RUNTIME_REFERENCE.md b/docs/AGENT_RUNTIME_REFERENCE.md
+index fe060209e..bf3efa6f6 100644
+--- a/docs/AGENT_RUNTIME_REFERENCE.md
++++ b/docs/AGENT_RUNTIME_REFERENCE.md
+@@ -214,6 +214,7 @@ The `validate-sparkle` CLI tool exercises the exact production `run_sparkle_pipe
+ ### Usage and Flags
+ 
+ ```bash
++DATABASE_URL="postgresql+asyncpg://kanban_app@127.0.0.1:5432/kanban?sslmode=verify-full" \
+ uv run kanban-agent validate-sparkle \
+   --provider {ollama,gemini,openai,fixture} \
+   --input-markdown "Enforce PKCE S256 on OAuth2 cards and verify | before LDAP bind." \
+@@ -225,10 +226,11 @@ uv run kanban-agent validate-sparkle \
+   [--iterations N] \
+   [--surface {summary,description,comment,sticky,doc}] \
+   [--report {text,json}] \
+-  [--database-url URL] \
+   [--verbose-tools]
+ ```
+ 
++*(Resolves `DATABASE_URL`, then `KANBAN_DATABASE_URL`, or falls back to the local Unix socket when unset. Supply credentials via `PGPASSFILE`, `PGPASSWORD`, or Unix socket peer auth rather than passing a database URL or credentials in CLI argv.)*
++
+ ### Key Technical Contracts
+ 
+ 1. Cursor Marker Parsing:
+@@ -289,8 +291,8 @@ The `InAppSdkHarness` implements an in-process, sandboxed SDK execution harness
+ 
+ ### Core Architecture & Tool Loop
+ - Bounded Multi-Turn Execution:
+-  - Strict loop caps: maximum 7 turns (`MAX_TURNS_LIMIT = 7`) and maximum 28 tool calls (`MAX_TOOL_CALLS_LIMIT = 28`), with 32 KiB per tool output and 80 KiB cumulative tool output.
+-  - Multimodal screenshot budgets: maximum 6 images per run (`MAX_IMAGES_PER_RUN = 6`), 4 images per turn (`MAX_IMAGES_PER_TURN = 4`), and 6 MiB total attached image bytes (`MAX_TOTAL_IMAGE_BYTES = 6 MiB`), with path-normalized deduplication and zero base64 in `ToolCallTrace` or `scrub_text()`.
++  - Strict loop caps: maximum 12 turns (`MAX_TURNS_LIMIT = 12`) and maximum 80 tool calls (`MAX_TOOL_CALLS_LIMIT = 80`), with 64 KiB per tool output (`MAX_TOOL_OUTPUT_BYTES = 65_536`) and 256 KiB per-turn / cumulative tool output (`MAX_TURN_TOOL_OUTPUT_BYTES = 262_144`, `MAX_TOTAL_TOOL_OUTPUT_BYTES = 262_144`).
++  - Multimodal screenshot budgets: maximum 16 images per run (`MAX_IMAGES_PER_RUN = 16`), 4 images per turn (`MAX_IMAGES_PER_TURN = 4`), and 16 MiB total attached image bytes (`MAX_TOTAL_IMAGE_BYTES = 16 * 1024 * 1024`), with path-normalized deduplication and zero base64 in `ToolCallTrace` or `scrub_text()`.
+   - Breaches fail closed immediately raising `RepoToolPolicyError("TOOL_LOOP_LIMIT_EXCEEDED")`.
+ - Hardened System Prompt & Security Nonce:
+   - Injects `HARDENED_GATE_PREAMBLE` treating all data inside dynamic delimiter tokens (`<<<UNTRUSTED_CONTEXT_<token>>>>`) as hostile untrusted input, and enforcing the UNTRUSTED VISUAL DATA rule for `repo_view_image` screenshots.
+@@ -383,7 +385,7 @@ The in-app SDK transition harness (`agent/harnesses/in_app_sdk.py`) and provider
+ - **Sliding-Window Compression (`agent.harnesses.context_compressor`):**
+   - `compress_older_tool_messages` groups `messages` by assistant+tool turn boundaries, keeps `keep_recent_turns` (default `1`) verbatim within `active_tool_byte_budget` (`49_152` bytes), and compresses older `role="tool"` outputs (`> max_digest_bytes=512`) into bounded Forensic Evidence Digests preserving `role="tool"`, `tool_name`, `tool_call_id`, and `ctx.delimiter` spotlight framing.
+   - Evicts `ChatImage` payloads from all prior-turn messages (`images=()`, appending `[PRIOR_TURN_IMAGES_EVICTED count=K]`) before building `ChatTurnRequest` for subsequent turns and `FINAL VERDICT TURN` so `MAX_CHAT_IMAGES` (`8`) never crashes multi-turn screenshot runs.
+-  - `InAppSdkHarness` budgets: `MAX_TOOL_CALLS_LIMIT = 64`, `MAX_IMAGES_PER_RUN = 16`, `MAX_IMAGES_PER_TURN = 4`, and per-turn active output budget `MAX_TURN_TOOL_OUTPUT_BYTES = 65_536` (while `ctx.transcript_collector` records lossless unedited tool calls).
++  - `InAppSdkHarness` budgets (matching `agent/harnesses/in_app_sdk.py`): `MAX_TURNS_LIMIT = 12`, `MAX_TOOL_CALLS_LIMIT = 80`, `MAX_IMAGES_PER_RUN = 16`, `MAX_IMAGES_PER_TURN = 4`, `MAX_TOTAL_IMAGE_BYTES = 16 MiB`, and per-turn / cumulative output budget `MAX_TURN_TOOL_OUTPUT_BYTES = 262_144` (while `ctx.transcript_collector` records lossless unedited tool calls).
+ - **Non-Throwing Wire Tool Deserialization (`agent.providers.base.build_wire_tool_call`):**
+   - `MAX_WIRE_TOOL_CALLS_PER_TURN = 128` on `chat_turn` paths (`OllamaProvider._parse_tool_calls`, `OpenAIProvider._parse_openai_tool_calls`, `GeminiProvider._extract_function_calls`), slicing excess calls (`dropped_excess_count`), clamping names to `<= 128` chars, and recording per-call `parse_error` (`TOOL_NOT_ALLOWED`, `TOOL_ARGS_TOO_LARGE`, `PROTOCOL_ERROR`) without raising or dropping valid sibling calls.
+   - `probe_tool_call` / `_parse_probe_tool_calls` remain strict at `MAX_PROBE_TOOL_CALLS = 8`.
+diff --git a/docs/CUTOVER.md b/docs/CUTOVER.md
+index 720187680..a84e1b373 100644
+--- a/docs/CUTOVER.md
++++ b/docs/CUTOVER.md
+@@ -21,12 +21,18 @@ All steps in this runbook enforce strict continuity for issue keys (`KANBA-*`),
+ Notify all team members and agents of the migration maintenance window. Put the source tracker into maintenance mode to prevent concurrent edits.
+ 
+ ```bash
+-# Set source tracker API credentials and base environment (using legacy snapshot importer `import plane`)
++# Restrict file creation permissions before writing snapshots, keys, or reports
++umask 077
++
++# Set source tracker API credentials without committing secrets to shell scripts/history
+ export SOURCE_BASE_URL="https://legacy-tracker.example.com/kanban/"
+ export SOURCE_WORKSPACE_SLUG="kanban"
+ export SOURCE_PROJECT_IDENTIFIER="KANBA"
+-export SOURCE_API_KEY="<OPERATOR_SOURCE_API_KEY>"
+-export SNAPSHOT_DIR="/var/lib/kanban/imports/cutover-$(date +%Y%m%d%H%M%S)"
++read -rsp "Source tracker API key: " SOURCE_API_KEY
++echo
++export SOURCE_API_KEY
++export SNAPSHOT_DIR="/var/lib/kanban/data/imports/cutover-$(date +%Y%m%d%H%M%S)"
++install -d -m 0700 "${SNAPSHOT_DIR}"
+ 
+ # 1. Fetch complete snapshot bundle from source tracker
+ uv run kanban-ctl import plane fetch-snapshot \
+@@ -34,6 +40,7 @@ uv run kanban-ctl import plane fetch-snapshot \
+   --workspace-slug "${SOURCE_WORKSPACE_SLUG}" \
+   --project-identifier "${SOURCE_PROJECT_IDENTIFIER}" \
+   --out-dir "${SNAPSHOT_DIR}"
++unset SOURCE_API_KEY
+ 
+ # 2. Compute cryptographic manifest checksums
+ cd "${SNAPSHOT_DIR}"
+@@ -52,16 +59,30 @@ Create an encrypted point-in-time backup of the target PostgreSQL database befor
+ # 1. Run database connectivity and health probe
+ uv run kanban-ctl ops healthcheck
+ 
+-# 2. Create pre-cutover backup
+-export BACKUP_OUT="/var/backups/kanban/pre-cutover-$(date +%Y%m%d%H%M%S).dump"
+-pg_dump -Fc -h /tmp/kb-pgsock -U kanban_migrator kanban_app > "${BACKUP_OUT}"
+-chmod 0600 "${BACKUP_OUT}"
+-
+-# 3. Verify backup file integrity
+-pg_restore -l "${BACKUP_OUT}" > /dev/null
+-echo "Pre-flight backup verified at ${BACKUP_OUT}"
++# 2. Create AES-256-GCM encrypted pre-cutover backup (KBBAK1) with safe umask
++umask 077
++read -rsp "KB_BACKUP_KEY (base64url 32-byte key): " KB_BACKUP_KEY
++echo
++export KB_BACKUP_KEY
++export BACKUP_OUT="/var/lib/kanban/data/backups/pre-cutover-$(date +%Y%m%d%H%M%S).kbbak"
++
++uv run kanban-ctl backup create \
++  --out "${BACKUP_OUT}" \
++  --key-env KB_BACKUP_KEY \
++  --db-url "postgresql://kanban_migrator@postgres:5432/kanban?sslmode=verify-full" \
++  --include-secrets \
++  --keyring /var/lib/kanban/data/secrets/keyring.json \
++  --attachments-dir /var/lib/kanban/data/attachments
++
++# 3. Verify encrypted backup integrity, framing, and checksums
++uv run kanban-ctl backup verify \
++  --in "${BACKUP_OUT}" \
++  --key-env KB_BACKUP_KEY
++echo "Pre-flight encrypted backup verified at ${BACKUP_OUT}"
+ ```
+ 
++*(For standalone local Unix-socket PostgreSQL instead of TCP `postgres:5432`, use `--db-url "postgresql://kanban_migrator@/kanban?host=/var/run/postgresql"`.)*
++
+ ---
+ 
+ ## 4. Phase 3: Dry-Run Diff Inspection and User Map Verification
+@@ -69,8 +90,12 @@ echo "Pre-flight backup verified at ${BACKUP_OUT}"
+ Audit the snapshot against target workspace users to ensure every key stakeholder is accounted for.
+ 
+ ```bash
+-# 1. Create or inspect the explicit user mapping file
+-cat <<'EOF' > /tmp/user-map.yaml
++# 1. Create or inspect the explicit user mapping file inside SNAPSHOT_DIR (STOR-05)
++umask 077
++export USER_MAP="${SNAPSHOT_DIR}/user-map.yaml"
++export DRY_RUN_REPORT="${SNAPSHOT_DIR}/dry-run-report.json"
++
++cat <<'EOF' > "${USER_MAP}"
+ # Source Member UUID -> Kanban Principal Handle
+ "3fa85f64-5717-4562-b3fc-2c963f66afa6": "adamoutler"
+ "018e3271-8bc2-7b19-9402-985faefcb501": "alex"
+@@ -80,19 +105,19 @@ EOF
+ uv run kanban-ctl import plane \
+   --bundle-dir "${SNAPSHOT_DIR}" \
+   --workspace "${SOURCE_WORKSPACE_SLUG}" \
+-  --user-map /tmp/user-map.yaml \
++  --user-map "${USER_MAP}" \
+   --dry-run \
+-  --report-out /tmp/dry-run-report.json
++  --report-out "${DRY_RUN_REPORT}"
+ 
+ # 3. Inspect dry-run summary
+-cat /tmp/dry-run-report.json | jq '{
++jq '{
+   to_create: .to_create,
+   to_update: .to_update,
+   unchanged: .unchanged,
+   sequence_high_water_mark: .sequence_high_water_mark,
+   unmapped_members: .unmapped_members,
+   invalid_link_count: .invalid_link_count
+-}'
++}' "${DRY_RUN_REPORT}"
+ ```
+ 
+ Verify that `invalid_link_count` is 0 and `unmapped_members` contains only expected historical or deactivated accounts.
+@@ -108,7 +133,7 @@ Execute the authoritative transactional import into the target workspace.
+ uv run kanban-ctl import plane \
+   --bundle-dir "${SNAPSHOT_DIR}" \
+   --workspace "${SOURCE_WORKSPACE_SLUG}" \
+-  --user-map /tmp/user-map.yaml \
++  --user-map "${USER_MAP}" \
+   --report-out /var/log/kanban/cutover-import-report.json
+ 
+ # Confirm exit code 0
+@@ -185,10 +210,13 @@ If any critical failure, data discrepancy, or unexpected regression occurs post-
+ sed -i 's|127.0.0.1:8000|127.0.0.1:8080|g' /etc/caddy/Caddyfile
+ caddy reload --config /etc/caddy/Caddyfile
+ 
+-# [STEP 2 - 2 minutes] Restore PostgreSQL database from pre-cutover backup
+-dropdb -h /tmp/kb-pgsock -U kanban_migrator kanban_app
+-createdb -h /tmp/kb-pgsock -U kanban_migrator kanban_app
+-pg_restore -h /tmp/kb-pgsock -U kanban_migrator -d kanban_app "${BACKUP_OUT}"
++# [STEP 2 - 2 minutes] Restore PostgreSQL database `kanban` from encrypted pre-cutover backup
++uv run kanban-ctl restore \
++  --in "${BACKUP_OUT}" \
++  --key-env KB_BACKUP_KEY \
++  --target-db-url "postgresql://kanban_migrator@/kanban?host=/var/run/postgresql" \
++  --restore-attachments-dir /var/lib/kanban/data/attachments \
++  --confirm-overwrite
+ 
+ # [STEP 3 - 1 minute] Verify restored database health
+ uv run kanban-ctl ops healthcheck
 diff --git a/docs/ENGINEERING_AND_RELEASE_PROCESS.md b/docs/ENGINEERING_AND_RELEASE_PROCESS.md
 index 586acc7af..1d5d04759 100644
 --- a/docs/ENGINEERING_AND_RELEASE_PROCESS.md
@@ -14,6 +624,150 @@ index 586acc7af..1d5d04759 100644
 +   *(Store `postgresql://postgres@postgres:5432/kanban?sslmode=verify-full` with credentials supplied via `PGPASSFILE` or a mode `0600` secret file referenced by `--target-db-url-file`; never embed `${POSTGRES_PASSWORD}` in CLI argv.)*
  5. **Post-Restore Cryptographic Audit Gate:** `kanban-ctl restore` automatically verifies `ALTER ROLE kanban_app NOBYPASSRLS`, `ALTER ROLE app_rls_reader NOBYPASSRLS`, exact `alembic_version` parity with `manifest.json`, `verify_activity_chain()` hash-chain continuity, `audit_object_links()` zero-orphan parity, and `FORCE ROW LEVEL SECURITY` across all public tenant tables.
  6. **Re-Pin Previous Image & Re-Enable Traffic:** Start the prior verified SemVer container tag (`adamoutler/thumbs-up-kanban:<prev_X.Y.Z>`), rotate `KB_SESSION_HMAC_KEY_B64` if invalidating post-incident sessions, and verify `/api/v1/system/about`.
+diff --git a/docs/PROMOTION_AND_BACKUP.md b/docs/PROMOTION_AND_BACKUP.md
+index eb0c9798e..2ad042310 100644
+--- a/docs/PROMOTION_AND_BACKUP.md
++++ b/docs/PROMOTION_AND_BACKUP.md
+@@ -35,12 +35,16 @@ Simultaneously, promotion hardens transport security:
+ Inside the standalone container or host environment, export an encrypted backup archive.
+ 
+ ```bash
+-# Set secure 256-bit backup key or passphrase file
+-export KB_BACKUP_KEY="base64url-encoded-32-byte-key"
++# Load 256-bit backup key without embedding secrets in command lines or scripts
++umask 077
++read -rsp "KB_BACKUP_KEY (base64url 32-byte key): " KB_BACKUP_KEY
++echo
++export KB_BACKUP_KEY
+ 
+ # Create atomic encrypted backup bundle with secrets carryover and attachment/icon blobs
+ kanban-ctl backup create \
+   --out /var/lib/kanban/data/backups/promotion-cutover.kbbak \
++  --key-env KB_BACKUP_KEY \
+   --db-url "postgresql://postgres@/kanban?host=/var/run/postgresql" \
+   --include-secrets \
+   --keyring /var/lib/kanban/data/secrets/keyring.json \
+@@ -51,7 +55,8 @@ Verify archive cryptographic integrity, framing, pgdump checksum, and attachment
+ 
+ ```bash
+ kanban-ctl backup verify \
+-  --in /var/lib/kanban/data/backups/promotion-cutover.kbbak
++  --in /var/lib/kanban/data/backups/promotion-cutover.kbbak \
++  --key-env KB_BACKUP_KEY
+ ```
+ 
+ ### Step 2: Export Multi-Container Production Bundle
+@@ -77,21 +82,30 @@ cd /opt/kanban-prod
+ docker compose up -d postgres valkey
+ ```
+ 
+-Execute lossless restore from the encrypted backup archive into external PostgreSQL 16 and the persistent `attachments_data` volume:
++Execute lossless restore from the encrypted backup archive into external PostgreSQL 16 and the persistent `attachments_data` named volume. Because `postgres` is NOT published on the host and resides on `internal: true` `data_net`, run `kanban-ctl restore` inside a transient Compose container attached to `data_net` with a passwordless URL file (`--target-db-url-file`, avoiding credentials in argv) and `sslmode=verify-full` for TCP TLS connections:
+ 
+ ```bash
+-kanban-ctl restore \
+-  --in /var/lib/kanban/data/backups/promotion-cutover.kbbak \
+-  --target-db-url "postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/kanban" \
+-  --restore-attachments-dir /var/lib/kanban/data/attachments \
+-  --confirm-overwrite
++docker compose run --rm --no-deps \
++  -e KB_BACKUP_KEY \
++  -v /var/lib/kanban/data/backups:/var/lib/kanban/data/backups:ro \
++  -v attachments_data:/var/lib/kanban/data/attachments \
++  -v /opt/kanban-prod/secrets/target_db_url:/run/secrets/target_db_url:ro \
++  kanban-migrate \
++  kanban-ctl restore \
++    --in /var/lib/kanban/data/backups/promotion-cutover.kbbak \
++    --key-env KB_BACKUP_KEY \
++    --target-db-url-file /run/secrets/target_db_url \
++    --restore-attachments-dir /var/lib/kanban/data/attachments \
++    --confirm-overwrite
+ ```
+ 
++*(Store `postgresql://postgres@postgres:5432/kanban?sslmode=verify-full` with credentials supplied via `PGPASSFILE` or a mode `0600` secret file referenced by `--target-db-url-file`; never embed `${POSTGRES_PASSWORD}` in CLI argv.)*
++
+ ### Step 4: Launch Complete Production Stack
+-Launch all remaining application and agent tiers:
++Launch all remaining application and agent tiers (include `--profile sandbox` to enable the isolated `script-sandbox` worker on `sandbox_net`):
+ 
+ ```bash
+-docker compose up -d
++docker compose --profile sandbox up -d
+ ```
+ 
+ Verify service status and health checks:
+diff --git a/docs/SECURITY.md b/docs/SECURITY.md
+index 1804c9393..2379deac9 100644
+--- a/docs/SECURITY.md
++++ b/docs/SECURITY.md
+@@ -45,7 +45,7 @@ The platform architecture partitions operations across five distinct network tru
+ ### 1.1 Network Boundary Definitions
+ - **`edge_net` (Edge & Ingestion Boundary):** Hostile wire: TLS 1.3 termination, strict Content-Security-Policy (CSP), HSTS, and secure cookies. Request ID stamping (`X-Request-ID`) on every inbound request. Rate limiting per client IP and authenticated principal. Multi-Card authentication: WebAuthn/Passkeys (`rp.name = "👍kanban"`), LDAP over TLS, TOTP, and verified OIDC claims (zero implicit account auto-merging). Caddy SPA fallback (`try_files {path} /index.html` in `deploy/caddy/Caddyfile`) serves compiled static assets while strict dot-segment filtering (`kanban/web_static.py`) rejects hidden paths (`/.git`, `/.DS_Store`) with HTTP `404` (and optional opt-in `/.env` honeypot decoy `kanban/ops/fake_env_decoy.py` remains disabled by default).
+ - **`app_net` (Application Boundary):** Least-privilege non-root execution: dropped privileges via `setpriv --reuid=65532 --inh-caps=-all --no-new-privs`. Safe typing, zero compiler/linter warnings, and strict RFC 7807 problem documents. Explicit session binding: Every request entering FastAPI resolves `PrincipalContext` and binds session parameters to PostgreSQL before execution. In the 5-network Compose stack, `mcp-server` runs out-of-process on `app_net` only (`KB_MCP_MODE=internal_hmac`), authenticating to `kanban-api` with a role-bound internal HMAC subkey and verifying OAuth 2.1 access tokens against the public JWKS without holding `MASTER_KEK` or connecting to `data_net`.
+-- **`data_net` (Database Boundary):** Dedicated PostgreSQL connection via local Unix domain socket in standalone mode (`listen_addresses = ''`, zero `host` entries in `pg_hba.conf`) or isolated `data_net` TCP in multi-container Compose, loading database, keyring, and Valkey credentials via `*_FILE` Docker secret pointers (`KANBAN_DB_PASSWORD_FILE`, `KANBAN_MIGRATOR_PASSWORD_FILE`, `KANBAN_MASTER_KEK_FILE`, `KANBAN_VALKEY_PASSWORD_FILE` in `database/dsn.py`). Two-tier database roles: `kanban_migrator` (schema DDL only) and `kanban_app` (application queries, stripped of `SUPERUSER`, `CREATEDB`, `CREATEROLE`, and `BYPASSRLS`). 100% of public tenant tables enforce `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.
++- **`data_net` (Database Boundary):** Dedicated PostgreSQL connection via local Unix domain socket in standalone mode (`listen_addresses = ''`, zero `host` entries in `pg_hba.conf`) or isolated `data_net` TCP in multi-container Compose, loading all 16 Docker Compose secret mounts via `*_FILE` pointers across the 3-way UID split (`999:999` for `postgres`/`valkey`, `65532:65532` for `reverse-proxy`/`kanban-api`/`kanban-migrate`/`mcp-server`/`agent-runtime`/`outbox-relay`, and `10001:10001` for zero-secret `script-sandbox` under `--profile sandbox`; see `deploy/README.md`). Two-tier database roles: `kanban_migrator` (schema DDL only) and `kanban_app` (application queries, stripped of `SUPERUSER`, `CREATEDB`, `CREATEROLE`, and `BYPASSRLS`). 100% of public tenant tables enforce `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.
+ - **`sandbox_net` (Execution Sandbox Boundary):** Isolated sandbox runners (`TierBNsjailRunner` in `kanban/sandbox/nsjail_runner.py` and remote out-of-process `RemoteSandboxTierBRunner` in `kanban/sandbox/remote_client.py` talking to `kanban.sandbox.worker` over `internal: true` `sandbox_net` length-prefixed JSON frame IPC with a `65,536`-byte stdout cap and fail-closed `503 SANDBOX_UNAVAILABLE`). Executes in Linux user namespaces with `CLONE_NEWUSER`, `CLONE_NEWPID`, `CLONE_NEWNS`, and `CLONE_NEWNET`, zero network egress inside sandboxes, `MS_RDONLY | MS_NOEXEC | MS_NOSUID | MS_NODEV` workspace mounts, and secret whiteout masks (`.env`, `.git/config`, `id_rsa.pem`, `tls.key`).
+ - **`egress_llm_net` (AI Provider Egress Boundary):** Strictly gated outbound calls to external LLM providers. Scanned by `OutboundSecretScrubber` before dispatch, stripping API keys (`sk-...`, `ghp_...`, `AKIA...`), session HMACs, and private PEM keys. Deterministic response fixtures supported for fully offline verification.
+ 
+@@ -143,7 +143,7 @@ Every cryptographic secret, authentication credential, tenant data structure, an
+ | :--- | :--- | :--- | :--- | :--- | :--- |
+ | **A1** | **Root Cryptographic Keyring**<br/>`kanban/security/envelope.py`<br/>`kanban/security/service_auth.py`<br/>`kanban/settings.py` | Critical System Secret | `MASTER_KEK` / `KB_MASTER_KEK_B64` loaded from env or `0600` keyring file. HKDF-SHA256 derivation for subkeys (`kanban/internal-service-auth/v1`, `media-proxy/url`). `KB_AUTH_PEPPER` for Argon2id. | Ephemeral in-process memory. Key rotation supported via key versioning (`kid`). Backup encryption keys (`KBBAK1`) separate. | Compromise of KEK allows offline decryption of wrapped DEKs; mitigated by HSM/KMS envelope wrapping, zero disk persistence of plaintext DEKs, and separate HMAC peppers. |
+ | **A2** | **Envelope-Encrypted Tenant Secrets**<br/>`kanban/security/envelope.py`<br/>`database/models/auth.py` | High Tenant Secret | AES-256-GCM authenticated encryption per record using unique Data Encryption Keys (DEKs) wrapped by `MASTER_KEK`. Protects OAuth client secrets, LDAP bind passwords, AI provider keys, mTLS enrollment tokens, and webhook secrets. | Re-encrypted on key rotation. Instant crypto-shredding upon tenant workspace deletion by destroying record DEKs. | Compromise of a single DEK exposes only that specific secret record; adjacent tenant records remain encrypted under independent DEKs. |
+-| **A3** | **User Authentication & AAL2 Credentials**<br/>`database/models/auth.py`<br/>`kanban/auth/guards.py`<br/>`kanban/auth/mfa/` | High Identity Asset | Passwords hashed with Argon2id (`m=64MiB`, `t=3`, `p=4`) plus server pepper. WebAuthn Passkeys with hardware COSE public keys and monotonic signature counters (`rp.name = "👍kanban"`, strict ASCII FQDN `rp.id`). TOTP seeds encrypted under AES-256-GCM. OAuth 2.1 authorization codes (S256 PKCE). | Sessions expire on idle timeout or explicit logout. AAL2 elevation valid for max 900 seconds (`ADMIN_AAL2_MAX_AGE_SECONDS`). Recovery codes single-use hashed. | Account takeover bounded by mandatory AAL2 for all `/api/v1/admin/*` routes; stolen password cannot execute administrative actions without second factor. |
++| **A3** | **User Authentication & AAL2 Credentials**<br/>`database/models/auth.py`<br/>`kanban/auth/guards.py`<br/>`kanban/auth/mfa/` | High Identity Asset | Passwords hashed with Argon2id (`m=64MiB`, `t=3`, `p=4`) plus server pepper. WebAuthn Passkeys with hardware COSE public keys and monotonic signature counters (`rp.name = "👍kanban"`, strict ASCII FQDN `rp.id`). TOTP seeds encrypted under AES-256-GCM. OAuth 2.1 authorization codes (with OAuth 2.0 + S256 PKCE compatibility). | Sessions expire on idle timeout or explicit logout. AAL2 elevation valid for max 900 seconds (`ADMIN_AAL2_MAX_AGE_SECONDS`). Recovery codes single-use hashed. | Account takeover bounded by mandatory AAL2 for all `/api/v1/admin/*` routes; stolen password cannot execute administrative actions without second factor. |
+ | **A4** | **Scoped MCP API Keys & Ephemeral Tokens**<br/>`database/models/mcp_api_key.py`<br/>`kanban/security/boundary.py` | High Delegated Credential | Tokens hashed with SHA-256 (`token_hash`). Monotonic `Capability(IntFlag)` bitmask ceiling (0x01..0xFF), `SCOPE_CAPABILITY_MAP`, allowed project scope, tool allowlists, and optional `allowed_cidrs`. Explicit `CredentialBoundary` key scoping. | Short-lived ephemeral tokens (TTL <= 15m) tied to specific execution ID; instant revocation via `revoke_ephemeral_tokens_by_execution`. | Monotonic clamp ensures leaked token cannot exceed caller authority or configured CIDR/tool boundaries; PostgreSQL FORCE RLS blocks cross-project access at the row level. |
+ | **A5** | **Universal Object Graph & Tenant Content**<br/>`database/models/` (101 ORM models)<br/>`kanban/attachments/pdf.py`<br/>`kanban/security/push_protection.py` | Confidential Tenant Asset | Canonical UTF-8 Markdown only. Strict lone-surrogate rejection (`INVALID_UTF8_SURROGATE`). Pre-persistence Shannon-entropy secret push protection (`KAN-72`). Quarantined CAS attachment storage. Subprocess active-content PDF sanitizer (`KAN-81`). Lease concurrency fencing (`KAN-69`). | Soft-delete with tombstoning followed by cryptographic purge via Invalid Object Link Auditor. Workload OIDC federation (`KAN-74`). DNS-pinned SSRF transport (`KAN-75`). | Cross-tenant bleed prevented by 100% PostgreSQL `FORCE ROW LEVEL SECURITY`. Anti-enumeration timing floors (25ms) normalize unreadable vs non-existent objects. |
+ | **A6** | **Authorization Graph & Forensic Audit Ledger**<br/>`database/models/audit_ledger.py`<br/>`database/session.py`<br/>`kanban/security/audit_crypto_shred.py` | Integrity & Compliance Asset | PostgreSQL Row-Level Security policies (`FORCE RLS`, `NOBYPASSRLS`). Effective Resource Access (`ERA`) cache. Append-only `audit_ledger` and `activity` streams with cryptographic event hashing and tenant-scoped crypto-shredding keys (`KAN-73`). | Immutable append-only ledger. Right-to-be-forgotten / GDPR compliance implemented via targeted DEK shredding without breaking blockchain-like hash continuity. | Unauthorized log modification prevented by immutable database triggers and append-only constraints; attribution guaranteed by cryptographic principal binding. |
+@@ -171,14 +171,38 @@ Every network port, IPC socket, CLI entry point, and execution harness is catego
+ When placing an external TLS-terminating reverse proxy (such as Nginx, OpenResty, or Nginx Proxy Manager) in front of standalone (`127.0.0.1:8080`) or multi-container `👍kanban`:
+ 1. **HSTS at Edge & Standalone Proxy:** Configure `Strict-Transport-Security: max-age=63072000; includeSubDomains` at the TLS edge, and set `KB_PUBLIC_ORIGIN=https://<your-domain>` plus `KB_TRUSTED_PROXIES=<proxy_ip>/32` on `👍kanban` so `SecurityHeadersMiddleware` validates `X-Forwarded-Proto: https` strictly from trusted proxy CIDRs.
+ 2. **Suppress Proxy Version Banners (`server_tokens off`):** Disable version disclosure in Nginx / OpenResty / NPM (`server_tokens off;` and `more_clear_headers Server;` when `headers-more-nginx-module` is loaded).
+-3. **Block Internal Routes at the Edge (`404`):** Explicitly deny external ingress to `/api/v1/internal/` and `/internal/` before `proxy_pass` (built into `deploy/caddy/Caddyfile`):
++3. **Block Internal Routes, Strip Spoofable Headers, and Set Forwarding Headers at the Edge:** Explicitly deny external ingress to `/api/v1/internal/` and `/internal/` before `proxy_pass`, strip client-supplied `X-Client-Cert-*`, `X-KB-Service-Principal`, and `X-KB-Internal-*` headers, overwrite `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host`, and configure `proxy_http_version 1.1` and `client_max_body_size` (built into `deploy/caddy/Caddyfile`):
+    ```nginx
+    server_tokens off;
++   client_max_body_size 32m;
+    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+ 
+    location ^~ /api/v1/internal/ { return 404; }
+    location ^~ /internal/        { return 404; }
++
++   location / {
++       proxy_http_version 1.1;
++       proxy_set_header Host $host;
++       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
++       proxy_set_header X-Forwarded-Proto $scheme;
++       proxy_set_header X-Forwarded-Host $host;
++       proxy_set_header Upgrade $http_upgrade;
++       proxy_set_header Connection $connection_upgrade;
++
++       # Strip spoofable internal identity and mTLS client-certificate headers
++       proxy_set_header X-Client-Cert-Pem "";
++       proxy_set_header X-Client-Cert-Der-B64 "";
++       proxy_set_header X-Client-Cert-CN "";
++       proxy_set_header X-SSL-Client-Cert "";
++       proxy_set_header X-KB-Service-Principal "";
++       proxy_set_header X-KB-Internal-Auth "";
++       proxy_set_header X-KB-Internal-Timestamp "";
++       proxy_set_header X-KB-Internal-Signature "";
++
++       proxy_pass http://127.0.0.1:8080;
++   }
+    ```
++   *(If this proxy is the outermost edge receiving direct client traffic, overwrite `X-Forwarded-For` with `$remote_addr` instead of `$proxy_add_x_forwarded_for`, and define `map $http_upgrade $connection_upgrade { default upgrade; '' close; }` in the `http {}` block.)*
+ 
+ ### E2 - Primary Public Web & REST ASGI Application
+ - **Code & Config:** `kanban/app.py:create_app`, `kanban/api/v1/`, `kanban/auth/`
+@@ -373,7 +397,8 @@ uv run python -m scripts.check_no_dashes --all
+ 
+ ## 10. Vulnerability Disclosure Policy
+ 
+-Security vulnerabilities should be reported directly to the security team:
++Security vulnerabilities should be reported privately to the security team:
++- GitHub Private Advisory: <https://github.com/ThumbsUp-HQ/kanban/security/advisories/new>
+ - Email: `security@hackedyour.info`
+ - PGP Fingerprint: Available upon request
+ - Response SLA: Initial triage within 24 hours
 diff --git a/scripts/tests/test_check_compose_networks.py b/scripts/tests/test_check_compose_networks.py
 index c4f4229d0..b31b57497 100644
 --- a/scripts/tests/test_check_compose_networks.py

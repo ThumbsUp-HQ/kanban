@@ -1,17 +1,16 @@
-$ uv run python -m scripts.check_docs_taxonomy
-Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan979-72c5706c/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+$ python3 -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan979-r3-1ad165bc/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
 OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
 EXIT=0
 
-$ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan979-72c5706c/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+$ python3 scripts/check_no_dashes.py --all
+Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan979-r3-1ad165bc/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+EXIT=0
+
+$ python3 -I -B scripts/ci/secret_scan_gate.py --staged
+SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
 EXIT=0
 
 $ python3 scripts/ci/sync_dockerhub_readme.py --dry-run
 [dry-run] Validated deploy/dockerhub/README.md (19899/24000 UTF-8 bytes) and short description (93/100 chars) for <unset>/thumbs-up-kanban.
-EXIT=0
-
-$ grep -rn --exclude-dir=qa 'POSTGRES_PASSWORD}' docs/ deploy/ README.md
-docs/PROMOTION_AND_BACKUP.md:102:*(Store `postgresql://postgres@postgres:5432/kanban?sslmode=verify-full` with credentials supplied via `PGPASSFILE` or a mode `0600` secret file referenced by `--target-db-url-file`; never embed `${POSTGRES_PASSWORD}` in CLI argv.)*
-docs/ENGINEERING_AND_RELEASE_PROCESS.md:225:   *(Store `postgresql://postgres@postgres:5432/kanban?sslmode=verify-full` with credentials supplied via `PGPASSFILE` or a mode `0600` secret file referenced by `--target-db-url-file`; never embed `${POSTGRES_PASSWORD}` in CLI argv.)*
 EXIT=0

@@ -29,3 +29,6 @@ Read-only security review of all 8 target files and docs/qa/KAN-979/ passed:
    - Zero em/en dashes.
 
 Informational note (non-blocking): Option 3 local source build `docker run` commands in README.md:143-147 and deploy/dockerhub/README.md:196-209 omit `--security-opt no-new-privileges:true --pids-limit 256 --memory 1g`.
+
+## Round-3 Count Reconciliation Note
+The original audit above recorded `58 passed in 3.22s` prior to Round 2 adding `test_deploy_readme_enumerates_all_compose_secrets` to `scripts/tests/test_check_compose_networks.py`. In Round 3, re-running `KB_TEST_SKIP_PG_CHECK=1 uv run pytest kanban/tests/security/test_security_model_contract.py scripts/tests/test_sync_dockerhub_readme.py kanban/tests/ci/test_github_workflows.py scripts/tests/test_check_compose_networks.py -W error` produced `59 passed in 5.22s` (`EXIT=0`), matching `docs/qa/KAN-979/unit-test-results.txt`. Verdict (`APPROVED`) and original reviewer findings are unchanged.
