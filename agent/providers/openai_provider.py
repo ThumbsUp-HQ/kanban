@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import ipaddress
 import json
 import logging
@@ -103,10 +104,14 @@ TModel = TypeVar("TModel", bound=BaseModel)
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1", "localhost"})
 _HTTP_REDIRECT_MIN: int = 300
 _HTTP_REDIRECT_MAX: int = 400
+_HTTP_BAD_REQUEST: int = 400
 _HTTP_TOO_MANY_REQUESTS: int = 429
 _HTTP_SERVER_ERROR_MIN: int = 500
 _MAX_RESPONSE_BYTES: int = 8 * 1024 * 1024
+_MAX_STREAM_CONTENT_BYTES: Final[int] = _MAX_RESPONSE_BYTES
+_MAX_STREAM_THINKING_BYTES: Final[int] = 512 * 1024
 _MAX_TOOL_CALLS: Final[int] = MAX_TOOL_CALLS_PER_TURN
+_MAX_TOOL_NAME_CHARS: Final[int] = 128
 _MAX_TOOL_ARGS_BYTES: int = 64 * 1024
 _MAX_ERROR_CHARS: int = 512
 _PROBE_CACHE_TTL_S: Final[float] = 300.0
@@ -150,6 +155,62 @@ async def enforce_response_cap(response: httpx.Response) -> None:
             raise ProviderProtocolError(msg, code="STREAM_TOO_LARGE")
         chunks.append(chunk)
     response._content = b"".join(chunks)  # noqa: SLF001  # re-arm body for the SDK reader
+
+
+async def _close_stream_quietly(stream: Any) -> None:  # noqa: ANN401
+    """Close an async stream best-effort without masking in-flight exceptions."""
+    if stream is None:
+        return
+    closer = getattr(stream, "close", None) or getattr(stream, "aclose", None)
+    if callable(closer):
+        with contextlib.suppress(Exception):
+            res = closer()
+            if inspect.isawaitable(res):
+                await res
+
+
+async def _maybe_decode_json_stream(stream: Any) -> Any:  # noqa: ANN401
+    """Decode an AsyncStream wrapping an application/json body as a ChatCompletion."""
+    http_resp = getattr(stream, "response", None)
+    headers = getattr(http_resp, "headers", None)
+    if http_resp is None or headers is None or not hasattr(headers, "get"):
+        return None
+    content_type = str(headers.get("content-type", "")).lower()
+    if "application/json" not in content_type or "text/event-stream" in content_type:
+        return None
+    try:
+        raw_bytes = await http_resp.aread()
+        if len(raw_bytes) > _MAX_RESPONSE_BYTES:
+            msg = "Upstream response exceeds 8 MiB cap"
+            raise ProviderProtocolError(msg, code="STREAM_TOO_LARGE")
+        return openai.types.chat.ChatCompletion.model_validate_json(raw_bytes)
+    finally:
+        await _close_stream_quietly(stream)
+
+
+def _delta_thinking_text(obj: Any) -> str:  # noqa: ANN401
+    """Extract optional reasoning_content or reasoning string from a delta/message."""
+    val = getattr(obj, "reasoning_content", None)
+    if isinstance(val, str) and val:
+        return val
+    alt = getattr(obj, "reasoning", None)
+    if isinstance(alt, str) and alt:
+        return alt
+    return ""
+
+
+def _append_bounded_utf8(parts: list[str], current_bytes: int, text: str, limit: int) -> int:
+    """Append text into parts without exceeding a UTF-8 byte limit."""
+    if current_bytes >= limit or not text:
+        return current_bytes
+    encoded = text.encode("utf-8")
+    if current_bytes + len(encoded) <= limit:
+        parts.append(text)
+        return current_bytes + len(encoded)
+    remaining = limit - current_bytes
+    if remaining > 0:
+        parts.append(encoded[:remaining].decode("utf-8", errors="ignore"))
+    return limit
 
 
 def _parse_openai_tool_calls(raw: object, allowed: frozenset[str]) -> tuple[ChatToolCall, ...]:
@@ -978,7 +1039,173 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             completion_tokens=completion_tokens,
         )
 
-    async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:
+    async def _consume_openai_chat_stream(  # noqa: C901, PLR0912, PLR0915
+        self,
+        stream: Any,  # noqa: ANN401
+        *,
+        allowed: frozenset[str],
+        t0: float,
+    ) -> ChatTurnResponse:
+        """Consume an OpenAI SSE chat completion stream to EOF into a ChatTurnResponse."""
+        ttft_ms: float | None = None
+        first_chunk = True
+        prompt_tokens = 0
+        completion_tokens = 0
+        raw_content_parts: list[str] = []
+        raw_content_bytes = 0
+        thinking_parts: list[str] = []
+        thinking_bytes = 0
+        refusal_parts: list[str] = []
+        refusal_chars = 0
+        done_reason: str | None = None
+        acc: dict[int, dict[str, Any]] = {}
+        id_to_idx: dict[str, int] = {}
+        dropped_excess_count = 0
+        dropped_keys: set[int | str] = set()
+        next_synth_idx = 0
+        last_idx: int | None = None
+
+        try:
+            async for chunk in stream:
+                if first_chunk:
+                    ttft_ms = (time.perf_counter() - t0) * 1000.0
+                    first_chunk = False
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    pt = getattr(usage, "prompt_tokens", None)
+                    ct = getattr(usage, "completion_tokens", None)
+                    if isinstance(pt, int) and not isinstance(pt, bool):
+                        prompt_tokens = pt
+                    if isinstance(ct, int) and not isinstance(ct, bool):
+                        completion_tokens = ct
+                choices = getattr(chunk, "choices", None)
+                if not choices:
+                    continue
+                choice = choices[0]
+                fr = getattr(choice, "finish_reason", None)
+                if fr:
+                    done_reason = fr
+                delta = getattr(choice, "delta", None)
+                if delta is None:
+                    continue
+
+                refusal = getattr(delta, "refusal", None)
+                if isinstance(refusal, str) and refusal and refusal_chars < _MAX_ERROR_CHARS:
+                    take = refusal[: _MAX_ERROR_CHARS - refusal_chars]
+                    refusal_parts.append(take)
+                    refusal_chars += len(take)
+
+                content = getattr(delta, "content", None)
+                if isinstance(content, str) and content:
+                    raw_content_bytes += len(content.encode("utf-8"))
+                    if raw_content_bytes > _MAX_STREAM_CONTENT_BYTES:
+                        msg = "OpenAI streamed content exceeds 8 MiB cap"
+                        raise ProviderProtocolError(msg, code="STREAM_TOO_LARGE")
+                    raw_content_parts.append(content)
+
+                thinking_chunk = _delta_thinking_text(delta)
+                if thinking_chunk:
+                    thinking_bytes = _append_bounded_utf8(
+                        thinking_parts,
+                        thinking_bytes,
+                        thinking_chunk,
+                        _MAX_STREAM_THINKING_BYTES,
+                    )
+
+                for tc_delta in getattr(delta, "tool_calls", None) or ():
+                    raw_idx = getattr(tc_delta, "index", None)
+                    tc_id = getattr(tc_delta, "id", None)
+                    norm_id = tc_id if isinstance(tc_id, str) and tc_id else None
+                    if isinstance(raw_idx, int) and not isinstance(raw_idx, bool) and raw_idx >= 0:
+                        idx = raw_idx
+                        if norm_id is not None:
+                            id_to_idx[norm_id] = idx
+                        next_synth_idx = max(next_synth_idx, idx + 1)
+                    elif norm_id is not None and norm_id in id_to_idx:
+                        idx = id_to_idx[norm_id]
+                    elif norm_id is not None:
+                        idx = next_synth_idx
+                        next_synth_idx += 1
+                        id_to_idx[norm_id] = idx
+                    elif last_idx is not None:
+                        idx = last_idx
+                    else:
+                        idx = next_synth_idx
+                        next_synth_idx += 1
+                    last_idx = idx
+
+                    if idx not in acc and len(acc) >= MAX_WIRE_TOOL_CALLS_PER_TURN:
+                        drop_key: int | str = norm_id if norm_id is not None else idx
+                        if drop_key not in dropped_keys:
+                            dropped_keys.add(drop_key)
+                            dropped_excess_count += 1
+                        continue
+
+                    entry = acc.setdefault(
+                        idx,
+                        {"id": None, "name": "", "args_parts": [], "args_bytes": 0},
+                    )
+                    if norm_id is not None:
+                        entry["id"] = norm_id
+                    fn = getattr(tc_delta, "function", None)
+                    if fn is not None:
+                        fn_name = getattr(fn, "name", None)
+                        if (
+                            isinstance(fn_name, str)
+                            and fn_name
+                            and len(entry["name"]) < _MAX_TOOL_NAME_CHARS
+                        ):
+                            rem = _MAX_TOOL_NAME_CHARS - len(entry["name"])
+                            entry["name"] += fn_name[:rem]
+                        fn_args = getattr(fn, "arguments", None)
+                        if isinstance(fn_args, str) and fn_args:
+                            entry["args_bytes"] += len(fn_args.encode("utf-8"))
+                            if entry["args_bytes"] > _MAX_TOOL_ARGS_BYTES:
+                                msg = "OpenAI tool call arguments too large"
+                                raise ProviderProtocolError(msg, code="TOOL_ARGS_TOO_LARGE")
+                            entry["args_parts"].append(fn_args)
+        finally:
+            await _close_stream_quietly(stream)
+
+        if refusal_parts:
+            raise ProviderRefusal(self._scrub("".join(refusal_parts)), code="REFUSAL")
+
+        total_latency_ms = (time.perf_counter() - t0) * 1000.0
+        final_ttft_ms = total_latency_ms if ttft_ms is None else ttft_ms
+
+        ordered_items = [acc[k] for k in sorted(acc)]
+        tool_calls: list[ChatToolCall] = []
+        for pos, entry in enumerate(ordered_items):
+            excess = dropped_excess_count if pos == len(ordered_items) - 1 else 0
+            tool_calls.append(
+                build_wire_tool_call(
+                    call_id=entry["id"],
+                    raw_name=entry["name"] or None,
+                    raw_args="".join(entry["args_parts"]),
+                    allowed=allowed,
+                    provider_label="OpenAI",
+                    dropped_excess_count=excess,
+                )
+            )
+
+        raw_content = "".join(raw_content_parts)
+        thinking = strip_think_tags("".join(thinking_parts)) or None
+        return ChatTurnResponse(
+            message=ChatMessage(
+                role="assistant",
+                content=strip_think_tags(raw_content),
+                thinking=thinking,
+                tool_calls=tuple(tool_calls),
+            ),
+            raw_content=raw_content,
+            done_reason=done_reason,
+            ttft_ms=final_ttft_ms,
+            total_latency_ms=total_latency_ms,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+        )
+
+    async def chat_turn(self, req: ChatTurnRequest) -> ChatTurnResponse:  # noqa: C901, PLR0912
         """Run one tool-calling chat turn; tool calls come only from structured fields."""
         if req.model not in self._settings.model_allowlist:
             msg = f"Model '{req.model}' is not in allowlist"
@@ -989,6 +1216,8 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             "store": False,
             "temperature": req.temperature,
             "max_tokens": req.max_output_tokens,
+            "stream": True,
+            "stream_options": {"include_usage": True},
         }
         if req.tools:
             kwargs["tools"] = [
@@ -1024,13 +1253,38 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             async with asyncio.timeout(
                 req.ttft_deadline_ms / 1000.0 if req.ttft_deadline_ms is not None else None
             ):
-                resp = await self._create_completion_with_oom_stepdown(
-                    kwargs,
-                    is_openwebui_ollama=is_owui_ollama,
-                    current_ctx=current_ctx,
-                    min_output_tokens=req.max_output_tokens,
-                    model=req.model,
-                )
+                try:
+                    resp = await self._create_completion_with_oom_stepdown(
+                        kwargs,
+                        is_openwebui_ollama=is_owui_ollama,
+                        current_ctx=current_ctx,
+                        min_output_tokens=req.max_output_tokens,
+                        model=req.model,
+                    )
+                except ProviderHTTPError as exc:
+                    err_low = str(exc).lower()
+                    if (
+                        exc.status == _HTTP_BAD_REQUEST
+                        and "stream_options" in kwargs
+                        and ("stream_options" in err_low or "include_usage" in err_low)
+                    ):
+                        kwargs.pop("stream_options", None)
+                        resp = await self._create_completion_with_oom_stepdown(
+                            kwargs,
+                            is_openwebui_ollama=is_owui_ollama,
+                            current_ctx=current_ctx,
+                            min_output_tokens=req.max_output_tokens,
+                            model=req.model,
+                        )
+                    else:
+                        raise
+                if hasattr(resp, "__aiter__"):
+                    json_completion = await _maybe_decode_json_stream(resp)
+                    if json_completion is None:
+                        return await self._consume_openai_chat_stream(resp, allowed=allowed, t0=t0)
+                    resp = json_completion
+        except (ProviderError, asyncio.CancelledError):
+            raise
         except Exception as exc:  # noqa: BLE001  # Map all exceptions to ProviderError
             self._map_and_raise(exc)
         latency_ms = (time.perf_counter() - t0) * 1000.0
@@ -1042,10 +1296,16 @@ class OpenAIProvider(LLMProvider, ToolCallingProvider, ToolProbingProvider):
             raise ProviderRefusal(self._scrub(str(choice.message.refusal)), code="REFUSAL")
         tool_calls = _parse_openai_tool_calls(getattr(choice.message, "tool_calls", None), allowed)
         raw_content = choice.message.content or ""
+        thinking_parts: list[str] = []
+        raw_thinking = _delta_thinking_text(choice.message)
+        if raw_thinking:
+            _append_bounded_utf8(thinking_parts, 0, raw_thinking, _MAX_STREAM_THINKING_BYTES)
+        thinking = strip_think_tags("".join(thinking_parts)) or None
         return ChatTurnResponse(
             message=ChatMessage(
                 role="assistant",
                 content=strip_think_tags(raw_content),
+                thinking=thinking,
                 tool_calls=tool_calls,
             ),
             raw_content=raw_content,

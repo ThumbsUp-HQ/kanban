@@ -713,7 +713,12 @@ async def test_sec_agent_006_air_gap_local_openai_and_dynamic_resolver_parity(
         _ = self
         seen.append(request)
         raw_body = (await request.aread()).decode("utf-8", errors="ignore")
-        if "chat/completions" in request.url.path and json.loads(raw_body).get("stream") is True:
+        body = json.loads(raw_body) if raw_body else {}
+        if (
+            "chat/completions" in request.url.path
+            and body.get("stream") is True
+            and body.get("tools")
+        ):
             return httpx.Response(
                 200,
                 content=_openai_tool_sse("nonce-air"),
