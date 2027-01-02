@@ -1,0 +1,15 @@
+$ sha256sum -c docs/qa/KAN-982/changed-files-manifest.txt
+agent/cli_commands/validate_sparkle.py: OK
+database/tests/test_p1_14_rls_catalog.py: OK
+docker-compose.test.yml: OK
+examples/sparkle/seed_rls_demo.sql: OK
+scripts/capture_kan413_screenshots.mjs: OK
+scripts/kan413_workout_runner.py: OK
+scripts/oidc_jwks_companion.py: OK
+scripts/slice1_live_companions.py: OK
+scripts/testdb_down.sh: OK
+scripts/testdb_up.sh: OK
+scripts/tests/test_workout_companions_security.py: OK
+SUMMARY: 11/11 OK
+FAILED_COUNT=0
+SHA256SUM_EXIT=0

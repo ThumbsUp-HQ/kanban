@@ -1,0 +1,78 @@
+=== KAN-982 Verbatim Negative Probes & SQL Hardening Proof ===
+Base commit: b66b6162bee01e99b5f022894e784aa23fd963d6 (branch fix/kan982-r6)
+Scoped files (9): agent/cli_commands/validate_sparkle.py docker-compose.test.yml examples/sparkle/seed_rls_demo.sql scripts/capture_kan413_screenshots.mjs scripts/kan413_workout_runner.py scripts/oidc_jwks_companion.py scripts/slice1_live_companions.py scripts/testdb_down.sh scripts/testdb_up.sh
+
+--- Probe 1: Zero 0777 mode in non-comment code lines (expected: 0 matches) ---
+$ grep -nH '0777' agent/cli_commands/validate_sparkle.py docker-compose.test.yml examples/sparkle/seed_rls_demo.sql scripts/capture_kan413_screenshots.mjs scripts/kan413_workout_runner.py scripts/oidc_jwks_companion.py scripts/slice1_live_companions.py scripts/testdb_down.sh scripts/testdb_up.sh | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|--|//)'
+MATCH_COUNT=0
+Excluded comment-only hit(s):
+scripts/testdb_up.sh:8:#   999:0 when invoked as UID 0 in CI containers, never 0777).
+EXIT_CODE=0
+
+--- Probe 2: Zero POSTGRES_HOST_AUTH_METHOD=trust / trust auth in non-comment code lines (expected: 0 matches) ---
+$ grep -nHE 'POSTGRES_HOST_AUTH_METHOD[=:][[:space:]]*trust|\bauth-(local|host)=trust\b' agent/cli_commands/validate_sparkle.py docker-compose.test.yml examples/sparkle/seed_rls_demo.sql scripts/capture_kan413_screenshots.mjs scripts/kan413_workout_runner.py scripts/oidc_jwks_companion.py scripts/slice1_live_companions.py scripts/testdb_down.sh scripts/testdb_up.sh | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|--|//)'
+MATCH_COUNT=0
+Excluded comment-only hit(s):
+scripts/testdb_up.sh:11:# - Replaces POSTGRES_HOST_AUTH_METHOD=trust with scram-sha-256 + ephemeral
+EXIT_CODE=0
+
+--- Probe 3: Zero --volumes-from in non-comment code lines (expected: 0 matches) ---
+$ grep -nH -- '--volumes-from' agent/cli_commands/validate_sparkle.py docker-compose.test.yml examples/sparkle/seed_rls_demo.sql scripts/capture_kan413_screenshots.mjs scripts/kan413_workout_runner.py scripts/oidc_jwks_companion.py scripts/slice1_live_companions.py scripts/testdb_down.sh scripts/testdb_up.sh | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|--|//)'
+MATCH_COUNT=0
+Excluded comment-only hit(s):
+scripts/testdb_up.sh:14:# - Mounts only the dedicated socket/config directories (never --volumes-from).
+EXIT_CODE=0
+
+--- Probe 4: Zero argv secrets passed in build_screenshot_command or capture_kan413_screenshots.mjs ---
+$ grep -nHE 'process\.argv\[([4-9]|[1-9][0-9])\]|admin_cookie=|admin_csrf=' scripts/capture_kan413_screenshots.mjs scripts/kan413_workout_runner.py
+MATCH_COUNT=0
+EXIT_CODE=0
+
+--- Probe 5: Verbatim examples/sparkle/seed_rls_demo.sql lines 144-187 (REVOKE ALL FROM PUBLIC & p_workspace_id IS NOT NULL) ---
+   144	DROP FUNCTION IF EXISTS public.lookup_principal_by_handle(text);
+   145	
+   146	CREATE OR REPLACE FUNCTION public.lookup_principal_by_handle(p_workspace_id uuid, p_handle text)
+   147	RETURNS TABLE (id uuid, workspace_id uuid, display_name text)
+   148	LANGUAGE sql
+   149	STABLE
+   150	SECURITY DEFINER
+   151	SET search_path = pg_catalog, public
+   152	AS $$
+   153	    SELECT u.id, u.workspace_id, p.display_name
+   154	    FROM public.users u
+   155	    JOIN public.principals p ON u.id = p.id
+   156	    WHERE p_workspace_id IS NOT NULL
+   157	      AND u.workspace_id = p_workspace_id
+   158	      AND p.workspace_id = p_workspace_id
+   159	      AND (
+   160	          lower(replace(p.display_name, ' ', '')) = lower(ltrim(p_handle, '@'))
+   161	          OR lower(p.display_name) = lower(ltrim(p_handle, '@'))
+   162	          OR lower(u.email) = lower(ltrim(p_handle, '@'))
+   163	      )
+   164	    LIMIT 1;
+   165	$$;
+   166	ALTER FUNCTION public.lookup_principal_by_handle(uuid, text) OWNER TO kanban_migrator;
+   167	REVOKE ALL ON FUNCTION public.lookup_principal_by_handle(uuid, text) FROM PUBLIC;
+   168	GRANT EXECUTE ON FUNCTION public.lookup_principal_by_handle(uuid, text) TO kanban_app;
+   169	
+   170	CREATE OR REPLACE FUNCTION public.lookup_project_by_identifier(p_workspace_id uuid, p_ident text)
+   171	RETURNS TABLE (id uuid, workspace_id uuid, identifier text, name text)
+   172	LANGUAGE sql
+   173	STABLE
+   174	SECURITY DEFINER
+   175	SET search_path = pg_catalog, public
+   176	AS $$
+   177	    SELECT id, workspace_id, identifier, name
+   178	    FROM public.projects
+   179	    WHERE p_workspace_id IS NOT NULL
+   180	      AND workspace_id = p_workspace_id
+   181	      AND (upper(identifier) = upper(p_ident) OR id::text = p_ident)
+   182	    LIMIT 1;
+   183	$$;
+   184	ALTER FUNCTION public.lookup_project_by_identifier(uuid, text) OWNER TO kanban_migrator;
+   185	REVOKE ALL ON FUNCTION public.lookup_project_by_identifier(uuid, text) FROM PUBLIC;
+   186	GRANT EXECUTE ON FUNCTION public.lookup_project_by_identifier(uuid, text) TO kanban_app;
+   187	
+EXIT_CODE=0
+
+OVERALL_EXIT_CODE=0

@@ -1,5 +1,5 @@
 # KAN-982 Primary Source Excerpts (Verbatim Implementation Bodies)
-Programmatically extracted, line-numbered verbatim excerpts covering all 8 KAN-982 implementation target files (plus `docker-compose.test.yml`). Full test files: `database/tests/test_p1_14_rls_catalog.py` (58 lines) and `scripts/tests/test_workout_companions_security.py` (1162 lines).
+Programmatically extracted, line-numbered verbatim excerpts covering all 8 KAN-982 implementation target files (plus `docker-compose.test.yml`). Full test files: `database/tests/test_p1_14_rls_catalog.py` (58 lines) and `scripts/tests/test_workout_companions_security.py` (1231 lines).
 ## 1. `scripts/testdb_up.sh:129-133,147-151,210-218` (CSPRNG Password, Peer Usermap, 0700 Socket Mode)
 ```bash
 129:   cat > "${cfg_dir}/pg_hba.conf" <<EOF

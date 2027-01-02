@@ -1,19 +1,24 @@
-=== Isolated testdb_up.sh ===
-SOCK_DIR=/tmp/kb-pgsock-kan982-r4v-XxruUi
- Network swarm-b-fix-kan982-r3-d7b2f824_default Creating 
- Network swarm-b-fix-kan982-r3-d7b2f824_default Creating 
- Network swarm-b-fix-kan982-r3-d7b2f824_default Created 
- Network swarm-b-fix-kan982-r3-d7b2f824_default Created 
- Container swarm-b-fix-kan982-r3-d7b2f824-pg-test-1 Creating 
- Container swarm-b-fix-kan982-r3-d7b2f824-pg-test-1 Created 
- Container swarm-b-fix-kan982-r3-d7b2f824-pg-test-1 Starting 
- Container swarm-b-fix-kan982-r3-d7b2f824-pg-test-1 Started 
- Container swarm-b-fix-kan982-r3-d7b2f824-pg-test-1 Waiting 
- Container swarm-b-fix-kan982-r3-d7b2f824-pg-test-1 Healthy 
+=== KAN-982 Round-7 Unit Test & Isolated TestDB Verification ===
+Base commit: b66b6162bee01e99b5f022894e784aa23fd963d6 (branch fix/kan982-r6)
+Isolation env: COMPOSE_PROJECT_NAME=kan982r7 CI_JOB_NAME=kan982-r7 KB_TEST_RUN_ID=r7-2759744 KB_TEST_PGSOCKET_DIR=/tmp/kb-pgsock-kan982-r7-WAUPMu
+Absolute worktree path normalized to <REPO_ROOT>.
+
+=== make testdb-up ===
+./scripts/testdb_up.sh
+ Network kan982r7_default Creating 
+ Network kan982r7_default Creating 
+ Network kan982r7_default Created 
+ Network kan982r7_default Created 
+ Container kan982r7-pg-test-1 Creating 
+ Container kan982r7-pg-test-1 Created 
+ Container kan982r7-pg-test-1 Starting 
+ Container kan982r7-pg-test-1 Started 
+ Container kan982r7-pg-test-1 Waiting 
+ Container kan982r7-pg-test-1 Healthy 
 TESTDB_UP_EXIT_CODE=0
 SOCK_STAT=1000:126:700
 
-=== pytest -v (database/tests/test_p1_14_rls_catalog.py + scripts/tests/test_workout_companions_security.py) ===
+=== pytest -v -W error (database/tests/test_p1_14_rls_catalog.py + scripts/tests/test_workout_companions_security.py) ===
 👍 INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
 👍 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 👍 INFO  [alembic.runtime.migration] Running upgrade  -> p1_01_baseline, Alembic async baseline migration: roles, extensions, and uuidv7.
@@ -156,34 +161,35 @@ SOCK_STAT=1000:126:700
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_70_wire_agent_runtime_secret_role -> p6_71_harden_rls_gucs_switch_and_era, Harden RLS GUC helpers, workspace switch, role scope dominance, and ERA triggers.
 👍 INFO  [alembic.runtime.migration] Running upgrade p6_71_harden_rls_gucs_switch_and_era -> p6_72_customizable_rework_breaker_bounds, customizable rework breaker bounds.
 ============================= test session starts ==============================
-platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan982-r3-d7b2f824/.venv/bin/python
+platform linux -- Python 3.12.7, pytest-9.2.0, pluggy-1.7.0 -- <REPO_ROOT>/.venv/bin/python
 hypothesis profile 'default'
-rootdir: /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan982-r3-d7b2f824
+rootdir: <REPO_ROOT>
 configfile: pyproject.toml
 plugins: anyio-4.16.0, platformdirs-4.14.5, asyncio-1.4.1.post1, cov-7.1.0, hypothesis-6.177.1, xdist-3.8.0, socket-0.8.1
 asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=session, asyncio_default_test_loop_scope=session
-collecting ... collected 25 items
+collecting ... collected 26 items
 
-database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate PASSED [  4%]
-scripts/tests/test_workout_companions_security.py::test_seed_rls_demo_sql_static_hardening PASSED [  8%]
-scripts/tests/test_workout_companions_security.py::test_seed_rls_demo_sql_live_isolation_and_grants PASSED [ 12%]
-scripts/tests/test_workout_companions_security.py::test_testdb_scripts_and_compose_static_hardening PASSED [ 16%]
-scripts/tests/test_workout_companions_security.py::test_testdb_rejects_invalid_ci_job_name[../evil] PASSED [ 20%]
-scripts/tests/test_workout_companions_security.py::test_testdb_rejects_invalid_ci_job_name[UPPER] PASSED [ 24%]
-scripts/tests/test_workout_companions_security.py::test_testdb_rejects_invalid_ci_job_name[job;id] PASSED [ 28%]
-scripts/tests/test_workout_companions_security.py::test_testdb_rejects_invalid_ci_job_name[job_name] PASSED [ 32%]
-scripts/tests/test_workout_companions_security.py::test_testdb_rejects_invalid_ci_job_name[a b] PASSED [ 36%]
-scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_invalid_socket_dir[relative/path] PASSED [ 40%]
-scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_invalid_socket_dir[/tmp/bad/../traversal] PASSED [ 44%]
-scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_invalid_socket_dir[/tmp/bad:colon] PASSED [ 48%]
-scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_invalid_socket_dir[/tmp/bad space] PASSED [ 52%]
-scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_invalid_socket_dir[/tmp/bad;cmd] PASSED [ 56%]
-scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_symlink_and_loose_mode_socket_dir PASSED [ 60%]
-scripts/tests/test_workout_companions_security.py::test_testdb_down_preserves_unrelated_local_sock_and_cfg_dirs PASSED [ 64%]
-scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_invalid_run_id PASSED [ 68%]
-scripts/tests/test_workout_companions_security.py::test_capture_screenshots_rejects_argv_secrets_and_bad_inputs PASSED [ 72%]
-scripts/tests/test_workout_companions_security.py::test_kan413_workout_runner_security_helpers PASSED [ 76%]
-scripts/tests/test_workout_companions_security.py::test_kan413_run_workouts_finally_cleans_owned_temp_dir_on_exception PASSED [ 80%]
+database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate PASSED [  3%]
+scripts/tests/test_workout_companions_security.py::test_seed_rls_demo_sql_static_hardening PASSED [  7%]
+scripts/tests/test_workout_companions_security.py::test_seed_rls_demo_sql_live_isolation_and_grants PASSED [ 11%]
+scripts/tests/test_workout_companions_security.py::test_testdb_scripts_and_compose_static_hardening PASSED [ 15%]
+scripts/tests/test_workout_companions_security.py::test_testdb_rejects_invalid_ci_job_name[../evil] PASSED [ 19%]
+scripts/tests/test_workout_companions_security.py::test_testdb_rejects_invalid_ci_job_name[UPPER] PASSED [ 23%]
+scripts/tests/test_workout_companions_security.py::test_testdb_rejects_invalid_ci_job_name[job;id] PASSED [ 26%]
+scripts/tests/test_workout_companions_security.py::test_testdb_rejects_invalid_ci_job_name[job_name] PASSED [ 30%]
+scripts/tests/test_workout_companions_security.py::test_testdb_rejects_invalid_ci_job_name[a b] PASSED [ 34%]
+scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_invalid_socket_dir[relative/path] PASSED [ 38%]
+scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_invalid_socket_dir[/tmp/bad/../traversal] PASSED [ 42%]
+scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_invalid_socket_dir[/tmp/bad:colon] PASSED [ 46%]
+scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_invalid_socket_dir[/tmp/bad space] PASSED [ 50%]
+scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_invalid_socket_dir[/tmp/bad;cmd] PASSED [ 53%]
+scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_symlink_and_loose_mode_socket_dir PASSED [ 57%]
+scripts/tests/test_workout_companions_security.py::test_testdb_down_preserves_unrelated_local_sock_and_cfg_dirs PASSED [ 61%]
+scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_invalid_run_id PASSED [ 65%]
+scripts/tests/test_workout_companions_security.py::test_capture_screenshots_rejects_argv_secrets_and_bad_inputs PASSED [ 69%]
+scripts/tests/test_workout_companions_security.py::test_kan413_workout_runner_security_helpers PASSED [ 73%]
+scripts/tests/test_workout_companions_security.py::test_kan413_run_workouts_finally_cleans_owned_temp_dir_on_exception PASSED [ 76%]
+scripts/tests/test_workout_companions_security.py::test_kan413_run_workouts_finally_closes_client_log_and_engine PASSED [ 80%]
 scripts/tests/test_workout_companions_security.py::test_oidc_companion_cert_perms_and_symlink_protection PASSED [ 84%]
 scripts/tests/test_workout_companions_security.py::test_oidc_companion_validate_mint_payload_and_reserved_claims PASSED [ 88%]
 scripts/tests/test_workout_companions_security.py::test_oidc_companion_https_server_auth_bounds_and_cleanup PASSED [ 92%]
@@ -195,14 +201,15 @@ _______________ coverage: platform linux, python 3.12.7-final-0 ________________
 
 Name                                Stmts   Miss Branch BrPart  Cover   Missing
 -------------------------------------------------------------------------------
-scripts/kan413_workout_runner.py      465    366     28      4    23%   134, 137-210, 239-1011, 1015, 1019, 1024, 1027
-scripts/oidc_jwks_companion.py        259     15     72      3    95%   61-62, 411, 420-431
-scripts/slice1_live_companions.py     450    190    120      8    55%   84-85, 88->90, 114, 251-261, 265-275, 279-297, 301-311, 318-323, 327-371, 388-513, 516-539, 542-548, 615->617, 669->688, 690, 812-827, 831-833, 835->837
+scripts/kan413_workout_runner.py      465    330     28      3    31%   137-210, 291-305, 326->323, 329-332, 350-1011, 1027
+scripts/oidc_jwks_companion.py        259     13     72      2    95%   411, 420-431
+scripts/slice1_live_companions.py     450    187    120      6    56%   88->90, 114, 251-261, 265-275, 279-297, 301-311, 318-323, 327-371, 388-513, 516-539, 542-548, 615->617, 669->688, 812-827, 831-833, 835->837
 -------------------------------------------------------------------------------
-TOTAL                                1174    571    220     15    53%
-============================= 25 passed in 11.84s ==============================
+TOTAL                                1174    530    220     11    57%
+============================= 26 passed in 11.28s ==============================
 PYTEST_EXIT_CODE=0
 
-=== Isolated testdb_down.sh ===
+=== make testdb-down ===
+./scripts/testdb_down.sh
 TESTDB_DOWN_EXIT_CODE=0
 OVERALL_EXIT_CODE=0

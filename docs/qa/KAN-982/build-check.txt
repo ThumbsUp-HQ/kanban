@@ -1,3 +1,5 @@
+Base commit: b66b6162bee01e99b5f022894e784aa23fd963d6 (branch fix/kan982-r6; absolute worktree path normalized to <REPO_ROOT>/)
+
 $ bash -n scripts/testdb_up.sh scripts/testdb_down.sh
 EXIT_CODE=0
 
@@ -10,24 +12,43 @@ EXIT_CODE=0
 $ node --check scripts/capture_kan413_screenshots.mjs
 EXIT_CODE=0
 
-$ uv run ruff check .
+$ make check
+uv run ruff check .
 All checks passed!
-EXIT_CODE=0
-
-$ uv run ruff format --check .
-5097 files already formatted
-EXIT_CODE=0
-
-$ uv run mypy --no-incremental
+uv run ruff format --check .
+5114 files already formatted
+uv run mypy
 Success: no issues found in 1963 source files
-EXIT_CODE=0
+uv run lint-imports
 
-$ uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan982-r3-d7b2f824/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
-EXIT_CODE=0
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲ 
+      ╚╝────────────────────┘
 
-$ uv run python scripts/ci/secret_scan_gate.py --staged
-SECRET GATE PASSED (staged diff): 0 un-allowlisted secrets detected.
+
+---------
+Contracts
+---------
+
+Analyzed 1741 files, 8063 dependencies.
+---------------------------------------
+
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (110 ignored imports)
+
+Contracts: 2 kept, 0 broken.
+uv run python -m scripts.check_no_dashes --all
+Notice: skipping <REPO_ROOT>/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+uv run python -m scripts.check_docs_taxonomy
+Auditing documentation taxonomy and #header-anchor links (manifest <REPO_ROOT>/kanban/web/src/features/docs-center/wikiManifest.ts + wiki /home/adamoutler/kanban/thumbs-up-kanban.wiki)...
+OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
+uv run python -m database.migrations.cli check-migrations --static-only
+OK: All 139 migrations valid. Single head: p6_72_customizable_rework_breaker_bounds
 EXIT_CODE=0
 
 OVERALL_EXIT_CODE=0
