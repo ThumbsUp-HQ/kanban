@@ -1,7 +1,7 @@
 81705710ff477fef3667a92d01eaa3ce3c7ecd2dee6f8ce0073f011f5a84fb37  docs/qa/KAN-938/api-specialist-review.md
-d7f3d132e7a9d32105570332fcad5a428f43e00827742dcb1e0030fae4306e07  docs/qa/KAN-938/build-check.txt
-b87653b81f12b5c1de2731b4b53b1cca99eb3b171c907294bff09c1c5350165f  docs/qa/KAN-938/git-diff.patch
-446b1b6a1f3fa56ad671f4ff41cfe60e8bb5e9fecdafa0fbf2f285d56bba1fc9  docs/qa/KAN-938/message-to-reality-checker.md
+d8948534132f164101204c3a5aa8ed22430a32a0ff8fa803018aedd24512d299  docs/qa/KAN-938/build-check.txt
+7671a86723987ad660649937390c8884c530dc326de4cc325a90b956b5471aa7  docs/qa/KAN-938/git-diff.patch
+ed68688b872607cb60b8433e34e66c22de57403a5ddc43a09e7ac7587d36e966  docs/qa/KAN-938/message-to-reality-checker.md
 f3f39b493ef2f5f3b1536730cf62749b8a893741c31256191c274a5729d45d8e  docs/qa/KAN-938/primary-source-excerpts.md
 1e74c42d533ae381f7c33d30d550eea24b8e866afb62cb297bac0a9a849c2e08  docs/qa/KAN-938/screenshots/board-avatar-menu-dark-1024x768.png
 bd0b8c34818d2f758497b84b1fb868acbf863a24fb1ec13e558dd8b755a52d51  docs/qa/KAN-938/screenshots/board-avatar-menu-dark-1440x900.png
@@ -11,10 +11,10 @@ b78a35aec534053b70c1a3f96321bb394dc9181fbc0c1cb62361229debe468cc  docs/qa/KAN-93
 da88f7eb473815cf498886f02a6eea4e9dfa76758ed93863fa108edee546790c  docs/qa/KAN-938/screenshots/home-dark-1440x900.png
 a754a5a160a4ee052a029eb247676921fc85b29b5f676d249d57a357a49eaed8  docs/qa/KAN-938/screenshots/home-light-1440x900.png
 762136ca9b379037c5fa2b5f244db5e53ba3a3b94e53b53e37f84e1c2c771280  docs/qa/KAN-938/ui-specialist-review.md
-5cf3cb16eca3ab2de0180606da394229797490cafadc5903362e28730b2f7776  docs/qa/KAN-938/unit-test-results.txt
+e331ebc110c4671b2b0f97a279eaaf506954ff45da0c817ab7d1e5c26ef8df22  docs/qa/KAN-938/unit-test-results.txt
 299bba6da4ceb38c5ae9f29853468a367ea888da083b2bc1caf9c4e7874603d9  kanban/web/src/app/AppShell.test.tsx
-3c7262d9ee05add6a96a1bb0f74c7c465441db1f5604113941680202af3f565d  kanban/web/src/app/Sidebar.test.tsx
+dbcbeb35309f177d816ec3ac26deb996c21858932dbd18a38c6a0f786d488bd2  kanban/web/src/app/Sidebar.test.tsx
 f96790dfe83a40660f074fd383b0f24e2778fd8fc6c1d320b082b159a734e8ff  kanban/web/src/app/Sidebar.tsx
 c82918cb414235deafdfee4d9ad5bb4a6711c03fdf13f092e88ddf6ba1f35777  kanban/web/src/app/Topbar.css
-741f0656359c472af72f75c5d6fc4f99d725f2104c3fe4b1125fac4c22d37c4e  kanban/web/src/app/Topbar.test.tsx
+0442ac8f7600ba2eaf67446f1504c4266502eea2ce15856fb387170786e53b47  kanban/web/src/app/Topbar.test.tsx
 594958221c82e0395ec2f49745c3977288217cd978132e8b7eaedbfd94c77675  kanban/web/src/app/Topbar.tsx

@@ -2839,4 +2839,110 @@ describe('KAN-861 switcher avatar parity and icon metadata preservation', () => 
 
     fetchSpy.mockRestore();
   });
+
+  it('covers KAN-938 branch guards: reorder validation, mergeProjectNavData fallbacks, disabled board link, and project tree keyboard navigation', () => {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/projects/KAN/issues']}>
+          <Sidebar
+            projectKey="KAN"
+            effectiveFeatures={{
+              board: false,
+              table: true,
+              calendar: false,
+              timeline: false,
+              cycles: true,
+              modules: false,
+            }}
+            canManageWorkspaceSettings={true}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    // Board disabled -> active project link routes to /projects/KAN/issues (no ?layout=board)
+    expect(screen.getByTestId('sidebar-project-link').getAttribute('href')).toBe(
+      '/projects/KAN/issues',
+    );
+    // Workspace settings link renders cleanly for admins
+    expect(screen.getByTestId('sidebar-workspace-settings-link').textContent).toContain('Settings');
+
+    // Project tree keyboard activation (Enter, Space, and ignored key)
+    const tree = screen.getByTestId('sidebar-project-tree-KAN');
+    fireEvent.keyDown(tree, { key: 'Enter' });
+    fireEvent.keyDown(tree, { key: ' ' });
+    fireEvent.keyDown(tree, { key: 'Escape' });
+
+    // Reorder edge cases: non-array payload, non-string array, and missing QueryClient cache
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:projects-reordered', { detail: {} }));
+      window.dispatchEvent(
+        new CustomEvent('kb:projects-reordered', { detail: { project_keys: [123, null] } }),
+      );
+      window.dispatchEvent(
+        new CustomEvent('kb:projects-reordered', { detail: { project_keys: ['SEC', 'KAN'] } }),
+      );
+    });
+    expect(qc.getQueryData(['projects'])).toBeUndefined();
+
+    // Seed cache and dispatch kb:project-created to exercise mergeProjectNavData fallbacks
+    qc.setQueryData(
+      ['projects'],
+      [
+        {
+          key: 'KAN',
+          identifier: 'KAN',
+          name: 'Kanban Platform',
+          icon_type: 'letters',
+          modules_enabled: true,
+        },
+      ],
+    );
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('kb:project-created', {
+          detail: {
+            identifier: 'KAN',
+            name: '',
+            icon_emoji: '🚀',
+            icon_url: null,
+            is_project_admin: true,
+            capabilities: ['ADMIN'],
+          },
+        }),
+      );
+    });
+    const merged = qc.getQueryData<{ key: string; name: string; icon_emoji?: string | null }[]>([
+      'projects',
+    ]);
+    expect(merged?.[0]?.name).toBe('Kanban Platform');
+    expect(merged?.[0]?.icon_emoji).toBe('🚀');
+
+    unmount();
+
+    // Hotkey switcher fallbacks when document.activeElement is null and no activeProject
+    const activeElSpy = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(null);
+    const { unmount: unmountEmpty } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/']}>
+          <Sidebar canManageWorkspaceSettings={true} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    act(() => {
+      window.dispatchEvent(new CustomEvent('kb:open-workspace-switcher'));
+      window.dispatchEvent(new CustomEvent('kb:open-project-switcher'));
+    });
+    activeElSpy.mockRestore();
+    const projectSwitcherBtn = screen.queryByTestId('sidebar-project-switcher-btn');
+    if (projectSwitcherBtn) {
+      fireEvent.click(projectSwitcherBtn);
+      fireEvent.click(projectSwitcherBtn);
+    }
+    unmountEmpty();
+  });
 });
