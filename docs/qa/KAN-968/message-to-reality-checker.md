@@ -3,7 +3,7 @@
 Ticket: `KAN-968` (`[SEC-RBACRLS-001] Harden RLS GUC Helpers, Drop Email Auto-Merge on Workspace Switch, and Fix ERA Triggers`)
 Branch: `fix/kan968-r3` (based on `348be2e544aee99a58ff67fe2ef41e95dd935326`)
 Migration introduced by KAN-968: `p6_71_harden_rls_gucs_switch_and_era` (revises `p6_70_wire_agent_runtime_secret_role`)
-Current single migration head on `main`: `p6_72_customizable_rework_breaker_bounds` (`database/AGENTS.md:22` updated from `p6_71` to `p6_72` by later ticket `KAN-983`, chaining directly from `p6_71`)
+Current single migration head on `main`: `p6_72_customizable_rework_breaker_bounds` (chaining from `p6_71`; `database/AGENTS.md:22` still lists `p6_71_harden_rls_gucs_switch_and_era`)
 UI / Screenshots: `N/A - Non-UI Database/RLS Security Ticket` (`docs/qa/KAN-968/ui-specialist-review.md`)
 API/Security Review: `docs/qa/KAN-968/api-specialist-review.md` (preserved intact for fresh replacement against merged HEAD using `Reviewed Code Commit: <MERGED_SHA>` convention)
 

@@ -1,5 +1,5 @@
 === KAN-968 HISTORICAL MIGRATIONS UNCHANGED PROOF (Round 5) ===
-HEAD: 5b533192f3206c112bfab265fb315adda14bedeb
+HEAD: 8993c2da5a687965633f6b640f40f415c95a1c9e
 Pre-p6_71 commit (edfc98135^1): 047e3fcd91da437fafca33d56774a394000d7dde
 
 $ git log --oneline -- database/migrations/sql/p6_{38,40,45,57,69,70}_*

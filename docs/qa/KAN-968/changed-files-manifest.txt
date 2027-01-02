@@ -12,8 +12,8 @@ e6751132400b857e22dcc5b6da94f63391b37539fa5955eb8297f7d1d1e5eaef  docs/qa/KAN-96
 99175b5cdc2cac1af6a6e78411930286a85f1f4b944802b72638cf42b19bee13  docs/qa/KAN-968/build-check.txt
 14a78b14ec9c5dfe908658afa1bcbe1df340562ff31a641acea6e84cd0229ce5  docs/qa/KAN-968/force-rls-catalog.txt
 9527c0a280aaadf678143523e93a66ecd13004901c9ad0fd845f1dee0e867dca  docs/qa/KAN-968/git-diff.patch
-ea653396f635a8e6e934689a5e6eae9578fcaf297632ee636a98d2304a292490  docs/qa/KAN-968/historical-migrations-unchanged.txt
-5ff0940a8fbc97054779c906a3d108b00ba73f3112989dffd47e4f5dc1a1f06f  docs/qa/KAN-968/message-to-reality-checker.md
+2631792c2ad9945ec67b99ed7d7815aadd1becad2ad2aea0d1e71937d1bd881c  docs/qa/KAN-968/historical-migrations-unchanged.txt
+4792727628158ba16bf11fe088764a20958033effccf02b30792031873eb5a47  docs/qa/KAN-968/message-to-reality-checker.md
 a9d3117f92ea7e9b6a6df803223559ec2cf00e53d18bbf71d6620af0596d2d18  docs/qa/KAN-968/primary-source-excerpts.md
 f2fe66e0ea256cb69908cc6ccd2b89c828ad4f1e7146340b55693c2d78ae0aa9  docs/qa/KAN-968/ui-specialist-review.md
 76396aabff2c2d4f4e3e0cf81e72c7771420ae9e34f1f0d67aeb91dea6e087dd  docs/qa/KAN-968/unit-test-results.txt
