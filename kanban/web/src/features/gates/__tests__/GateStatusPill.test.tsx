@@ -396,8 +396,10 @@ describe('GateStatusPill & useElapsedGateTimer (KB-P5-25)', () => {
         />,
       );
 
+      const trigger = screen.getByTestId('gate-vetoed-KAN-984');
+      expect(trigger.closest('[data-status="rejected"]')).not.toBeNull();
       act(() => {
-        screen.getByTestId('gate-vetoed-KAN-984').focus();
+        trigger.focus();
       });
 
       expect(screen.getByTestId('gate-rework-countdown-warning').textContent).toBe(
@@ -419,8 +421,10 @@ describe('GateStatusPill & useElapsedGateTimer (KB-P5-25)', () => {
         />,
       );
 
+      const trigger = screen.getByTestId('gate-vetoed-KAN-984');
+      expect(trigger.closest('[data-status="rejected"]')).not.toBeNull();
       act(() => {
-        screen.getByTestId('gate-vetoed-KAN-984').focus();
+        trigger.focus();
       });
 
       expect(screen.getByTestId('gate-rework-countdown-warning').textContent).toBe(
@@ -442,6 +446,7 @@ describe('GateStatusPill & useElapsedGateTimer (KB-P5-25)', () => {
       );
 
       const trigger = screen.getByTestId('gate-tripped-KAN-984');
+      expect(trigger.closest('[data-status="tripped"]')).not.toBeNull();
       act(() => {
         trigger.focus();
       });

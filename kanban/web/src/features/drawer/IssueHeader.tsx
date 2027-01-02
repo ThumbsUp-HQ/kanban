@@ -20,6 +20,8 @@ export interface IssueHeaderProps {
   projectStates?: StateSummary[] | undefined;
   onStateChange?: ((stateId: string) => Promise<void>) | undefined;
   currentUserCapabilities?: string[] | undefined;
+  canClearVetoLock?: boolean | undefined;
+  onClearVetoLock?: (() => void) | undefined;
 }
 
 function getPriorityEmojiKey(slug: string | undefined): EmojiKey | null {
@@ -47,6 +49,8 @@ export function IssueHeader({
   projectStates,
   onStateChange,
   currentUserCapabilities,
+  canClearVetoLock = false,
+  onClearVetoLock,
 }: IssueHeaderProps): JSX.Element {
   const slots = useIssueSurfaceSlots();
   const priorityKey = getPriorityEmojiKey(issue.priority?.slug);
@@ -285,6 +289,8 @@ export function IssueHeader({
           issueKey={issue.key}
           reworkRejectionStreak={issue.rework_rejection_streak}
           reworkMaxAttempts={issue.rework_max_attempts}
+          canClearVetoLock={canClearVetoLock}
+          onClearVetoLock={onClearVetoLock}
           testId={`drawer-gate-tripped-${issue.key}`}
         />
       )}

@@ -1373,4 +1373,27 @@ describe('PropertiesRail', () => {
       expect(screen.getByTestId('advanced-active-badge').textContent).toBe('2 custom settings active');
     });
   });
+
+  describe('PropertiesRail tripped veto pill consistency (KAN-984)', () => {
+    it('renders tripped pill with data-status="tripped" instead of rejected when rework_tripped_at is set', async () => {
+      const trippedIssue = {
+        ...mockIssue,
+        key: 'KAN-984',
+        rework_tripped_at: '2026-12-31T12:00:00Z',
+        rework_rejection_streak: 3,
+        rework_max_attempts: 3,
+        latest_gate_verdict: {
+          decision: 'reject',
+          hook_name: 'agency-reality-checker-done-gate',
+          agent_slug: 'reality-checker',
+        },
+      } as unknown as IssueDetail;
+
+      render(<PropertiesRail issue={trippedIssue} projectMetadata={mockMetadata} />);
+
+      const trippedPill = await screen.findByTestId('drawer-gate-tripped');
+      expect(trippedPill.closest('[data-status="tripped"]')).not.toBeNull();
+      expect(screen.queryByTestId('drawer-gate-vetoed')).toBeNull();
+    });
+  });
 });

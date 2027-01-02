@@ -857,5 +857,55 @@ describe('WorkflowStudioPage (KB-P5-24, S14.4)', () => {
         );
       });
     });
+
+    it('KAN-984: validates project default_max_rework_attempts bounds 0..20 and blocks out-of-range PATCH', async () => {
+      vi.spyOn(api, 'fetchWorkflowHooks').mockResolvedValue([]);
+      const patchCalls: unknown[] = [];
+      vi.spyOn(client, 'apiFetch').mockImplementation(
+        (method: string, path: string, opts?: { body?: unknown }) => {
+          if (method === 'PATCH' && path === '/api/v1/projects/KAN') {
+            patchCalls.push(typeof opts?.body === 'string' ? JSON.parse(opts.body) : null);
+            return Promise.resolve({ default_max_rework_attempts: 0 });
+          }
+          if (method === 'GET' && path === '/api/v1/projects/{project_ref}/issues') {
+            return Promise.resolve({ items: [], next_cursor: null });
+          }
+          return Promise.resolve({ is_project_admin: true, default_max_rework_attempts: 3 });
+        },
+      );
+
+      renderPage({ isAdmin: true });
+
+      const input = await screen.findByTestId('project-max-rework-input');
+      const saveBtn = screen.getByTestId('save-project-max-rework-btn');
+
+      // Out-of-range low (-1) must fail client-side without PATCH
+      fireEvent.change(input, { target: { value: '-1' } });
+      expect((await screen.findByTestId('project-rework-error')).textContent).toContain('between 0 (Disabled) and 20');
+      fireEvent.click(saveBtn);
+      expect(patchCalls.length).toBe(0);
+
+      // Out-of-range high (21) must fail client-side without PATCH
+      fireEvent.change(input, { target: { value: '21' } });
+      expect((await screen.findByTestId('project-rework-error')).textContent).toContain('between 0 (Disabled) and 20');
+      fireEvent.click(saveBtn);
+      expect(patchCalls.length).toBe(0);
+
+      // Valid lower bound (0) saves successfully
+      fireEvent.change(input, { target: { value: '0' } });
+      fireEvent.click(saveBtn);
+      await waitFor(() => {
+        expect(patchCalls).toContainEqual({ default_max_rework_attempts: 0 });
+      });
+      expect((await screen.findByTestId('project-rework-success')).textContent).toContain('disabled');
+
+      // Valid upper bound (20) saves successfully
+      fireEvent.change(input, { target: { value: '20' } });
+      fireEvent.click(saveBtn);
+      await waitFor(() => {
+        expect(patchCalls).toContainEqual({ default_max_rework_attempts: 20 });
+      });
+      expect((await screen.findByTestId('project-rework-success')).textContent).toContain('20 consecutive rejections');
+    });
   });
 });

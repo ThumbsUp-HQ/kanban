@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { apiClient } from '../../api/client.ts';
 import {
   draggable,
   dropTargetForElements,
@@ -1055,6 +1056,52 @@ describe('BoardCard Component', () => {
       // Escape closes modal
       fireEvent.keyDown(screen.getByTestId('clear-veto-lock-modal'), { key: 'Escape' });
       expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
+    });
+
+    it('submits POST reset-rework-breaker and clears lock when confirming Clear Veto Lock modal (KAN-984)', async () => {
+      const onVetoLockCleared = vi.fn();
+      const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({ status: 'reset' });
+      const trippedIssue: BoardIssue = {
+        ...baseIssue,
+        key: 'KAN-984',
+        rework_tripped_at: '2026-12-31T00:00:00Z',
+        rework_rejection_streak: 3,
+        rework_max_attempts: 3,
+        rework_remaining_attempts: 0,
+        capabilities: ['VIEW', 'EDIT', 'TRANSITION'],
+      };
+
+      render(
+        <BoardCard
+          issue={trippedIssue}
+          stateGroup="started"
+          isHumanUser={true}
+          onVetoLockCleared={onVetoLockCleared}
+        />,
+      );
+
+      fireEvent.focus(screen.getByTestId('gate-tripped-KAN-984'));
+      fireEvent.click(screen.getByTestId('clear-veto-lock-btn-KAN-984'));
+      expect(screen.getByTestId('clear-veto-lock-modal')).toBeDefined();
+
+      fireEvent.change(screen.getByTestId('clear-veto-lock-note-input'), {
+        target: { value: 'Root cause resolved' },
+      });
+      fireEvent.click(screen.getByTestId('clear-veto-lock-confirm-btn'));
+
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith(
+          '/api/v1/issues/{issue_key}/reset-rework-breaker',
+          expect.objectContaining({
+            params: { issue_key: 'KAN-984' },
+            body: { note: 'Root cause resolved' },
+          }),
+        );
+        expect(onVetoLockCleared).toHaveBeenCalledWith('KAN-984');
+        expect(screen.queryByTestId('clear-veto-lock-modal')).toBeNull();
+      });
+
+      postSpy.mockRestore();
     });
   });
 

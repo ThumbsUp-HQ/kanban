@@ -177,6 +177,7 @@ export function GateStatusPill({
     return (
       <span
         className="gate-tripped-pill-wrap"
+        data-status="tripped"
         onClick={stopBubble}
         onPointerDown={stopBubble}
         onKeyDown={stopBubble}
@@ -310,13 +311,15 @@ export function GateStatusPill({
     );
 
     return (
-      <EmojiHint
-        kind="gateVetoed"
-        variant="interactive"
-        label={`Gate Vetoed: ${hookName}`}
-        content={popoverContent}
-        testId={testId ?? (issueKey ? `gate-vetoed-${issueKey}` : 'gate-vetoed-pill')}
-      />
+      <span className="gate-rejected-pill-wrap" data-status="rejected">
+        <EmojiHint
+          kind="gateVetoed"
+          variant="interactive"
+          label={`Gate Vetoed: ${hookName}`}
+          content={popoverContent}
+          testId={testId ?? (issueKey ? `gate-vetoed-${issueKey}` : 'gate-vetoed-pill')}
+        />
+      </span>
     );
   }
 

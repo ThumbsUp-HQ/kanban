@@ -367,7 +367,6 @@ function IssueSurfaceContent({
   const [csvExportFormat, setCsvExportFormat] = useState<'csv' | 'zip_csv'>('csv');
   const [isReportExportOpen, setIsReportExportOpen] = useState(false);
   const [isClearVetoModalOpen, setIsClearVetoModalOpen] = useState(false);
-  const [reworkResetError, setReworkResetError] = useState<string | null>(null);
   const shareMenuRef = useRef<HTMLDivElement | null>(null);
   const shareButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -1407,22 +1406,12 @@ function IssueSurfaceContent({
             Rework loop limit exceeded. {gates.REWORK_LOCKED_MESSAGE}.
           </span>
         </div>
-        {reworkResetError && (
-          <div
-            className="rework-tripped-banner__error"
-            role="alert"
-            data-testid="rework-reset-error"
-          >
-            {reworkResetError}
-          </div>
-        )}
         {isHumanUser && canTransition && (
           <button
             type="button"
             className="rework-tripped-banner__reset-btn"
             data-testid="rework-reset-btn"
             onClick={() => {
-              setReworkResetError(null);
               setIsClearVetoModalOpen(true);
             }}
           >
@@ -2029,6 +2018,10 @@ function IssueSurfaceContent({
             toggleFullScreen={handleToggleFullScreen}
             projectStates={projectStates}
             onStateChange={handleHeaderStateChange}
+            canClearVetoLock={isHumanUser && canTransition}
+            onClearVetoLock={() => {
+              setIsClearVetoModalOpen(true);
+            }}
           />
         )}
         {mode === 'split' ? (
@@ -2672,7 +2665,6 @@ function IssueSurfaceContent({
           issueKey={currentIssue.key}
           onClose={() => { setIsClearVetoModalOpen(false); }}
           onCleared={() => {
-            setReworkResetError(null);
             void refetch();
             window.dispatchEvent(new CustomEvent('kb:issue-updated'));
           }}

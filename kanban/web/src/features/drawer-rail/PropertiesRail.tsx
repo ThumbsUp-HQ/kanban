@@ -284,13 +284,17 @@ export function PropertiesRail({
   );
   const activePriorityEmojiKind = PRIORITY_EMOJI_KIND[currentPrioritySlug.toLowerCase()];
   const gateStatusField = (currentIssue as { gate_status?: string | null }).gate_status;
-  const showPendingGate = Boolean(currentIssue.pending_gate) || gateStatusField === 'pending';
+  const isReworkTripped = Boolean(currentIssue.rework_tripped_at);
+  const showPendingGate =
+    !isReworkTripped && (Boolean(currentIssue.pending_gate) || gateStatusField === 'pending');
   const showRejectedGate =
+    !isReworkTripped &&
     !showPendingGate &&
     (currentIssue.latest_gate_verdict?.decision === 'reject' ||
       gateStatusField === 'rejected' ||
       gateStatusField === 'vetoed');
   const showApprovedGate =
+    !isReworkTripped &&
     !showPendingGate &&
     (currentIssue.latest_gate_verdict?.decision === 'approve' ||
       gateStatusField === 'approved');
@@ -490,6 +494,15 @@ export function PropertiesRail({
               </span>
             )}
             <div className="prop-row__value">
+              {isReworkTripped && (
+                <GateStatusPill
+                  status="tripped"
+                  issueKey={currentIssue.key}
+                  reworkRejectionStreak={currentIssue.rework_rejection_streak}
+                  reworkMaxAttempts={currentIssue.rework_max_attempts}
+                  testId="drawer-gate-tripped"
+                />
+              )}
               {showPendingGate && (
                 <GateStatusPill
                   status="pending"

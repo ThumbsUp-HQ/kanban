@@ -80,16 +80,27 @@ export function StatePriorityRows({
           State
         </label>
         <div className="prop-row__value">
-          {(Boolean(issue.pending_gate) || (issue as { gate_status?: string | null }).gate_status === 'pending') && (
+          {Boolean(issue.rework_tripped_at) && (
             <GateStatusPill
-              status="pending"
-              pendingGate={issue.pending_gate}
+              status="tripped"
               issueKey={issue.key}
-              canCancel={canTransition}
-              testId="drawer-gate-pending"
+              reworkRejectionStreak={issue.rework_rejection_streak}
+              reworkMaxAttempts={issue.rework_max_attempts}
+              testId="drawer-gate-tripped"
             />
           )}
-          {!issue.pending_gate &&
+          {!issue.rework_tripped_at &&
+            (Boolean(issue.pending_gate) || (issue as { gate_status?: string | null }).gate_status === 'pending') && (
+              <GateStatusPill
+                status="pending"
+                pendingGate={issue.pending_gate}
+                issueKey={issue.key}
+                canCancel={canTransition}
+                testId="drawer-gate-pending"
+              />
+            )}
+          {!issue.rework_tripped_at &&
+            !issue.pending_gate &&
             (issue as { gate_status?: string | null }).gate_status !== 'pending' &&
             (issue.latest_gate_verdict?.decision === 'reject' ||
               (issue as { gate_status?: string | null }).gate_status === 'rejected' ||
@@ -101,7 +112,8 @@ export function StatePriorityRows({
                 testId="drawer-gate-vetoed"
               />
             )}
-          {!issue.pending_gate &&
+          {!issue.rework_tripped_at &&
+            !issue.pending_gate &&
             (issue as { gate_status?: string | null }).gate_status !== 'pending' &&
             (issue.latest_gate_verdict?.decision === 'approve' ||
               (issue as { gate_status?: string | null }).gate_status === 'approved') && (
