@@ -2,7 +2,7 @@
 All checks passed!
 STEP_EXIT=0
 === ruff format --check . ===
-5100 files already formatted
+5115 files already formatted
 STEP_EXIT=0
 === mypy ===
 Success: no issues found in 1963 source files
@@ -23,7 +23,7 @@ STEP_EXIT=0
 Contracts
 ---------
 
-Analyzed 1741 files, 8058 dependencies.
+Analyzed 1741 files, 8063 dependencies.
 ---------------------------------------
 
 Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)

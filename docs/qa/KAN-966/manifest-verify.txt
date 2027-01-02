@@ -1,0 +1,27 @@
+docs/qa/KAN-966/api-specialist-review.md: OK
+docs/qa/KAN-966/build-check.txt: OK
+docs/qa/KAN-966/git-diff.patch: OK
+docs/qa/KAN-966/message-to-reality-checker.md: OK
+docs/qa/KAN-966/primary-source-excerpts.md: OK
+docs/qa/KAN-966/ui-specialist-review.md: OK
+docs/qa/KAN-966/unit-test-results.txt: OK
+kanban/api/v1/public_shares.py: OK
+kanban/api/v1/schemas/public_share.py: OK
+kanban/services/public_share_service.py: OK
+kanban/tests/services/test_public_share_sanitization.py: OK
+kanban/tests/security/test_public_shares_rls_and_scrubbing.py: OK
+kanban/tests/api/test_public_shares_api.py: OK
+kanban/tests/api/test_public_share_pagination_and_filters.py: OK
+kanban/tests/api/test_sec_pubshr_001.py: OK
+kanban/tests/api/test_sec_pubshr_002.py: OK
+kanban/tests/api/test_sec_pubshr_003.py: OK
+kanban/tests/api/test_sec_pubshr_004.py: OK
+kanban/tests/api/test_sec_pubshr_005.py: OK
+kanban/tests/api/test_sec_pubshr_006.py: OK
+kanban/tests/api/test_sec_pubshr_007.py: OK
+kanban/tests/api/test_sec_pubshr_008.py: OK
+kanban/tests/api/test_sec_pubshr_009.py: OK
+kanban/tests/contracts/test_storage_and_url_contracts.py: OK
+MANIFEST_ENTRIES=24
+FAILED_COUNT=0
+SHA256SUM_EXIT=0
