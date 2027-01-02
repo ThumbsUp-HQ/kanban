@@ -108,6 +108,18 @@
   text-overflow: ellipsis;
 }
 
+/* Give long cycle labels and assignee chips full rail width on narrow 320px rail */
+.prop-row[data-prop="cycle"],
+.prop-row[data-prop="assignees"] {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 4px;
+}
+
+.prop-row[data-prop="cycle"] .prop-row__value,
+.prop-row[data-prop="assignees"] .prop-row__value {
+  min-height: 30px;
+}
+
 .prop-row[data-prop="priority"] .prop-row__select {
   width: auto;
   flex: 1 1 0;

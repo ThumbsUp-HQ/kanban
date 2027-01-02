@@ -1,9 +1,9 @@
 === pnpm exec vitest run (KAN-932 focused + coverage) ===
 
- RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan932-fix-1a3c461d/kanban/web
+ RUN  v5.1.0 /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan932-56ae8c0f/kanban/web
       Coverage enabled with v8
 
- ✓ src/features/drawer-rail/StatePriorityRows.test.tsx (7 tests) 311ms
+ ✓ src/features/drawer-rail/StatePriorityRows.test.tsx (7 tests) 357ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Required Test Case 1: Positive / Zero-remount invariant > maintains identical data-mount-id and data-mount-seq across 5 round-trip toggles with exactly 1 GET fetch
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
@@ -106,9 +106,11 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer-rail/PropertiesRail.test.tsx (33 tests) 1893ms
-   ✓ PropertiesRail (33)
-     ✓ handles adding and removing assignees 307ms
+ ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2467ms
+   ✓ AssigneesRow (18)
+     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 493ms
+     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 431ms
+ ✓ src/features/drawer-rail/PropertiesRail.test.tsx (33 tests) 2104ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 An empty string ("") was passed to the src attribute. This may cause the browser to download the whole page again over the network. To fix this, either do not render the element at all or pass null to src instead of an empty string.
@@ -119,10 +121,6 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persist
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer-rail/AssigneesRow.test.tsx (18 tests) 2372ms
-   ✓ AssigneesRow (18)
-     ✓ fetches suggestions with debounce, adds assignee via click and keyboard Enter 464ms
-     ✓ KAN-926 renders AGENT display_name with normalized @handle tooltip and suggestion formatting 364ms
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Live Persistence & Backend Normalization (KANBA-165) > covers conflict banner actions: reload, overwrite, overwrite failure, and discard
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
@@ -359,6 +357,22 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAtta
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders tripped rework banner when rework_tripped_at is set
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders tripped rework banner when rework_tripped_at is set
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders tripped rework banner when rework_tripped_at is set
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders tripped rework banner when rework_tripped_at is set
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders tripped rework banner when rework_tripped_at is set
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
+
+stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders amber rework warning banner when rework_remaining_attempts >= 1
+[["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > getIssueAttachments helper and split-section-attachments > renders collapsible workpad section with workpad notes and revision
@@ -467,25 +481,27 @@ stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed 
 stderr | src/features/drawer/IssueSurface.test.tsx > IssueSurface > Fail-closed RBAC capabilities (KAN-924) > security: cached issues list placeholderData without capabilities fails closed until full payload loads
 [["system","status"]]: No queryFn was passed as an option, and no default queryFn was found. The queryFn parameter is only optional when using a default queryFn. More info here: https://tanstack.com/query/latest/docs/framework/react/guides/default-query-function
 
- ✓ src/features/drawer/IssueSurface.test.tsx (67 tests) 5215ms
-   ✓ IssueSurface (67)
+ ✓ src/features/drawer/IssueSurface.test.tsx (68 tests) 6146ms
+   ✓ IssueSurface (68)
      ✓ Live Persistence & Backend Normalization (KANBA-165) (20)
-       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 404ms
-       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 363ms
-     ✓ getIssueAttachments helper and split-section-attachments (11)
-       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 566ms
+       ✓ handles Reload Latest and Overwrite actions on conflict banner 367ms
+       ✓ connects toolbar buttons, media upload, preview toggle, and sanitized paste pill in description editor 475ms
+       ✓ covers conflict banner actions: reload, overwrite, overwrite failure, and discard 373ms
+     ✓ getIssueAttachments helper and split-section-attachments (12)
+       ✓ covers attachment edge cases, SVG/PDF drop and paste, and assign-to-me fallbacks 664ms
 
  Test Files  4 passed (4)
-      Tests  125 passed (125)
-   Start at  12:37:13
-   Duration  6.85s (tests 70%, environment 19%, import 8%, transform 2%, worker 1%)
+      Tests  126 passed (126)
+   Start at  19:19:24
+   Duration  8.08s (tests 68%, environment 20%, import 9%, transform 2%, worker 1%)
 
  % Coverage report from v8
 -------------------|---------|----------|---------|---------|-------------------
 File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
 -------------------|---------|----------|---------|---------|-------------------
-All files          |     100 |    98.67 |     100 |     100 |                   
+All files          |   99.12 |    95.71 |    98.9 |   99.37 |                   
  AssigneesRow.tsx  |     100 |    98.26 |     100 |     100 | 109,215           
+ ...ertiesRail.tsx |   98.61 |    94.05 |   98.27 |   98.97 | 462,731           
  ...iorityRows.tsx |     100 |      100 |     100 |     100 |                   
 -------------------|---------|----------|---------|---------|-------------------
 EXIT=0
