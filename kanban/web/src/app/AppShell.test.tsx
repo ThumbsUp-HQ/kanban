@@ -836,4 +836,41 @@ describe('AppShell', () => {
       expect(parsed.icons?.some((icon) => icon.src === '/favicon.svg' && icon.type === 'image/svg+xml')).toBe(true);
     }
   });
+
+  it('KAN-942: renders distinct document.title ending in " - 👍kanban" for /admin/diagnostics, /admin/link-auditor, and /admin/lemmas', async () => {
+    const adminRoutes = [
+      '/admin/diagnostics',
+      '/admin/link-auditor',
+      '/admin/lemmas',
+    ] as const;
+    const observedTitles: string[] = [];
+
+    for (const route of adminRoutes) {
+      document.title = 'Initial Title';
+      const { unmount } = render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <MemoryRouter initialEntries={[route]}>
+              <AppShell>
+                <div data-testid="admin-route-child">{route}</div>
+              </AppShell>
+            </MemoryRouter>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(document.title.endsWith(' - 👍kanban')).toBe(true);
+      });
+      observedTitles.push(document.title);
+      unmount();
+    }
+
+    expect(new Set(observedTitles).size).toBe(3);
+    expect(observedTitles).toEqual([
+      'Diagnostics - 👍kanban',
+      'Link Auditor - 👍kanban',
+      'Security Lemmas - 👍kanban',
+    ]);
+  });
 });

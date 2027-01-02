@@ -2694,5 +2694,23 @@ Content paragraph with <a id="p-anchor"></a> text and \`code\`.
       expect(hashCode?.textContent).toBe(hash80);
       expect(hashCode?.textContent).toHaveLength(80);
     });
+
+    it('KAN-942: renders /docs with 👍kanban appearing exactly once in document.title', async () => {
+      document.title = 'Initial Title';
+      const { unmount } = render(
+        <MemoryRouter initialEntries={['/docs']}>
+          <Routes>
+            <Route path="/docs" element={<DocsCenterPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(document.title).toBe('Documentation - 👍kanban');
+      });
+      const brandMatches = document.title.match(/👍kanban/g) ?? [];
+      expect(brandMatches).toHaveLength(1);
+      unmount();
+    });
   });
 });
