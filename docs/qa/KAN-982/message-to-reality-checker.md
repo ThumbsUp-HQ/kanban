@@ -25,12 +25,14 @@
 ## Packet Metadata
 
 - **Ticket:** `KAN-982` (`[SEC-RESRC-003] Harden testdb_up.sh Sockets/Auth, Demo SQL SECURITY DEFINER, and Workout Companions`)
-- **Branch:** `fix/kan982-r3` (rebased onto `main` at `2f4733a04`; Round-4 evidence navigation refresh)
-- **Prior mypy unblock (already merged on `main`):** `docs/tickets/publish_to_board.py` lines 255, 257, 258, 299, 320 fixed so repo-wide `uv run mypy --no-incremental` exits `0` with zero exclusions.
+- **Branch:** `fix/kan982-r6` (branched from `main` at `b66b6162b`; Round-6 final proof remediation)
+- **Prior mypy unblock (already merged on `main`):** `docs/tickets/publish_to_board.py` lines 255, 257, 258, 299, 320 fixed so repo-wide `uv run mypy` exits `0` with zero exclusions.
+- **API & Security Specialist Review:** `docs/qa/KAN-982/api-specialist-review.md` (full `file:line` audit of all 8 target files + `docker-compose.test.yml`)
+- **Negative Probes & SQL Proof:** `docs/qa/KAN-982/negative-probes.txt` (raw `grep` proofs: `MATCH_COUNT=0` for `0777`, `trust`, `--volumes-from`, and argv secrets; verbatim SQL lines `144-187`)
 - **UI Specialist Review:** `N/A - Non-UI Ticket` (`docs/qa/KAN-982/ui-specialist-review.md`)
 - **Screenshots:** `N/A - Non-UI Ticket` (`docs/qa/KAN-982/screenshots/` does not exist; zero UI files modified).
-- **Manifest Count:** `18` verified entries in `docs/qa/KAN-982/changed-files-manifest.txt` (includes all 8 target files + `docker-compose.test.yml`, both mandatory test files, `primary-source-excerpts.md`, and all QA artifacts; `sha256sum -c` OK, `0 FAILED`).
-- **Full Patch:** `docs/qa/KAN-982/git-diff.patch` (base `540723fd1`, strictly scoped to KAN-982 target files + `scripts/tests/test_workout_companions_security.py`; excludes `docs/tickets/publish_to_board.py` and `docs/qa/KAN-982/`)
+- **Manifest Count:** `11` non-QA scoped source/test files in `docs/qa/KAN-982/changed-files-manifest.txt` (zero circular self-hashing of sibling QA artifacts); verified in `docs/qa/KAN-982/manifest-verify.txt` (`11/11 OK`, `FAILED_COUNT=0`, `SHA256SUM_EXIT=0`).
+- **Full Patch:** `docs/qa/KAN-982/git-diff.patch` (base `540723fd1`, strictly scoped to KAN-982 target files + `docker-compose.test.yml` + `scripts/tests/test_workout_companions_security.py`; excludes `docs/tickets/publish_to_board.py` and `docs/qa/KAN-982/`)
 
 ## Summary of Hardening Changes & Verified Code Evidence
 
@@ -187,14 +189,14 @@ if (
 
 ## Verification Artifacts
 
-- `docs/qa/KAN-982/unit-test-results.txt`: verbatim isolated `testdb_up.sh` (`TESTDB_UP_EXIT_CODE=0`), `pytest -v -W error` on `database/tests/test_p1_14_rls_catalog.py` and `scripts/tests/test_workout_companions_security.py` with explicit minimal coverage config overriding `pyproject.toml`'s `[tool.coverage.run]` omit list (`25 passed in 11.84s`, `PYTEST_EXIT_CODE=0`), and `testdb_down.sh` (`TESTDB_DOWN_EXIT_CODE=0`, `OVERALL_EXIT_CODE=0`).
+- `docs/qa/KAN-982/unit-test-results.txt`: verbatim isolated `make testdb-up` (`TESTDB_UP_EXIT_CODE=0`), `pytest -v -W error` on `database/tests/test_p1_14_rls_catalog.py` and `scripts/tests/test_workout_companions_security.py` with explicit minimal coverage config overriding `pyproject.toml`'s `[tool.coverage.run]` omit list (`25 passed in 10.97s`, `PYTEST_EXIT_CODE=0`), and `make testdb-down` (`TESTDB_DOWN_EXIT_CODE=0`, `OVERALL_EXIT_CODE=0`).
 - **Exact Coverage Scope (Honest Breakdown):**
   - `pyproject.toml` `[tool.coverage.run]` omits `scripts/kan413_*.py`, `scripts/*_companion*.py`, and `scripts/slice1_*.py`. Using an explicit minimal coverage config (`branch=true`, `concurrency=greenlet,thread`, `relative_files=true`, no omit) collects real branch coverage for all three imported Python modules under test:
-    - `scripts/kan413_workout_runner.py`: `465 stmts, 366 miss, 28 branch, 4 partial -> 23%` (up from `17%` after adding `test_kan413_run_workouts_finally_cleans_owned_temp_dir_on_exception` exercising the `finally:` block at `:1012-1024`; remaining lines are live E2E workout runner orchestration)
+    - `scripts/kan413_workout_runner.py`: `465 stmts, 366 miss, 28 branch, 4 partial -> 23%` (up from `17%` after adding `test_kan413_run_workouts_finally_cleans_owned_temp_dir_on_exception` exercising the `finally:` block at `:1013-1024`; remaining lines are live E2E workout runner orchestration)
     - `scripts/oidc_jwks_companion.py`: `259 stmts, 15 miss, 72 branch, 3 partial -> 95%`
     - `scripts/slice1_live_companions.py`: `450 stmts, 190 miss, 120 branch, 8 partial -> 55%` (missing `code_verifier` branch at `:747` now covered; remaining lines are live LDAP/TCP server harness)
     - **Combined TOTAL across those 3 Python companion/harness modules:** `1174 stmts, 571 miss, 220 branch, 15 partial -> 53%` (up from `51%`; not claimed as `>=95%` overall because two modules are live E2E workout harnesses).
-  - Non-Python KAN-982 targets (`scripts/testdb_up.sh`, `scripts/testdb_down.sh`, `docker-compose.test.yml`, `examples/sparkle/seed_rls_demo.sql`, `scripts/capture_kan413_screenshots.mjs`) are verified via static/live tests, `bash -n`, `shellcheck`, and `node --check` rather than Python coverage.
-- `docs/qa/KAN-982/build-check.txt`: verbatim `bash -n` (0), `shellcheck` via `koalaman/shellcheck:stable` for both scripts (0), `node --check` (0), `uv run ruff check .` (0), `uv run ruff format --check .` (0), `uv run mypy --no-incremental` (0: zero issues across repo), `uv run python -m scripts.check_no_dashes --all` (0), and `uv run python scripts/ci/secret_scan_gate.py --staged` (0) -> `OVERALL_EXIT_CODE=0`.
-- `docs/qa/KAN-982/changed-files-manifest.txt`: recomputed last and verified with `sha256sum -c`.
+  - Non-Python KAN-982 targets (`scripts/testdb_up.sh`, `scripts/testdb_down.sh`, `docker-compose.test.yml`, `examples/sparkle/seed_rls_demo.sql`, `scripts/capture_kan413_screenshots.mjs`) are verified via static/live tests, `bash -n`, `shellcheck`, `node --check`, and `docs/qa/KAN-982/negative-probes.txt`.
+- `docs/qa/KAN-982/build-check.txt`: verbatim `bash -n` (0), `shellcheck` via `koalaman/shellcheck:stable` for both scripts (0), `node --check` (0), and `make check` 7/7 (`ruff check`, `ruff format --check`, `mypy`, `lint-imports`, `check_no_dashes --all`, `check_docs_taxonomy`, `check-migrations --static-only`) -> `OVERALL_EXIT_CODE=0`. Worktree path normalized to `<REPO_ROOT>/`.
+- `docs/qa/KAN-982/changed-files-manifest.txt` + `docs/qa/KAN-982/manifest-verify.txt`: `11` non-QA scoped source/test files verified with `sha256sum -c` (`11/11 OK`, `FAILED_COUNT=0`, `SHA256SUM_EXIT=0`).
 - **Non-Destructive Attestation:** All tests ran strictly against local hermetic Docker/ephemeral fixtures; `k.hackedyour.info`, `192.168.1.101`, and `inferrence1` were never touched.
