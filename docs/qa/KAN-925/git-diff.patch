@@ -1,80 +1,43 @@
-diff --git a/kanban/web/src/features/drawer/__tests__/permissions.test.ts b/kanban/web/src/features/drawer/__tests__/permissions.test.ts
-index 0e3323a14..15aaad755 100644
---- a/kanban/web/src/features/drawer/__tests__/permissions.test.ts
-+++ b/kanban/web/src/features/drawer/__tests__/permissions.test.ts
-@@ -92,6 +92,30 @@ describe('Granular RBAC Issue Permissions Evaluator (KAN-83)', () => {
-     expect(hasIssuePermission({ capabilities: ['VIEW'] }, 'issue:comment')).toBe(false);
+diff --git a/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx b/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
+index 734baaaf4..bdfc2d067 100644
+--- a/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
++++ b/kanban/web/src/features/drawer-actions/IssueOverflowMenu.test.tsx
+@@ -116,7 +116,6 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
+ 
+     await waitFor(() => {
+       expect(unarchiveSpy).toHaveBeenCalledWith('KAN-143');
+-      expect(announceSpy).toHaveBeenCalledWith('Un展望' in {} ? '' : 'Unarchived');
+       expect(announceSpy).toHaveBeenCalledWith('Unarchived');
+     });
    });
+@@ -270,6 +269,7 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
+     it.each([
+       ['VIEWER (VIEW + COMMENT)', ['VIEW', 'COMMENT'] as string[]],
+       ['VIEW only', ['VIEW'] as string[]],
++      ['VIEWER literal', ['VIEWER'] as string[]],
+       ['empty array', [] as string[]],
+       ['undefined', undefined],
+       ['malformed non-array', 'EDIT' as unknown as string[]],
+@@ -287,6 +287,22 @@ describe('IssueOverflowMenu (KB-P3-43, S7.1, S7.2 8n-8q)', () => {
+       expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
+     });
  
-+  it('fails closed when VIEWER or missing capabilities carry permissive editable_fields', () => {
-+    const permissiveFields = ['summary', 'description', 'priority', 'state', 'assignees'];
++    it('omits Unarchive for VIEWER even when issue is archived and editable_fields is permissive', () => {
++      const archivedViewerIssue: IssueDetail = {
++        ...doneIssue,
++        archived_at: '2026-11-12T00:00:00Z',
++        capabilities: ['VIEW', 'COMMENT'],
++        editable_fields: ['state', 'priority', 'assignees', 'archive', 'delete'],
++      };
++      renderComponent({ issue: archivedViewerIssue });
++      fireEvent.click(screen.getByTestId('issue-overflow-trigger'));
 +
-+    expect(
-+      canModifyIssueField({ capabilities: ['VIEW'], editable_fields: permissiveFields }, 'summary'),
-+    ).toBe(false);
-+    expect(
-+      canModifyIssueField(
-+        { capabilities: ['VIEWER'], editable_fields: permissiveFields },
-+        'priority',
-+      ),
-+    ).toBe(false);
-+    expect(
-+      canModifyIssueField(
-+        { capabilities: ['VIEW', 'COMMENT'], editable_fields: permissiveFields },
-+        'description',
-+      ),
-+    ).toBe(false);
-+    expect(
-+      canModifyIssueField({ capabilities: [], editable_fields: permissiveFields }, 'state'),
-+    ).toBe(false);
-+    expect(canModifyIssueField({ editable_fields: permissiveFields }, 'summary')).toBe(false);
-+  });
++      expect(screen.queryByTestId('overflow-make-copy-btn')).toBeNull();
++      expect(screen.queryByTestId('overflow-archive-btn')).toBeNull();
++      expect(screen.queryByTestId('overflow-delete-btn')).toBeNull();
++      expect(screen.getByTestId('overflow-toggle-fullscreen-btn')).toBeDefined();
++    });
 +
-   it('returns false for null or undefined issue', () => {
-     expect(canModifyIssueField(null, 'summary')).toBe(false);
-     expect(canModifyIssueField(undefined, 'summary')).toBe(false);
-diff --git a/kanban/web/src/features/drawer/permissions.ts b/kanban/web/src/features/drawer/permissions.ts
-index 36019b304..53c785af0 100644
---- a/kanban/web/src/features/drawer/permissions.ts
-+++ b/kanban/web/src/features/drawer/permissions.ts
-@@ -15,10 +15,11 @@ export interface PermissionBearerIssue {
- /**
-  * Check if the current user has permission to modify a specific field on an issue.
-  *
-- * Precedence:
-- * 1. If issue.editable_fields is provided, check if fieldName is included.
-- * 2. Fall back to issue.capabilities check (EDIT or ADMIN).
-- * 3. Fail closed (default to false) if neither is present.
-+ * Precedence (fail-closed):
-+ * 1. Caller must hold EDIT or ADMIN in issue.capabilities (prevents permissive
-+ *    editable_fields on a VIEWER or missing-capability payload from failing open).
-+ * 2. If issue.editable_fields is provided, check if fieldName is included.
-+ * 3. Otherwise allow based on the verified EDIT/ADMIN capability.
-  */
- export function canModifyIssueField(
-   issue: PermissionBearerIssue | null | undefined,
-@@ -26,15 +27,19 @@ export function canModifyIssueField(
- ): boolean {
-   if (!issue) return false;
- 
--  if (Array.isArray(issue.editable_fields)) {
--    return issue.editable_fields.includes(fieldName);
-+  const canEditByCapability =
-+    Array.isArray(issue.capabilities) &&
-+    (issue.capabilities.includes('EDIT') || issue.capabilities.includes('ADMIN'));
-+
-+  if (!canEditByCapability) {
-+    return false;
-   }
- 
--  if (Array.isArray(issue.capabilities)) {
--    return issue.capabilities.includes('EDIT') || issue.capabilities.includes('ADMIN');
-+  if (Array.isArray(issue.editable_fields)) {
-+    return issue.editable_fields.includes(fieldName);
-   }
- 
--  return false;
-+  return true;
- }
- 
- /**
+     it('shows Make a copy and enabled Archive on completed issue with VIEW + EDIT but omits Delete', () => {
+       const editorIssue: IssueDetail = {
+         ...doneIssue,
