@@ -1,10 +1,13 @@
-SERVING dist from /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan985-r2-2b3c44c8/kanban/web/dist at http://127.0.0.1:43757
+SERVING dist from /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-fix-kan985-r2-2b3c44c8/kanban/web/dist at http://127.0.0.1:36361
 DRAG_ATTRS_DESKTOP: {"keyDraggable":"false","summaryDraggable":"false"}
-AFTER_CLICK_URL: http://127.0.0.1:43757/projects/KAN/issues?layout=board&peek=KAN-142
+AFTER_CLICK_URL: http://127.0.0.1:36361/projects/KAN/issues?layout=board&peek=KAN-142
 CAPTURED: desktop-light-01-drawer-open.png (1440x900 light)
 CAPTURED: desktop-light-02-drawer-dismissed.png (1440x900 light)
+CAPTURED: desktop-light-04-second-card-switch.png (1440x900 light, ?peek=KAN-143)
 CAPTURED: desktop-light-03-mid-drag.png (1440x900 light)
 POST_DRAG_DRAWER_VISIBLE: false
+FULL_MODE_PERSISTS_AFTER_WHITESPACE_CLICK: true
+CAPTURED: desktop-light-05-full-mode-persists.png (1440x900 light)
 CAPTURED: desktop-dark-01-drawer-open.png (1440x900 dark)
 OVERFLOW_CHECK [tablet-light-drawer-open]: scrollWidth=768 innerWidth=768
 CAPTURED: tablet-light-01-drawer-open.png (768x1024 light)

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import React from 'react';
-import { MemoryRouter, Route, Routes, useNavigate, createMemoryRouter, RouterProvider, type NavigateFunction } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, createMemoryRouter, RouterProvider, type NavigateFunction } from 'react-router';
 import * as reactRouter from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { IssueSurface, IssueSurfaceRoot, normalizeIssueDetail, getIssueAttachments } from './IssueSurface';
@@ -3546,6 +3546,101 @@ describe('IssueSurface', () => {
       // Second click is ignored idempotently
       fireEvent.click(whitespace, { clientX: 103, clientY: 102, button: 0, pointerId: 1 });
 
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('switches ?peek= to a second .board-card without calling onClose or leaving the old drawer stuck', async () => {
+      const secondIssue = {
+        ...validIssue,
+        id: 'iss-143',
+        key: 'KAN-143',
+        summary: 'Verify LDAPS certificate pinning',
+      };
+      vi.spyOn(apiClient, 'get').mockImplementation((url, opts) => {
+        if (url.includes('KAN-143') || opts?.params?.issue_key === 'KAN-143') {
+          return Promise.resolve(secondIssue);
+        }
+        return Promise.resolve(validIssue);
+      });
+      const onClose = vi.fn();
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+      const secondCardClickSpy = vi.fn();
+      const router = createMemoryRouter(
+        [
+          {
+            path: '/projects/KAN/issues',
+            element: <SwitchHarness />,
+          },
+        ],
+        { initialEntries: ['/projects/KAN/issues?layout=board&peek=KAN-142'] },
+      );
+
+      function SwitchHarness() {
+        const location = useLocation();
+        const params = new URLSearchParams(location.search);
+        const peekKey = params.get('peek');
+        return (
+          <div>
+            <div data-testid="location-search">{location.search}</div>
+            <div data-testid="outside-whitespace">Whitespace</div>
+            <div className="board-card" data-issue-key="KAN-142">
+              <span>KAN-142</span>
+            </div>
+            <button
+              type="button"
+              className="board-card"
+              data-issue-key="KAN-143"
+              data-testid="second-board-card"
+              onClick={() => {
+                secondCardClickSpy();
+                void router.navigate('/projects/KAN/issues?layout=board&peek=KAN-143');
+              }}
+            >
+              KAN-143
+            </button>
+            {peekKey ? (
+              <IssueSurfaceRoot
+                mode="drawer"
+                issueKey={peekKey}
+                projectKey="KAN"
+                onClose={onClose}
+              />
+            ) : null}
+          </div>
+        );
+      }
+
+      render(
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Harden Multi-Card OIDC & LDAPS Auth Studio')).toBeDefined();
+      });
+      expect(screen.getByTestId('location-search').textContent).toBe('?layout=board&peek=KAN-142');
+
+      act(() => {
+        const secondCard = screen.getByTestId('second-board-card');
+        fireEvent.pointerDown(secondCard, { clientX: 20, clientY: 20, button: 0, isPrimary: true, pointerId: 1 });
+        fireEvent.click(secondCard, { clientX: 20, clientY: 20, button: 0, pointerId: 1 });
+      });
+      expect(secondCardClickSpy).toHaveBeenCalledTimes(1);
+
+      await waitFor(() => {
+        expect(router.state.location.search).toBe('?layout=board&peek=KAN-143');
+        expect(screen.getByTestId('location-search').textContent).toBe('?layout=board&peek=KAN-143');
+        expect(screen.getByText('Verify LDAPS certificate pinning')).toBeDefined();
+      });
+      expect(screen.queryByText('Harden Multi-Card OIDC & LDAPS Auth Studio')).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+
+      // After switching issueKey, hasOutsideDismissedRef is reset so whitespace dismiss works cleanly
+      const whitespace = screen.getByTestId('outside-whitespace');
+      fireEvent.pointerDown(whitespace, { clientX: 100, clientY: 100, button: 0, isPrimary: true, pointerId: 2 });
+      fireEvent.click(whitespace, { clientX: 100, clientY: 100, button: 0, pointerId: 2 });
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
