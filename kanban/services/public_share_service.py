@@ -769,7 +769,14 @@ def _attr_value_has_attachment_uri(attr_name: str, attr_val: str) -> bool:
     if attr_name in _ATTACHMENT_URL_ATTRS:
         return _is_attachment_uri(attr_val)
     if attr_name in {"srcset", "imagesrcset", "data-srcset"}:
-        for entry in attr_val.split(","):
+        # Bounded HTML-entity unescape (no percent-decoding before comma split so %2C stays intact).
+        decoded_srcset = attr_val
+        for _ in range(_MAX_HTML_UNESCAPE_PASSES):
+            nxt = html.unescape(decoded_srcset)
+            if nxt == decoded_srcset:
+                break
+            decoded_srcset = nxt
+        for entry in decoded_srcset.split(","):
             parts = entry.strip().split()
             if parts and _is_attachment_uri(parts[0]):
                 return True

@@ -1,24 +1,80 @@
 diff --git a/kanban/services/public_share_service.py b/kanban/services/public_share_service.py
-index c1179c150..67745971f 100644
+index c1179c150..d071d026d 100644
 --- a/kanban/services/public_share_service.py
 +++ b/kanban/services/public_share_service.py
-@@ -768,7 +768,7 @@ def _attr_value_has_attachment_uri(attr_name: str, attr_val: str) -> bool:
+@@ -768,8 +768,15 @@ def _attr_value_has_attachment_uri(attr_name: str, attr_val: str) -> bool:
      """Return True if a single HTML attribute value references a URI-02 attachment."""
      if attr_name in _ATTACHMENT_URL_ATTRS:
          return _is_attachment_uri(attr_val)
 -    if attr_name == "srcset":
+-        for entry in attr_val.split(","):
 +    if attr_name in {"srcset", "imagesrcset", "data-srcset"}:
-         for entry in attr_val.split(","):
++        # Bounded HTML-entity unescape (no percent-decoding before comma split so %2C stays intact).
++        decoded_srcset = attr_val
++        for _ in range(_MAX_HTML_UNESCAPE_PASSES):
++            nxt = html.unescape(decoded_srcset)
++            if nxt == decoded_srcset:
++                break
++            decoded_srcset = nxt
++        for entry in decoded_srcset.split(","):
              parts = entry.strip().split()
              if parts and _is_attachment_uri(parts[0]):
+                 return True
+diff --git a/kanban/tests/security/test_public_shares_rls_and_scrubbing.py b/kanban/tests/security/test_public_shares_rls_and_scrubbing.py
+index 709df3189..99a1e2106 100644
+--- a/kanban/tests/security/test_public_shares_rls_and_scrubbing.py
++++ b/kanban/tests/security/test_public_shares_rls_and_scrubbing.py
+@@ -736,3 +736,35 @@ def test_router_helpers_kek_provider_and_session_factory(monkeypatch: pytest.Mon
+         _get_kek_provider(req_no_keys)  # type: ignore[arg-type]
+     assert exc_info.value.status == 500
+     assert exc_info.value.code == "KEY_MATERIAL_UNAVAILABLE"
++
++    # 4. _get_kek_provider loads via load_key_material when available (returns resolved provider)
++    monkeypatch.setattr(
++        "kanban.security.keys.load_key_material",
++        lambda *_a, **_kw: SimpleNamespace(master_kek_kid="loaded-kid", master_kek=b"k" * 32),
++    )
++    req_load = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
++    loaded = _get_kek_provider(req_load)  # type: ignore[arg-type]
++    assert loaded.current_kid() == "loaded-kid"
++
++
++def test_blob_response_media_type_allowlist_and_raster_branches() -> None:
++    """Cover all safe raster, svg, pdf, and octet-stream _build_blob_response branches."""
++    from kanban.api.v1.public_shares import _build_blob_response  # noqa: PLC0415
++
++    headers = {"X-Content-Type-Options": "nosniff"}
++    for expected in (
++        "image/png",
++        "image/jpeg",
++        "image/webp",
++        "image/avif",
++        "image/gif",
++        "image/svg+xml",
++        "application/pdf",
++        "application/octet-stream",
++    ):
++        resp = _build_blob_response(b"data", expected, headers)
++        assert resp.media_type == expected
++        assert resp.body == b"data"
++    # Unknown or dangerous content types fall back to application/octet-stream
++    assert _build_blob_response(b"x", "text/html", headers).media_type == "application/octet-stream"
++    assert _build_blob_response(b"x", None, headers).media_type == "application/octet-stream"
 diff --git a/kanban/tests/services/test_public_share_sanitization.py b/kanban/tests/services/test_public_share_sanitization.py
-index 371efbfae..dd848c3a4 100644
+index 371efbfae..b93fc5f70 100644
 --- a/kanban/tests/services/test_public_share_sanitization.py
 +++ b/kanban/tests/services/test_public_share_sanitization.py
-@@ -450,6 +450,11 @@ def test_strip_inline_attachments_comprehensive_uri02_vectors() -> None:
+@@ -450,6 +450,18 @@ def test_strip_inline_attachments_comprehensive_uri02_vectors() -> None:
          f"Enc <&#97;ttachment://att_{att}> end",
          f'<img src="attachment://att_{att}" alt="x">',
          f'<img srcset="https://safe.example/a.png 1x, /api/v1/./attachments/{att} 2x">',
++        f'<img srcset="/api/v1/attachments/{att}&#x20;2x">',
++        f'<img srcset="https://safe.example/a.png 1x&#44/api/v1/attachments/{att} 2x">',
++        f'<img srcset="https://safe.example/a.png 1x&amp;#44;/api/v1/attachments/{att} 2x">',
++        f'<IMG SRCSET="/api/v1/attachments/{att} 1x">',
++        f'<LINK IMAGESRCSET="/api/v1/attachments/{att} 200w">',
++        f'<DIV DATA-SRCSET="/api/v1/attachments/{att} 2x">Hi</DIV>',
++        f"<div data-srcset=/api/v1/attachments/{att}>Hi</div>",
 +        (
 +            '<link rel="preload" as="image" '
 +            f'imagesrcset="https://safe.example/a.png 200w, /api/v1/attachments/{att} 400w">'
@@ -27,3 +83,15 @@ index 371efbfae..dd848c3a4 100644
          f'<a href="https://k.example.com/api/v1/attachments/{att}">Click</a>',
          f'<table background="/api/v1/attachments/{att}"><tr><td>Cell</td></tr></table>',
          f"<div style=\"background-image: url('/api/v1/./attachments/{att}')\">Hi</div>",
+@@ -496,6 +508,11 @@ def test_strip_inline_attachments_comprehensive_uri02_vectors() -> None:
+     assert "ImgSet" in svc.strip_inline_attachments(
+         f"<div style=\"background-image: image-set('/api/v1/attachments/{att}' 1x)\">ImgSet</div>"
+     )
++    stripped_div = svc.strip_inline_attachments(
++        f'<div data-srcset="/api/v1/attachments/{att} 1x, https://safe.example/b.png 2x">keep</div>'
++    )
++    assert stripped_div == "<div>keep</div>"
++    assert str(att) not in stripped_div
+ 
+ 
+ def test_analytics_cache_policy_hash_and_tenant_anti_eviction() -> None:

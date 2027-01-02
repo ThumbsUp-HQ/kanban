@@ -736,3 +736,35 @@ def test_router_helpers_kek_provider_and_session_factory(monkeypatch: pytest.Mon
         _get_kek_provider(req_no_keys)  # type: ignore[arg-type]
     assert exc_info.value.status == 500
     assert exc_info.value.code == "KEY_MATERIAL_UNAVAILABLE"
+
+    # 4. _get_kek_provider loads via load_key_material when available (returns resolved provider)
+    monkeypatch.setattr(
+        "kanban.security.keys.load_key_material",
+        lambda *_a, **_kw: SimpleNamespace(master_kek_kid="loaded-kid", master_kek=b"k" * 32),
+    )
+    req_load = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    loaded = _get_kek_provider(req_load)  # type: ignore[arg-type]
+    assert loaded.current_kid() == "loaded-kid"
+
+
+def test_blob_response_media_type_allowlist_and_raster_branches() -> None:
+    """Cover all safe raster, svg, pdf, and octet-stream _build_blob_response branches."""
+    from kanban.api.v1.public_shares import _build_blob_response  # noqa: PLC0415
+
+    headers = {"X-Content-Type-Options": "nosniff"}
+    for expected in (
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "image/avif",
+        "image/gif",
+        "image/svg+xml",
+        "application/pdf",
+        "application/octet-stream",
+    ):
+        resp = _build_blob_response(b"data", expected, headers)
+        assert resp.media_type == expected
+        assert resp.body == b"data"
+    # Unknown or dangerous content types fall back to application/octet-stream
+    assert _build_blob_response(b"x", "text/html", headers).media_type == "application/octet-stream"
+    assert _build_blob_response(b"x", None, headers).media_type == "application/octet-stream"

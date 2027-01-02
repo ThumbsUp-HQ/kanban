@@ -450,6 +450,13 @@ def test_strip_inline_attachments_comprehensive_uri02_vectors() -> None:
         f"Enc <&#97;ttachment://att_{att}> end",
         f'<img src="attachment://att_{att}" alt="x">',
         f'<img srcset="https://safe.example/a.png 1x, /api/v1/./attachments/{att} 2x">',
+        f'<img srcset="/api/v1/attachments/{att}&#x20;2x">',
+        f'<img srcset="https://safe.example/a.png 1x&#44/api/v1/attachments/{att} 2x">',
+        f'<img srcset="https://safe.example/a.png 1x&amp;#44;/api/v1/attachments/{att} 2x">',
+        f'<IMG SRCSET="/api/v1/attachments/{att} 1x">',
+        f'<LINK IMAGESRCSET="/api/v1/attachments/{att} 200w">',
+        f'<DIV DATA-SRCSET="/api/v1/attachments/{att} 2x">Hi</DIV>',
+        f"<div data-srcset=/api/v1/attachments/{att}>Hi</div>",
         (
             '<link rel="preload" as="image" '
             f'imagesrcset="https://safe.example/a.png 200w, /api/v1/attachments/{att} 400w">'
@@ -501,6 +508,11 @@ def test_strip_inline_attachments_comprehensive_uri02_vectors() -> None:
     assert "ImgSet" in svc.strip_inline_attachments(
         f"<div style=\"background-image: image-set('/api/v1/attachments/{att}' 1x)\">ImgSet</div>"
     )
+    stripped_div = svc.strip_inline_attachments(
+        f'<div data-srcset="/api/v1/attachments/{att} 1x, https://safe.example/b.png 2x">keep</div>'
+    )
+    assert stripped_div == "<div>keep</div>"
+    assert str(att) not in stripped_div
 
 
 def test_analytics_cache_policy_hash_and_tenant_anti_eviction() -> None:
