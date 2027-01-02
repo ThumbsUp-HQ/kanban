@@ -1,6 +1,6 @@
 4da22a91468837cf08b2eaa6cb7547f6b8a7854283f5bf83b19296cebfc0ad1c  ./api-specialist-review.md
 6f83f6acd9d1db7c6f0ac99508e684dba5a45a2ea92609804aae475aea14d3c8  ./build-check.txt
-583ac9b327018483534a7ec280e629721b6bcf2e4bf3eba0af7b8923bbc6369c  ./git-diff.patch
+e61be7d7e6aba8d2af32e9ebb4815a6a93daa25ca9ac40dfc934bbdd54248dd5  ./git-diff.patch
 14c8e5bc38880d6650495f909408f442994521a4ea7127a124a81700045f57cf  ./message-to-reality-checker.md
 7cbbe0567105cc74d79ff21779fd13a7f315a41847e1d9a08b84bcc9b8793e12  ./reality-checker-report.md
 0a4f0e59a4803d0ceb8e3869d68d212864622223523de43b4202da64f372dc48  ./screenshots/00-docs-center-home-1440x900-dark.png

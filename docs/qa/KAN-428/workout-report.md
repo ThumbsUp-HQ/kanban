@@ -233,7 +233,7 @@ Phase 3 (KAN-428) executes end-to-end live container/process verification, in-fl
   "blast_summary": "3 issues, 0 docs, 0 pages, 0 cycles, 0 modules to be removed",
   "blast_hash": "a59c3d45bf9852fee3a8f58eae71ae34be5eae44c030666b5887904a259573e0",
   "confirm_phrase": "TRASH PROJECT DISP",
-  "confirmation_token": "kb_del_NLvAThnZjsqK84cZoagDxmpuQyQ_RLDAJj7Z0dgBwSs",
+  "confirmation_token": "kb_del_<REDACTED>",
   "expires_in_sec": 300
 }
 ```

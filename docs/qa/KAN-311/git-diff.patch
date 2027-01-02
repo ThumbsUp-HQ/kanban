@@ -33982,7 +33982,7 @@ index 477ee6bb..00000000
 -- **Confidence Level:** Absolute. The implementation is backed by 55 automated unit tests, 5 passing Playwright E2E browser tests, zero inline styles, zero unicode dash violations, and cryptographic manifest parity.
 -
 -## 🔄 Deployment Readiness Assessment
--- **Pre-Production Instance Safety:** Validated that test instance `k.hackedyour.info` / `192.168.1.101` was accessed in non-destructive read-only inspection mode.
+-- **Pre-Production Instance Safety:** Validated that test instance `<KANBAN_DOMAIN>` / `<TEST_HOST>` was accessed in non-destructive read-only inspection mode.
 -- **CI/CD Impact:** Zero backend mutations; production web bundle builds cleanly.
 -- **Ready for Merge:** All assets staged on `feat/KAN-319`.
 -
@@ -64334,7 +64334,7 @@ index 00000000..20bda048
 +
 +    it('rejects external URLs (http/https) to maintain 100% offline self-containment', () => {
 +      expect(resolveSafeDocImageUrl('https://evil.corp/payload.png')).toBeNull();
-+      expect(resolveSafeDocImageUrl('http://192.168.1.101/leak.png')).toBeNull();
++      expect(resolveSafeDocImageUrl('http://<TEST_HOST>/leak.png')).toBeNull();
 +      expect(resolveSafeDocImageUrl('//cdn.example.com/image.png')).toBeNull();
 +    });
 +
