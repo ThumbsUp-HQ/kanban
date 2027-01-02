@@ -2,7 +2,7 @@ db680ec6408efab4d22fa0d8a378faac23a63eebc2196b226be215eedbd4bf3f  docs/qa/KAN-98
 6052e06999ee04d7b58db940c6fa9c1e4e7a4197b792178590c6e89de6fe7029  docs/qa/KAN-986/build-check.txt
 cc1b44995281f4344304a5889809c077911f0981d9906202c5370b73fe996986  docs/qa/KAN-986/frontend-test-results.txt
 d99c1bbcfa1a28d18f1e9b02ddb04bf3a33002723c2979ca09ae816ad79122c0  docs/qa/KAN-986/git-diff.patch
-06c47e1ed8d2973ab2943dd4440ed248fe099ab55904d4a57b376256bff18268  docs/qa/KAN-986/message-to-reality-checker.md
+b6ad10dd9e2e48010381ec82448d7a4cca50176be6063ecb00a550b3b682a286  docs/qa/KAN-986/message-to-reality-checker.md
 62ef21cb60439aa23017a5e15b912648a4b6f71c351828c8c1104362c6fc8f5a  docs/qa/KAN-986/primary-source-excerpts.md
 79d59839cbe5385b803e3e999ae9b23e86289668165448a69ef0d4a4499558f7  docs/qa/KAN-986/python-checks.txt
 0022d3aed05c950bbfe2e85e5c7a6904943d9a70dc38bf786b3a23bf493d0b74  docs/qa/KAN-986/screenshots/01-board-unlock-all-desktop-light.png

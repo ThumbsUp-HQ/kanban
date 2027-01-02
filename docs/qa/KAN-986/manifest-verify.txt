@@ -23,4 +23,5 @@ kanban/web/src/features/gates/index.ts: OK
 kanban/web/src/features/views/viewRegistry.tsx: OK
 kanban/web/src/features/workflows/WorkflowStudioPage.tsx: OK
 kanban/web/src/features/workflows/__tests__/WorkflowStudioPage.test.tsx: OK
+FAILED_COUNT=0
 SHA256SUM_EXIT=0
