@@ -2,25 +2,34 @@ $ make check && pnpm --dir kanban/web typecheck
 uv run ruff check .
 All checks passed!
 uv run ruff format --check .
-4923 files already formatted
+5109 files already formatted
 uv run mypy
-Success: no issues found in 1939 source files
+Success: no issues found in 1963 source files
 uv run lint-imports
----------
-Contracts
----------
-Analyzed 1720 files, 7916 dependencies.
-Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
-mcp forbidden from importing database KEPT (106 ignored imports)
 Contracts: 2 kept, 0 broken.
+Unidirectional module layers agent -> mcp -> kanban -> database KEPT (11 ignored imports)
+mcp forbidden from importing database KEPT (110 ignored imports)
 uv run python -m scripts.check_no_dashes --all
-Notice: skipping /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan921-fix-3c6f685a/docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
+Notice: skipping docs/qa/KANBA-205/mcp-transcript.txt exceeding 5 MiB limit (6557086 bytes)
 uv run python -m scripts.check_docs_taxonomy
 OK: All documentation taxonomy, title labels, exact #header-anchor code links, backend problem links, and dashes verified successfully (0 violations).
 uv run python -m database.migrations.cli check-migrations --static-only
-OK: All 137 migrations valid. Single head: p6_70_wire_agent_runtime_secret_role
+OK: All 139 migrations valid. Single head: p6_72_customizable_rework_breaker_bounds
 
-> @kanban/web@0.1.0 typecheck /home/adamoutler/.gemini/antigravity-cli/worktrees/e30c0015-350b-457d-871f-bf850d93a6d9/swarm-b-kan921-fix-3c6f685a/kanban/web
+> @kanban/web@0.1.0 typecheck kanban/web
 > tsc -b --noEmit
+EXIT=0
 
+$ pnpm --dir kanban/web exec eslint --max-warnings 0 src/features/activity/ src/features/gates/useGateRealtimeSync.ts src/features/gates/__tests__/useGateRealtimeSync.test.tsx e2e/qa/kan-921-screenshots.spec.ts && pnpm --dir kanban/web build
+(eslint --max-warnings 0: 0 errors, 0 warnings across all KAN-921 frontend files)
+Note: unrelated full-tree `pnpm --dir kanban/web lint` reported 7 pre-existing errors exclusively in kanban/web/e2e/kan984-veto-breaker.spec.ts (outside KAN-921 scope; untouched).
+
+> @kanban/web@0.1.0 build kanban/web
+> tsc -b && vite build
+vite v8.3.8 building client environment for production...
+dist/index.html                             1.10 kB | gzip:     0.57 kB
+dist/assets/mermaid.worker-LFREiv92.js  1,534.53 kB
+dist/assets/index-seGmh4OC.css            992.07 kB | gzip:   138.57 kB
+dist/assets/index-mXA2MBO3.js           3,776.75 kB | gzip: 1,036.24 kB
+built in 1.82s
 EXIT=0
