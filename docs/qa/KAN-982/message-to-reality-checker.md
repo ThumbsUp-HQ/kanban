@@ -1,10 +1,35 @@
 # KAN-982 Forensic Verification Packet
 
+## First-Step Direct Read List (Call `repo_read_file` Directly on These 3 Files)
+
+1. `docs/qa/KAN-982/primary-source-excerpts.md` (verbatim line-numbered implementation bodies for all 8 target files + `docker-compose.test.yml`)
+2. `database/tests/test_p1_14_rls_catalog.py` (58 lines)
+3. `scripts/tests/test_workout_companions_security.py` (1162 lines)
+
+> **Read-Only QA Gate Environment Note:** The QA gate environment is read-only (no shell execution), so verify the negative/adversarial probes by reading the actual test functions and implementation excerpts directly from the 3 files above, alongside the saved verbatim logs `docs/qa/KAN-982/unit-test-results.txt` and `docs/qa/KAN-982/build-check.txt`.
+
+## Case-Level Test Mapping
+
+| Requirement | Case Type | Test Function & Line Range |
+| :--- | :--- | :--- |
+| `0700` socket dir & symlink/mode rejection | Positive + Negative | `scripts/tests/test_workout_companions_security.py::test_testdb_up_rejects_symlink_and_loose_mode_socket_dir` (`:252-313`), `test_testdb_up_rejects_invalid_socket_dir` (`:241-251`) |
+| CSPRNG ephemeral password / zero `trust` / zero `0777` / zero `--volumes-from` | Static + Security | `scripts/tests/test_workout_companions_security.py::test_testdb_scripts_and_compose_static_hardening` (`:172-219`), `test_kan413_workout_runner_security_helpers` (`:471-554`) |
+| `REVOKE ALL FROM PUBLIC` & explicit `kanban_migrator` owner | Static + Live PG16 | `scripts/tests/test_workout_companions_security.py::test_seed_rls_demo_sql_static_hardening` (`:53-67`), `test_seed_rls_demo_sql_live_isolation_and_grants` (`:68-171`) |
+| `p_workspace_id IS NOT NULL` / NULL & cross-workspace rejection | Positive + Negative | `scripts/tests/test_workout_companions_security.py::test_seed_rls_demo_sql_live_isolation_and_grants` (`:68-171`) |
+| Schema-wide `FORCE ROW LEVEL SECURITY` catalog gate | Live PG16 | `database/tests/test_p1_14_rls_catalog.py::test_06_rls_catalog_gate` (`:30-58`) |
+| Zero argv secrets (`--cookie`, `--token`, `--secret`, `=` flags) | Negative Boundary | `scripts/tests/test_workout_companions_security.py::test_capture_screenshots_rejects_argv_secrets_and_bad_inputs` (`:370-470`) |
+| `kan413_workout_runner.py` `finally:` temp-dir cleanup & `0o600` log/symlink guard | Positive + Negative | `scripts/tests/test_workout_companions_security.py::test_kan413_workout_runner_security_helpers` (`:471-554`), `test_kan413_run_workouts_finally_cleans_owned_temp_dir_on_exception` (`:555-593`) |
+| Unauthenticated `/mint-token` rejection (`401`), `Content-Length` bounds (`400`/`413`), `0o600` cert keys | Positive + Negative | `scripts/tests/test_workout_companions_security.py::test_oidc_companion_cert_perms_and_symlink_protection` (`:594-644`), `test_oidc_companion_validate_mint_payload_and_reserved_claims` (`:645-701`), `test_oidc_companion_https_server_auth_bounds_and_cleanup` (`:702-847`) |
+| PKCE S256 (missing/wrong/non-ASCII/plain), single-use code replay, loopback `redirect_uri`, POST-only authed `/set_verified` | Positive + Negative | `scripts/tests/test_workout_companions_security.py::test_slice1_helpers_certs_redirect_and_auth` (`:848-932`), `test_slice1_oidc_companion_oauth_and_set_verified_security` (`:933-1162`) |
+
+## Packet Metadata
+
 - **Ticket:** `KAN-982` (`[SEC-RESRC-003] Harden testdb_up.sh Sockets/Auth, Demo SQL SECURITY DEFINER, and Workout Companions`)
-- **Branch:** `fix/kan982-r3` (rebased onto `main` at `3ce577415`; Round-4 remediation)
+- **Branch:** `fix/kan982-r3` (rebased onto `main` at `2f4733a04`; Round-4 evidence navigation refresh)
 - **Prior mypy unblock (already merged on `main`):** `docs/tickets/publish_to_board.py` lines 255, 257, 258, 299, 320 fixed so repo-wide `uv run mypy --no-incremental` exits `0` with zero exclusions.
 - **UI Specialist Review:** `N/A - Non-UI Ticket` (`docs/qa/KAN-982/ui-specialist-review.md`)
-- **Screenshots:** `docs/qa/KAN-982/screenshots/` does not exist (non-UI ticket; zero UI files modified).
+- **Screenshots:** `N/A - Non-UI Ticket` (`docs/qa/KAN-982/screenshots/` does not exist; zero UI files modified).
+- **Manifest Count:** `18` verified entries in `docs/qa/KAN-982/changed-files-manifest.txt` (includes all 8 target files + `docker-compose.test.yml`, both mandatory test files, `primary-source-excerpts.md`, and all QA artifacts; `sha256sum -c` OK, `0 FAILED`).
 - **Full Patch:** `docs/qa/KAN-982/git-diff.patch` (base `540723fd1`, strictly scoped to KAN-982 target files + `scripts/tests/test_workout_companions_security.py`; excludes `docs/tickets/publish_to_board.py` and `docs/qa/KAN-982/`)
 
 ## Summary of Hardening Changes & Verified Code Evidence
@@ -162,7 +187,7 @@ if (
 
 ## Verification Artifacts
 
-- `docs/qa/KAN-982/unit-test-results.txt`: verbatim isolated `testdb_up.sh` (`TESTDB_UP_EXIT_CODE=0`), `pytest database/tests/test_p1_14_rls_catalog.py scripts/tests/test_workout_companions_security.py -q -W error` with explicit minimal coverage config overriding `pyproject.toml`'s `[tool.coverage.run]` omit list (`25 passed in 10.79s`, `PYTEST_EXIT_CODE=0`), and `testdb_down.sh` (`TESTDB_DOWN_EXIT_CODE=0`, `OVERALL_EXIT_CODE=0`).
+- `docs/qa/KAN-982/unit-test-results.txt`: verbatim isolated `testdb_up.sh` (`TESTDB_UP_EXIT_CODE=0`), `pytest database/tests/test_p1_14_rls_catalog.py scripts/tests/test_workout_companions_security.py -q -W error` with explicit minimal coverage config overriding `pyproject.toml`'s `[tool.coverage.run]` omit list (`25 passed in 11.84s`, `PYTEST_EXIT_CODE=0`), and `testdb_down.sh` (`TESTDB_DOWN_EXIT_CODE=0`, `OVERALL_EXIT_CODE=0`).
 - **Exact Coverage Scope (Honest Breakdown):**
   - `pyproject.toml` `[tool.coverage.run]` omits `scripts/kan413_*.py`, `scripts/*_companion*.py`, and `scripts/slice1_*.py`. Using an explicit minimal coverage config (`branch=true`, `concurrency=greenlet,thread`, `relative_files=true`, no omit) collects real branch coverage for all three imported Python modules under test:
     - `scripts/kan413_workout_runner.py`: `465 stmts, 366 miss, 28 branch, 4 partial -> 23%` (up from `17%` after adding `test_kan413_run_workouts_finally_cleans_owned_temp_dir_on_exception` exercising the `finally:` block at `:1012-1024`; remaining lines are live E2E workout runner orchestration)
